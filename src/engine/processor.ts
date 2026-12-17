@@ -911,6 +911,7 @@ export async function runEmbeddedMediaTool(
   const items: ExportItem[] = outputs.map((out) => {
     const ext = out.name.includes('.') ? out.name.split('.').pop()! : '';
     const mime = out.blob.type || mimeFromExt(ext);
+    const notice = (out as {qualityNotice?: string}).qualityNotice;
     return {
       id: createId(),
       name: out.name,
@@ -920,12 +921,15 @@ export async function runEmbeddedMediaTool(
       tool: toolTitle,
       blob: out.blob,
       previewUrl: mime.startsWith('image/') ? URL.createObjectURL(out.blob) : undefined,
+      ...(notice ? {qualityNotice: notice} : {}),
     };
   });
 
+  const firstQualityNotice = items.find((i) => i.qualityNotice)?.qualityNotice;
   return {
     items,
     tool: toolTitle,
     sourceBytes,
+    ...(firstQualityNotice ? {note: firstQualityNotice} : {}),
   };
 }

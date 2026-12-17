@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   Check,
   Copy,
@@ -6,15 +6,19 @@ import {
   Eraser,
   Gauge,
   Image as ImageIcon,
+  Layers,
   Loader2,
   Palette,
+  Pipette,
+  Plus,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
-import {Prefs, formatBytes} from '../data/models';
+import {PickedFile, Prefs, formatBytes} from '../data/models';
 import {
   PaletteSwatch,
   compressImageToTargetKb,
@@ -29,18 +33,182 @@ import {useModalFocusTrap} from '../utils/focusTrap';
 
 export type ImageProTab = 'compare' | 'develop' | 'target_kb' | 'bg_palette' | 'modern';
 
+// [Roadmap 3C] Sampled eyedropper target color metadata
+interface BgTargetColor {
+  hex: string;
+  rgb: [number, number, number];
+  normX: number;
+  normY: number;
+}
+
+// [Roadmap 3C] Real canvas background remover using an eyedropper-sampled target RGB color
+async function removeImageBackgroundWithColor(
+  blob: Blob,
+  targetRgb: [number, number, number],
+  tolerance = 36,
+  feather = 14,
+  mode: 'edges' | 'global' = 'edges',
+  seedNorm?: {x: number; y: number}
+): Promise<Blob> {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image decode failed'));
+      el.src = url;
+    });
+    const maxDim = 1800;
+    let w = img.naturalWidth || 800;
+    let h = img.naturalHeight || 800;
+    if (Math.max(w, h) > maxDim) {
+      const s = maxDim / Math.max(w, h);
+      w = Math.max(1, Math.round(w * s));
+      h = Math.max(1, Math.round(h * s));
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('2D context unavailable');
+    ctx.drawImage(img, 0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+
+    const [bgR, bgG, bgB] = targetRgb;
+    const tolDist = Math.max(6, tolerance) * 2.2;
+    const featherRange = Math.max(1, feather) * 2.2;
+
+    const colorDist = (idx4: number) => {
+      const dr = d[idx4] - bgR;
+      const dg = d[idx4 + 1] - bgG;
+      const db = d[idx4 + 2] - bgB;
+      return Math.sqrt(dr * dr + dg * dg + db * db);
+    };
+
+    if (mode === 'global') {
+      for (let i = 0; i < d.length; i += 4) {
+        const dist = colorDist(i);
+        if (dist <= tolDist) {
+          d[i + 3] = 0;
+        } else if (dist < tolDist + featherRange) {
+          const factor = (dist - tolDist) / featherRange;
+          d[i + 3] = Math.round(d[i + 3] * factor);
+        }
+      }
+    } else {
+      // BFS flood-fill from matching borders + clicked eyedropper seed point
+      const visited = new Uint8Array(w * h);
+      const queue = new Int32Array(w * h);
+      let head = 0;
+      let tail = 0;
+
+      const trySeed = (x: number, y: number) => {
+        if (x < 0 || x >= w || y < 0 || y >= h) return;
+        const p = y * w + x;
+        if (visited[p]) return;
+        const dist = colorDist(p * 4);
+        if (dist <= tolDist + featherRange) {
+          visited[p] = 1;
+          queue[tail++] = p;
+        }
+      };
+
+      for (let x = 0; x < w; x++) {
+        trySeed(x, 0);
+        trySeed(x, h - 1);
+      }
+      for (let y = 0; y < h; y++) {
+        trySeed(0, y);
+        trySeed(w - 1, y);
+      }
+      if (seedNorm) {
+        const sx = Math.max(0, Math.min(w - 1, Math.round(seedNorm.x * (w - 1))));
+        const sy = Math.max(0, Math.min(h - 1, Math.round(seedNorm.y * (h - 1))));
+        trySeed(sx, sy);
+      }
+
+      while (head < tail) {
+        const p = queue[head++];
+        const idx4 = p * 4;
+        const dist = colorDist(idx4);
+        if (dist <= tolDist) {
+          d[idx4 + 3] = 0;
+        } else {
+          const factor = Math.min(1, (dist - tolDist) / featherRange);
+          d[idx4 + 3] = Math.round(d[idx4 + 3] * factor);
+          continue;
+        }
+        const x = p % w;
+        const y = (p - x) / w;
+        if (x > 0) trySeed(x - 1, y);
+        if (x < w - 1) trySeed(x + 1, y);
+        if (y > 0) trySeed(x, y - 1);
+        if (y < h - 1) trySeed(x, y + 1);
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (out) => {
+          canvas.width = 0;
+          canvas.height = 0;
+          if (out) resolve(out);
+          else reject(new Error('Canvas encode failed'));
+        },
+        'image/png'
+      );
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 /**
- * Reusable Before/After interactive split comparison slider.
+ * Reusable Before/After interactive split comparison slider with Zoom / Loupe (1x / 2x / 4x).
  */
 export const ImageCompareSlider: React.FC<{
   beforeUrl: string;
   afterUrl: string;
   beforeLabel: string;
   afterLabel: string;
-}> = ({beforeUrl, afterUrl, beforeLabel, afterLabel}) => {
+  lang?: Lang;
+}> = ({beforeUrl, afterUrl, beforeLabel, afterLabel, lang = 'en'}) => {
+  const isTr = lang === 'tr';
   const [splitPct, setSplitPct] = useState(50);
+  // [Roadmap 3C] Squoosh-style 1x / 2x / 4x zoom loupe & pan state
+  const [zoom, setZoom] = useState<1 | 2 | 4>(1);
+  const [pan, setPan] = useState<{x: number; y: number}>({x: 0, y: 0});
   const boxRef = useRef<HTMLDivElement>(null);
-  const draggingRef = useRef(false);
+  const dragModeRef = useRef<'none' | 'divider' | 'pan'>('none');
+  const panStartRef = useRef<{x: number; y: number; panX: number; panY: number}>({
+    x: 0,
+    y: 0,
+    panX: 0,
+    panY: 0,
+  });
+
+  const clampPan = useCallback((nx: number, ny: number, targetZoom: 1 | 2 | 4) => {
+    if (targetZoom <= 1) return {x: 0, y: 0};
+    const rect = boxRef.current?.getBoundingClientRect();
+    if (!rect) return {x: 0, y: 0};
+    const maxX = (rect.width * (targetZoom - 1)) / 2;
+    const maxY = (rect.height * (targetZoom - 1)) / 2;
+    return {
+      x: Math.max(-maxX, Math.min(maxX, nx)),
+      y: Math.max(-maxY, Math.min(maxY, ny)),
+    };
+  }, []);
+
+  const handleSetZoom = (nextZoom: 1 | 2 | 4) => {
+    setZoom(nextZoom);
+    if (nextZoom === 1) {
+      setPan({x: 0, y: 0});
+    } else {
+      setPan((prev) => clampPan(prev.x, prev.y, nextZoom));
+    }
+  };
 
   const updateFromClientX = (clientX: number) => {
     const rect = boxRef.current?.getBoundingClientRect();
@@ -49,23 +217,46 @@ export const ImageCompareSlider: React.FC<{
     setSplitPct(Math.max(4, Math.min(96, pct)));
   };
 
+  const imgTransformStyle: React.CSSProperties =
+    zoom > 1
+      ? {
+          transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+          transformOrigin: '50% 50%',
+          imageRendering: zoom === 4 ? 'pixelated' : undefined,
+        }
+      : {};
+
   return (
     <div
       ref={boxRef}
       onPointerDown={(e) => {
-        draggingRef.current = true;
+        const rect = boxRef.current?.getBoundingClientRect();
+        if (!rect || rect.width <= 0) return;
+        const dividerClientX = rect.left + (splitPct / 100) * rect.width;
+        const nearDivider = Math.abs(e.clientX - dividerClientX) <= 28;
+        if (zoom === 1 || nearDivider) {
+          dragModeRef.current = 'divider';
+          updateFromClientX(e.clientX);
+        } else {
+          dragModeRef.current = 'pan';
+          panStartRef.current = {x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y};
+        }
         try {
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
         } catch {
           // Ignore pointer capture errors
         }
-        updateFromClientX(e.clientX);
       }}
       onPointerMove={(e) => {
-        if (draggingRef.current) updateFromClientX(e.clientX);
+        if (dragModeRef.current === 'divider') {
+          updateFromClientX(e.clientX);
+        } else if (dragModeRef.current === 'pan') {
+          const ps = panStartRef.current;
+          setPan(clampPan(ps.panX + (e.clientX - ps.x), ps.panY + (e.clientY - ps.y), zoom));
+        }
       }}
       onPointerUp={(e) => {
-        draggingRef.current = false;
+        dragModeRef.current = 'none';
         try {
           if (e.currentTarget.hasPointerCapture(e.pointerId)) {
             e.currentTarget.releasePointerCapture(e.pointerId);
@@ -75,7 +266,7 @@ export const ImageCompareSlider: React.FC<{
         }
       }}
       onPointerCancel={(e) => {
-        draggingRef.current = false;
+        dragModeRef.current = 'none';
         try {
           if (e.currentTarget.hasPointerCapture(e.pointerId)) {
             e.currentTarget.releasePointerCapture(e.pointerId);
@@ -85,16 +276,19 @@ export const ImageCompareSlider: React.FC<{
         }
       }}
       onLostPointerCapture={() => {
-        draggingRef.current = false;
+        dragModeRef.current = 'none';
       }}
-      className="relative h-64 w-full select-none overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] cursor-ew-resize touch-none sm:h-72"
+      className={`relative h-64 w-full select-none overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] touch-none sm:h-72 ${
+        zoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-ew-resize'
+      }`}
     >
       {/* After (Full Right) */}
       <img
         src={afterUrl}
         alt="After"
         draggable={false}
-        className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+        style={imgTransformStyle}
+        className="pointer-events-none absolute inset-0 h-full w-full object-contain will-change-transform"
       />
       {/* Before (Clipped Left) */}
       <div
@@ -105,7 +299,8 @@ export const ImageCompareSlider: React.FC<{
           src={beforeUrl}
           alt="Before"
           draggable={false}
-          className="h-full w-full object-contain"
+          style={imgTransformStyle}
+          className="h-full w-full object-contain will-change-transform"
         />
       </div>
 
@@ -126,6 +321,34 @@ export const ImageCompareSlider: React.FC<{
       <span className="pointer-events-none absolute right-2.5 top-2.5 rounded-lg bg-[var(--accent-btn-start,var(--accent))] px-2 py-1 font-mono text-[10px] font-bold text-[var(--accent-ink)]">
         {afterLabel}
       </span>
+
+      {/* [Roadmap 3C] Pan hint when zoomed in */}
+      {zoom > 1 && (
+        <span className="pointer-events-none absolute bottom-2.5 left-2.5 rounded-lg bg-black/70 px-2 py-1 text-[10px] font-semibold text-white backdrop-blur-sm">
+          {isTr ? 'Kaydırmak için sürükle' : 'Drag to pan'}
+        </span>
+      )}
+
+      {/* [Roadmap 3C] Zoom / Loupe (1x / 2x / 4x) Segmented Control */}
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        className="absolute bottom-2.5 right-2.5 z-10 flex items-center gap-0.5 rounded-xl border border-white/20 bg-black/75 p-0.5 shadow-lg backdrop-blur-md"
+      >
+        {([1, 2, 4] as const).map((z) => (
+          <button
+            key={z}
+            type="button"
+            onClick={() => handleSetZoom(z)}
+            aria-pressed={zoom === z}
+            aria-label={`${z}× ${isTr ? 'Yakınlaştırma' : 'Zoom'}`}
+            className={`font-mono-num min-w-[30px] rounded-lg px-2 py-1 text-[10px] font-bold transition-colors ${
+              zoom === z ? 'bg-white text-black' : 'text-white/85 hover:bg-white/15'
+            }`}
+          >
+            {z}×
+          </button>
+        ))}
+      </div>
     </div>
   );
 };
@@ -135,6 +358,8 @@ interface ImageProStudioModalProps {
   lang: Lang;
   prefs?: Prefs;
   initialFile?: File | null;
+  // [Roadmap 3C] Optional multi-image batch files prop (backward-compatible)
+  files?: PickedFile[];
   initialTab?: ImageProTab;
   onClose: () => void;
   onExportBlob: (blob: Blob, fileName: string, toolLabel: string) => void;
@@ -146,6 +371,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
   lang,
   prefs,
   initialFile = null,
+  files,
   initialTab = 'compare',
   onClose,
   onExportBlob,
@@ -155,7 +381,22 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalFocusTrap(dialogRef, open);
   const [tab, setTab] = useState<ImageProTab>(initialTab);
-  const [file, setFile] = useState<File | null>(initialFile);
+
+  // [Roadmap 3C] Batch file queue state
+  const [batchFiles, setBatchFiles] = useState<File[]>(() => {
+    if (files && files.length > 0) return files.map((pf) => pf.file);
+    return initialFile ? [initialFile] : [];
+  });
+  const [activeIdx, setActiveIdx] = useState<number>(0);
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+    fileName: string;
+  } | null>(null);
+
+  const file: File | null = batchFiles[activeIdx] ?? batchFiles[0] ?? null;
+  const isBatch = batchFiles.length > 1;
+
   const [origUrl, setOrigUrl] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -176,12 +417,14 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
   const [targetFmt, setTargetFmt] = useState<'webp' | 'jpeg'>('webp');
   const [targetResult, setTargetResult] = useState<{blob: Blob; quality: number; scale: number; ext: string} | null>(null);
 
-  // Tab 3: BG Remove & Color Palette
+  // Tab 3: BG Remove & Color Palette + [Roadmap 3C] Eyedropper Color-Pick
   const [bgTol, setBgTol] = useState(34);
   const [bgFeather, setBgFeather] = useState(14);
   const [bgMode, setBgMode] = useState<'edges' | 'global'>('edges');
   const [bgPreviewUrl, setBgPreviewUrl] = useState('');
   const [bgBlob, setBgBlob] = useState<Blob | null>(null);
+  const [bgTargetColor, setBgTargetColor] = useState<BgTargetColor | null>(null);
+  const [bgShowOriginal, setBgShowOriginal] = useState<boolean>(false);
   const [palette, setPalette] = useState<PaletteSwatch[]>([]);
   const [copiedHex, setCopiedHex] = useState('');
 
@@ -189,8 +432,11 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
   const [modernFmt, setModernFmt] = useState<'ico' | 'avif' | 'webp' | 'png'>('ico');
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const appendOnPickRef = useRef<boolean>(false);
   const bgPreviewUrlRef = useRef<string>('');
   const cmpPreviewUrlRef = useRef<string>('');
+  // [Roadmap 3C] Cached offscreen source canvas for instant eyedropper pixel sampling
+  const sourceCanvasRef = useRef<{file: File; canvas: HTMLCanvasElement} | null>(null);
 
   useEffect(() => {
     return () => {
@@ -202,13 +448,26 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
         URL.revokeObjectURL(cmpPreviewUrlRef.current);
         cmpPreviewUrlRef.current = '';
       }
+      if (sourceCanvasRef.current) {
+        sourceCanvasRef.current.canvas.width = 0;
+        sourceCanvasRef.current.canvas.height = 0;
+        sourceCanvasRef.current = null;
+      }
     };
   }, []);
 
   useEffect(() => {
     if (open) {
       setTab(initialTab);
-      if (initialFile) setFile(initialFile);
+      if (files && files.length > 0) {
+        const mapped = files.map((pf) => pf.file);
+        setBatchFiles(mapped);
+        const foundIdx = initialFile ? mapped.findIndex((f) => f === initialFile) : 0;
+        setActiveIdx(foundIdx >= 0 ? foundIdx : 0);
+      } else if (initialFile) {
+        setBatchFiles([initialFile]);
+        setActiveIdx(0);
+      }
       if (prefs) {
         if (prefs.proImageDefaultFormat) setCmpFormat(prefs.proImageDefaultFormat);
         if (typeof prefs.proImageDefaultQuality === 'number') setCmpQuality(prefs.proImageDefaultQuality);
@@ -219,6 +478,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
   }, [
     open,
     initialFile,
+    files,
     initialTab,
     prefs?.proImageDefaultFormat,
     prefs?.proImageDefaultQuality,
@@ -235,11 +495,19 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
       URL.revokeObjectURL(cmpPreviewUrlRef.current);
       cmpPreviewUrlRef.current = '';
     }
+    if (sourceCanvasRef.current && sourceCanvasRef.current.file !== file) {
+      sourceCanvasRef.current.canvas.width = 0;
+      sourceCanvasRef.current.canvas.height = 0;
+      sourceCanvasRef.current = null;
+    }
     setCmpPreview(null);
+    setBgTargetColor(null);
+    setBgShowOriginal(false);
     if (!file) {
       setOrigUrl('');
       setBgBlob(null);
       setBgPreviewUrl('');
+      setPalette([]);
       return;
     }
     const url = URL.createObjectURL(file);
@@ -258,7 +526,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
 
   useEffect(() => {
     setBgBlob(null);
-  }, [bgTol, bgFeather, bgMode]);
+  }, [bgTol, bgFeather, bgMode, bgTargetColor]);
 
   // Debounced live compression preview
   useEffect(() => {
@@ -283,6 +551,63 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
     };
   }, [open, file, tab, cmpFormat, cmpQuality, cmpMaxW]);
 
+  // [Roadmap 3C] Unified BG removal runner supporting both auto-corner and eyedropper target color
+  const runBgRemoveForFile = useCallback(
+    async (targetFile: File, overrideColor?: BgTargetColor | null): Promise<Blob> => {
+      const colorToUse = overrideColor !== undefined ? overrideColor : bgTargetColor;
+      if (colorToUse) {
+        return removeImageBackgroundWithColor(
+          targetFile,
+          colorToUse.rgb,
+          bgTol,
+          bgFeather,
+          bgMode,
+          targetFile === file ? {x: colorToUse.normX, y: colorToUse.normY} : undefined
+        );
+      }
+      return removeImageBackground(targetFile, bgTol, bgFeather, bgMode);
+    },
+    [bgTargetColor, bgTol, bgFeather, bgMode, file]
+  );
+
+  // [Roadmap 3C] Ensure cached offscreen canvas of source image for instant eyedropper sampling
+  const getSourceCanvasForEyedropper = useCallback(async (sourceFile: File): Promise<HTMLCanvasElement> => {
+    if (sourceCanvasRef.current && sourceCanvasRef.current.file === sourceFile) {
+      return sourceCanvasRef.current.canvas;
+    }
+    const url = URL.createObjectURL(sourceFile);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image decode failed'));
+        el.src = url;
+      });
+      const maxDim = 1600;
+      let w = Math.max(1, img.naturalWidth || img.width || 1);
+      let h = Math.max(1, img.naturalHeight || img.height || 1);
+      if (Math.max(w, h) > maxDim) {
+        const s = maxDim / Math.max(w, h);
+        w = Math.max(1, Math.round(w * s));
+        h = Math.max(1, Math.round(h * s));
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', {willReadFrequently: true});
+      if (!ctx) throw new Error('2D context unavailable');
+      ctx.drawImage(img, 0, 0, w, h);
+      if (sourceCanvasRef.current) {
+        sourceCanvasRef.current.canvas.width = 0;
+        sourceCanvasRef.current.canvas.height = 0;
+      }
+      sourceCanvasRef.current = {file: sourceFile, canvas};
+      return canvas;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }, []);
+
   const handleRunTargetKb = async () => {
     if (!file) return;
     setBusy(true);
@@ -302,16 +627,17 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
     }
   };
 
-  const handleRunRemoveBg = async () => {
+  const handleRunRemoveBg = async (overrideColor?: BgTargetColor | null) => {
     if (!file) return;
     setBusy(true);
     try {
-      const blob = await removeImageBackground(file, bgTol, bgFeather, bgMode);
+      const blob = await runBgRemoveForFile(file, overrideColor);
       if (bgPreviewUrlRef.current) URL.revokeObjectURL(bgPreviewUrlRef.current);
       const nextUrl = URL.createObjectURL(blob);
       bgPreviewUrlRef.current = nextUrl;
       setBgBlob(blob);
       setBgPreviewUrl(nextUrl);
+      setBgShowOriginal(false);
     } catch (err) {
       onShowToast?.(
         err instanceof Error
@@ -325,9 +651,48 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
     }
   };
 
+  // [Roadmap 3C] Eyedropper click/tap handler on BG Remover preview image
+  const handleEyedropperSample = async (e: React.MouseEvent<HTMLImageElement>) => {
+    if (!file || busy) return;
+    const imgEl = e.currentTarget;
+    const rect = imgEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const natW = imgEl.naturalWidth || rect.width;
+    const natH = imgEl.naturalHeight || rect.height;
+    const scale = Math.min(rect.width / natW, rect.height / natH);
+    const dispW = natW * scale;
+    const dispH = natH * scale;
+    const offsetX = (rect.width - dispW) / 2;
+    const offsetY = (rect.height - dispH) / 2;
+    const relX = (e.clientX - rect.left - offsetX) / dispW;
+    const relY = (e.clientY - rect.top - offsetY) / dispH;
+    if (relX < 0 || relX > 1 || relY < 0 || relY > 1) return;
+
+    try {
+      const canvas = await getSourceCanvasForEyedropper(file);
+      const ctx = canvas.getContext('2d', {willReadFrequently: true});
+      if (!ctx) return;
+      const px = Math.max(0, Math.min(canvas.width - 1, Math.floor(relX * canvas.width)));
+      const py = Math.max(0, Math.min(canvas.height - 1, Math.floor(relY * canvas.height)));
+      const pixel = ctx.getImageData(px, py, 1, 1).data;
+      const rgb: [number, number, number] = [pixel[0], pixel[1], pixel[2]];
+      const toHex = (n: number) => n.toString(16).padStart(2, '0').toUpperCase();
+      const hex = `#${toHex(rgb[0])}${toHex(rgb[1])}${toHex(rgb[2])}`;
+      const sampled: BgTargetColor = {hex, rgb, normX: relX, normY: relY};
+      setBgTargetColor(sampled);
+      onShowToast?.(isTr ? `Hedef renk seçildi: ${hex}` : `Target color picked: ${hex}`);
+      await handleRunRemoveBg(sampled);
+    } catch {
+      onShowToast?.(isTr ? 'Renk okunamadı.' : 'Unable to sample pixel color.');
+    }
+  };
+
+  // [Roadmap 3C] Single & Batch export engine across Compare, Target KB, BG Remove, and Modern tabs
   const handleExportCurrent = async () => {
-    if (!file) return;
-    const stem = file.name.replace(/\.[^.]+$/, '');
+    const queue = batchFiles.length > 0 ? batchFiles : file ? [file] : [];
+    if (queue.length === 0) return;
+
     const extFromMime = (mime: string, fallback: string) => {
       const m = (mime || '').toLowerCase();
       if (m.includes('avif')) return 'avif';
@@ -336,35 +701,56 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
       if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
       return fallback === 'jpeg' ? 'jpg' : fallback;
     };
-    setBusy(true);
-    try {
+
+    const processSingleFile = async (itemFile: File) => {
+      const stem = itemFile.name.replace(/\.[^.]+$/, '');
       if (tab === 'compare') {
         const currentKey = `${cmpFormat}:${cmpQuality}:${cmpMaxW}`;
         const preview =
-          cmpPreview && cmpPreview.key === currentKey
+          itemFile === file && cmpPreview && cmpPreview.key === currentKey
             ? cmpPreview
-            : await renderLiveImagePreview(file, cmpFormat, cmpQuality / 100, cmpMaxW);
+            : await renderLiveImagePreview(itemFile, cmpFormat, cmpQuality / 100, cmpMaxW);
         const ext = extFromMime(preview.blob.type || preview.mime, cmpFormat);
         onExportBlob(preview.blob, `${stem}_q${cmpQuality}.${ext}`, isTr ? 'Canlı Sıkıştırma' : 'Live Compare Compress');
-        onClose();
       } else if (tab === 'target_kb') {
-        const res = targetResult ?? (await compressImageToTargetKb(file, targetKb, targetFmt));
+        const res =
+          itemFile === file && targetResult
+            ? targetResult
+            : await compressImageToTargetKb(itemFile, targetKb, targetFmt);
         const ext = res.ext || extFromMime(res.blob.type, targetFmt);
         onExportBlob(res.blob, `${stem}_${targetKb}kb.${ext}`, isTr ? 'Hedef Boyut Sıkıştırma' : 'Target KB Compress');
-        onClose();
       } else if (tab === 'bg_palette') {
-        const out = bgBlob ?? (await removeImageBackground(file, bgTol, bgFeather, bgMode));
+        const out = itemFile === file && bgBlob ? bgBlob : await runBgRemoveForFile(itemFile);
         onExportBlob(out, `${stem}_nobg.png`, isTr ? 'Arka Plan Silici' : 'Background Remover');
-        onClose();
       } else if (tab === 'modern') {
         if (modernFmt === 'ico') {
-          const ico = await encodeIcoFromImage(file);
+          const ico = await encodeIcoFromImage(itemFile);
           onExportBlob(ico, `${stem}.ico`, isTr ? 'ICO Dönüştürücü' : 'ICO Generator');
         } else {
-          const res = await renderLiveImagePreview(file, modernFmt, 0.88, 0);
+          const res = await renderLiveImagePreview(itemFile, modernFmt, 0.88, 0);
           const ext = extFromMime(res.blob.type || res.mime, modernFmt);
           onExportBlob(res.blob, `${stem}.${ext}`, isTr ? 'Modern Format Dönüştürücü' : 'Modern Image Export');
         }
+      }
+    };
+
+    setBusy(true);
+    try {
+      if (queue.length === 1) {
+        await processSingleFile(queue[0]);
+        onClose();
+      } else {
+        for (let i = 0; i < queue.length; i++) {
+          const itemFile = queue[i];
+          setBatchProgress({current: i + 1, total: queue.length, fileName: itemFile.name});
+          await new Promise<void>((r) => window.setTimeout(r, 0));
+          await processSingleFile(itemFile);
+        }
+        onShowToast?.(
+          isTr
+            ? `${queue.length} görsel toplu olarak işlendi ve dışa aktarıldı.`
+            : `Processed and exported ${queue.length} images.`
+        );
         onClose();
       }
     } catch (err) {
@@ -376,6 +762,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
             : 'Failed to export image.'
       );
     } finally {
+      setBatchProgress(null);
       setBusy(false);
     }
   };
@@ -400,21 +787,31 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
         className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* [Roadmap 3C] Multi-file input for single or batch image selection */}
         <input
           ref={inputRef}
           type="file"
           accept="image/*,.svg"
+          multiple
           className="hidden"
           onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) setFile(f);
+            const picked = e.target.files ? Array.from(e.target.files) : [];
+            if (picked.length > 0) {
+              if (appendOnPickRef.current && batchFiles.length > 0) {
+                setBatchFiles((prev) => [...prev, ...picked]);
+              } else {
+                setBatchFiles(picked);
+                setActiveIdx(0);
+              }
+            }
+            appendOnPickRef.current = false;
             e.target.value = '';
           }}
         />
 
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-3.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)]/15 text-[var(--accent-text)]">
               <ImageIcon className="h-5 w-5" />
             </div>
@@ -423,20 +820,29 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                 {isTr ? 'Görsel Stüdyosu' : 'Image Studio'}
               </h2>
               <p className="truncate text-[11px] text-[var(--muted)]">
-                {file ? `${file.name} · ${formatBytes(file.size)}` : isTr ? 'Bir görsel seçin' : 'Pick an image'}
+                {file
+                  ? isBatch
+                    ? `${activeIdx + 1}/${batchFiles.length} · ${file.name} · ${formatBytes(file.size)}`
+                    : `${file.name} · ${formatBytes(file.size)}`
+                  : isTr
+                    ? 'Bir veya birden fazla görsel seçin'
+                    : 'Pick one or more images'}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => inputRef.current?.click()}
+              onClick={() => {
+                appendOnPickRef.current = false;
+                inputRef.current?.click();
+              }}
               aria-label={isTr ? 'Görsel seç' : 'Pick image'}
-              title={isTr ? 'Görsel Seç' : 'Pick Image'}
+              title={isTr ? 'Görsel Seç (Çoklu)' : 'Pick Images'}
               className="flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)]"
             >
               <Upload className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{isTr ? 'Görsel Seç' : 'Pick Image'}</span>
+              <span className="hidden sm:inline">{isTr ? 'Görsel Seç' : 'Pick Images'}</span>
             </button>
             <button
               type="button"
@@ -449,6 +855,87 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* [Roadmap 3C] Compact Batch Queue Strip when >1 image is loaded */}
+        {isBatch && (
+          <div className="border-b border-[var(--line)] bg-[var(--inset)]/80 px-4 py-2">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent-text)]">
+                <Layers className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {isTr
+                    ? `Toplu Kuyruk · ${batchFiles.length} görsel`
+                    : `Batch Queue · ${batchFiles.length} images`}
+                </span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    appendOnPickRef.current = true;
+                    inputRef.current?.click();
+                  }}
+                  className="flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[10px] font-bold text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>{isTr ? 'Ekle' : 'Add'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setBatchFiles([]);
+                    setActiveIdx(0);
+                  }}
+                  className="flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[10px] font-bold text-red-700 hover:border-red-500/50 dark:text-red-300 disabled:opacity-40"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>{isTr ? 'Temizle' : 'Clear'}</span>
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {batchFiles.map((bf, idx) => {
+                const selected = idx === activeIdx;
+                return (
+                  <div
+                    key={`${bf.name}-${bf.size}-${idx}`}
+                    className={`flex shrink-0 items-center gap-1 rounded-lg border pl-2 pr-1 py-1 text-[11px] font-semibold transition-colors ${
+                      selected
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--ink)]'
+                        : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveIdx(idx)}
+                      className="max-w-[120px] truncate text-left"
+                      title={bf.name}
+                    >
+                      {idx + 1}. {bf.name}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setBatchFiles((prev) => {
+                          const next = prev.filter((_, i) => i !== idx);
+                          setActiveIdx((cur) => Math.max(0, Math.min(cur, next.length - 1)));
+                          return next;
+                        });
+                      }}
+                      aria-label={`${isTr ? 'Kaldır' : 'Remove'} ${bf.name}`}
+                      className="flex h-5 w-5 items-center justify-center rounded-md hover:bg-black/10 dark:hover:bg-white/10"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Tabs (2-col mobile grid -> 5-col desktop grid so Mono + Large scale never truncates) */}
         <div className="grid grid-cols-2 gap-1.5 border-b border-[var(--line)] bg-[var(--inset)] p-1.5 sm:grid-cols-5">
@@ -485,15 +972,44 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
 
         {/* Body */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
+          {/* [Roadmap 3C] Live i / N Batch Processing Progress Banner */}
+          {batchProgress && (
+            <div className="rounded-2xl border border-[var(--accent)]/45 bg-[var(--accent)]/12 p-3">
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-bold">
+                <span className="flex min-w-0 items-center gap-2 text-[var(--ink)]">
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-text)]" />
+                  <span className="truncate">
+                    {isTr ? 'Toplu işleniyor:' : 'Batch processing:'} {batchProgress.fileName}
+                  </span>
+                </span>
+                <span className="font-mono-num shrink-0 text-[var(--accent-text)]">
+                  {batchProgress.current} / {batchProgress.total}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface)]">
+                <div
+                  className="h-full rounded-full bg-[var(--accent-btn-start,var(--accent))] transition-all duration-200"
+                  style={{width: `${Math.round((batchProgress.current / batchProgress.total) * 100)}%`}}
+                />
+              </div>
+            </div>
+          )}
+
           {!file ? (
             <button
               type="button"
-              onClick={() => inputRef.current?.click()}
+              onClick={() => {
+                appendOnPickRef.current = false;
+                inputRef.current?.click();
+              }}
               className="flex w-full flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed border-[var(--line)] bg-[var(--inset)] py-14 text-center hover:border-[var(--accent)]"
             >
               <Upload className="h-8 w-8 text-[var(--accent-text)]" />
               <p className="text-sm font-bold text-[var(--ink)]">
-                {isTr ? 'Görsel veya SVG Dosyası Seç' : 'Pick an Image or SVG File'}
+                {isTr ? 'Görsel veya SVG Dosyaları Seç' : 'Pick Image or SVG Files'}
+              </p>
+              <p className="text-xs text-[var(--muted)]">
+                {isTr ? 'Toplu işlem için birden fazla görsel seçebilirsiniz' : 'Select multiple images for batch processing'}
               </p>
             </button>
           ) : (
@@ -518,6 +1034,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                       <ImageCompareSlider
                         beforeUrl={origUrl}
                         afterUrl={cmpPreview.url}
+                        lang={lang}
                         beforeLabel={`${isTr ? 'Orijinal' : 'Original'} · ${formatBytes(file.size)}`}
                         afterLabel={`${actualFmtLabel} · ${formatBytes(cmpPreview.size)} ${
                           savingsPct !== null && savingsPct > 0 ? `(-%${savingsPct})` : ''
@@ -587,7 +1104,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
               {/* TAB 2: SMART TARGET KB */}
               {tab === 'target_kb' && (
                 <div className="space-y-3.5">
-                  <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4 space-y-3">
+                  <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4">
                     <p className="text-xs font-bold text-[var(--ink)]">
                       {isTr
                         ? 'Hedef Boyuta Göre Akıllı Sıkıştırma'
@@ -727,8 +1244,8 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Background Remover */}
-                  <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 space-y-3">
+                  {/* Background Remover + [Roadmap 3C] Eyedropper Color-Pick */}
+                  <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--ink)]">
                         <Eraser className="h-4 w-4 text-[var(--accent-text)]" />
@@ -749,6 +1266,60 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                             {m === 'edges' ? (isTr ? 'Kenardan' : 'Edge Fill') : isTr ? 'Tüm Renk' : 'Global'}
                           </button>
                         ))}
+                      </div>
+                    </div>
+
+                    {/* [Roadmap 3C] Eyedropper Target Color Swatch Feedback Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <Pipette className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                        {bgTargetColor ? (
+                          <span className="flex items-center gap-1.5 font-bold text-[var(--ink)]">
+                            <span
+                              className="inline-block h-4 w-4 shrink-0 rounded-md border border-black/25 shadow-sm"
+                              style={{backgroundColor: bgTargetColor.hex}}
+                            />
+                            <span className="font-mono-num">{bgTargetColor.hex}</span>
+                            <span className="text-[10px] font-semibold text-[var(--muted)]">
+                              ({isTr ? 'Damlalık' : 'Picked'})
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="font-semibold text-[var(--muted)]">
+                            {isTr
+                              ? 'Hedef renk için önizlemeye dokunun (Otomatik köşe)'
+                              : 'Tap preview to sample color (Auto corners)'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {bgPreviewUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setBgShowOriginal((v) => !v)}
+                            className="min-h-[28px] rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[10px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                          >
+                            {bgShowOriginal
+                              ? isTr
+                                ? 'Sonucu Göster'
+                                : 'Show Result'
+                              : isTr
+                                ? 'Orijinali Göster'
+                                : 'Show Original'}
+                          </button>
+                        )}
+                        {bgTargetColor && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBgTargetColor(null);
+                              void handleRunRemoveBg(null);
+                            }}
+                            className="min-h-[28px] rounded-lg border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2 text-[10px] font-bold text-[var(--accent-text)]"
+                          >
+                            {isTr ? 'Otomatik' : 'Auto'}
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -790,16 +1361,17 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={handleRunRemoveBg}
+                      onClick={() => void handleRunRemoveBg()}
                       className="morph-accent-btn flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/60 text-xs font-bold"
                     >
                       {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eraser className="h-4 w-4" />}
                       <span>{isTr ? 'Arka Planı Önizle' : 'Preview Transparent Result'}</span>
                     </button>
 
-                    {bgPreviewUrl && (
+                    {/* [Roadmap 3C] Interactive Eyedropper Preview Canvas (always visible when image loaded) */}
+                    {(bgPreviewUrl || origUrl) && (
                       <div
-                        className="flex h-48 items-center justify-center overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2"
+                        className="relative flex h-52 items-center justify-center overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2"
                         style={{
                           backgroundImage:
                             'linear-gradient(45deg, rgba(148,163,184,0.18) 25%, transparent 25%), linear-gradient(-45deg, rgba(148,163,184,0.18) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.18) 75%), linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.18) 75%)',
@@ -807,7 +1379,34 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
                           backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
                         }}
                       >
-                        <img src={bgPreviewUrl} alt="No BG" className="max-h-full max-w-full object-contain" />
+                        <img
+                          src={bgPreviewUrl && !bgShowOriginal ? bgPreviewUrl : origUrl}
+                          alt={bgPreviewUrl && !bgShowOriginal ? 'No BG' : file.name}
+                          onClick={handleEyedropperSample}
+                          title={isTr ? 'Renk seçmek için tıklayın' : 'Click to pick background color'}
+                          className="max-h-full max-w-full cursor-crosshair select-none object-contain"
+                        />
+                        <span className="pointer-events-none absolute left-2 top-2 flex items-center gap-1 rounded-lg bg-black/70 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
+                          <Pipette className="h-3 w-3" />
+                          <span>
+                            {bgPreviewUrl && !bgShowOriginal
+                              ? isTr
+                                ? 'Şeffaf Önizleme · Renk Seç'
+                                : 'Transparent · Tap to Pick'
+                              : isTr
+                                ? 'Renk Seçmek İçin Tıkla'
+                                : 'Tap Image to Sample Color'}
+                          </span>
+                        </span>
+                        {bgTargetColor && (
+                          <span className="pointer-events-none absolute bottom-2 right-2 flex items-center gap-1.5 rounded-lg bg-black/75 px-2 py-1 font-mono text-[10px] font-bold text-white shadow backdrop-blur-sm">
+                            <span
+                              className="inline-block h-3 w-3 rounded-sm border border-white/60"
+                              style={{backgroundColor: bgTargetColor.hex}}
+                            />
+                            {bgTargetColor.hex}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -825,7 +1424,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
 
               {/* TAB 4: MODERN FORMATS (ICO / AVIF / SVG->PNG) */}
               {tab === 'modern' && (
-                <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4 space-y-3">
+                <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4">
                   <p className="text-xs font-bold text-[var(--ink)]">
                     {isTr ? 'Yeni Nesil Format & Uygulama İkonu (.ICO / AVIF / SVG→PNG)' : 'Next-Gen Format & Icon Export (.ICO / AVIF / SVG→PNG)'}
                   </p>
@@ -876,7 +1475,17 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
               className="morph-accent-btn flex min-h-[42px] items-center gap-2 rounded-2xl border border-[var(--accent)]/60 px-6 text-xs font-extrabold shadow-md disabled:opacity-40"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-              <span>{isTr ? 'Dışa Aktar ve Kaydet' : 'Export & Save'}</span>
+              <span>
+                {batchProgress
+                  ? `${batchProgress.current} / ${batchProgress.total}`
+                  : isBatch
+                    ? isTr
+                      ? `Tümünü Dışa Aktar (${batchFiles.length})`
+                      : `Export All (${batchFiles.length})`
+                    : isTr
+                      ? 'Dışa Aktar ve Kaydet'
+                      : 'Export & Save'}
+              </span>
             </button>
           )}
         </div>

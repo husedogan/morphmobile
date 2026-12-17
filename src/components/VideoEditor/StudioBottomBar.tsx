@@ -121,12 +121,12 @@ export const StudioBottomBar: React.FC<StudioBottomBarProps> = React.memo(
 
     return (
       <div
-        className={`shrink-0 border-t border-white/10 bg-[#08080A] pb-[env(safe-area-inset-bottom)] ${className}`}
+        className={`min-w-0 max-w-full shrink-0 overflow-hidden border-t border-white/10 bg-[#08080A] pb-[env(safe-area-inset-bottom)] ${className}`}
         style={{
           paddingBottom: 'max(4px, var(--morph-safe-bottom, env(safe-area-inset-bottom, 0px)))',
         }}
       >
-        <div className="flex items-center">
+        <div className="flex min-w-0 items-center">
           {/* Optional compact Armadillo quick-wheel trigger */}
           {showWheelTrigger && onOpenWheel && (
             <div className="flex shrink-0 items-center border-r border-white/10 pl-1.5 pr-1">
@@ -145,7 +145,7 @@ export const StudioBottomBar: React.FC<StudioBottomBarProps> = React.memo(
           {/* Horizontally scrollable primary tool strip */}
           <nav
             aria-label={tr('Video Düzenleyici Araç Çubuğu', 'Video Editor Toolbar')}
-            className={`no-scrollbar morph-scroll-fade-x flex flex-1 flex-nowrap items-center gap-1 overflow-x-auto px-2 ${
+            className={`no-scrollbar morph-scroll-fade-x flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto px-2 ${
               isCompactLandscape ? 'py-1' : 'pt-1.5 pb-1'
             }`}
           >

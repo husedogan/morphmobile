@@ -1,4 +1,8 @@
+import {FFmpeg} from '@ffmpeg/ffmpeg';
+import {fetchFile, toBlobURL} from '@ffmpeg/util';
 import type {AudioEffectModelId} from '../data/models';
+import {transcodeAudioBlob} from './ffmpegOps';
+import {hasNativeFfmpeg, runNativeFfmpeg} from './nativeBridge';
 
 export type {AudioEffectModelId};
 
@@ -127,6 +131,27 @@ export interface AudioStudioOptions {
   silenceMinDurationSec: number;
   /** Gain multiplier (0.2 to 2.5) */
   gain: number;
+  // [Roadmap Stage 3B/4] Optional target output sample rate (44.1 / 48 kHz)
+  targetSampleRate?: AudioExportSampleRate;
+}
+
+export type AudioExportFormat = 'wav' | 'mp3' | 'm4a' | 'ogg' | 'flac';
+export type AudioExportBitrate = 128 | 192 | 320;
+export type AudioExportSampleRate = 44100 | 48000;
+
+export interface MixAudioOptions {
+  /** Start offset in seconds for Track 2 in 'mix' mode */
+  secondaryOffsetSec?: number;
+  /** Enable real sidechain ducking: Track 1 RMS envelope ducks Track 2 volume */
+  sidechainDucking?: boolean;
+  /** Maximum attenuation depth in dB when Track 1 speaks (default 12 dB) */
+  duckDepthDb?: number;
+  /** Sidechain trigger threshold in dBFS (default -28 dBFS) */
+  duckThresholdDb?: number;
+  /** Envelope attack time in ms (default 25 ms) */
+  duckAttackMs?: number;
+  /** Envelope release time in ms (default 320 ms) */
+  duckReleaseMs?: number;
 }
 
 export const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
@@ -151,24 +176,138 @@ export interface Id3Tags {
   coverMime?: string;
 }
 
+// [Roadmap Stage 3B] Real ITU-R BS.1770-4 K-weighted Integrated LUFS (Stage 1 shelf + Stage 2 RLB HPF + gated 400ms blocks)
 export function estimateIntegratedLufs(buffer: AudioBuffer): number {
   const chCount = buffer.numberOfChannels;
-  if (chCount === 0 || buffer.length === 0) return -60;
-  let sumSq = 0;
-  let count = 0;
-  const step = Math.max(1, Math.floor(buffer.length / 240_000));
+  const len = buffer.length;
+  const sr = buffer.sampleRate || 48000;
+  if (chCount === 0 || len === 0) return -60;
+
+  // Stage 1: ITU-R BS.1770 head acoustics high-shelf pre-filter (bilinear transform for any sample rate)
+  const shelfDb = 3.999843853973347;
+  const shelfF0 = 1681.974450955533;
+  const shelfQ = 0.7071752369554196;
+  const Vh = Math.pow(10, shelfDb / 20);
+  const Vb = Math.pow(Vh, 0.4996667741545416);
+  const Ks = Math.tan((Math.PI * shelfF0) / sr);
+  const sA0 = 1 + Ks / shelfQ + Ks * Ks;
+  const sB0 = (Vh + (Vb * Ks) / shelfQ + Ks * Ks) / sA0;
+  const sB1 = (2 * (Ks * Ks - Vh)) / sA0;
+  const sB2 = (Vh - (Vb * Ks) / shelfQ + Ks * Ks) / sA0;
+  const sA1 = (2 * (Ks * Ks - 1)) / sA0;
+  const sA2 = (1 - Ks / shelfQ + Ks * Ks) / sA0;
+
+  // Stage 2: ITU-R BS.1770 RLB 2nd-order high-pass weighting filter
+  const hpF0 = 38.13547087602444;
+  const hpQ = 0.5003270373238773;
+  const Kh = Math.tan((Math.PI * hpF0) / sr);
+  const hA0 = 1 + Kh / hpQ + Kh * Kh;
+  const hB0 = 1 / hA0;
+  const hB1 = -2 / hA0;
+  const hB2 = 1 / hA0;
+  const hA1 = (2 * (Kh * Kh - 1)) / hA0;
+  const hA2 = (1 - Kh / hpQ + Kh * Kh) / hA0;
+
+  // 400ms blocks with 75% overlap (100ms sub-block hop)
+  const hopSamples = Math.max(1, Math.round(sr * 0.1));
+  const blockSamples = hopSamples * 4;
+  const subBlockCount = Math.floor(len / hopSamples);
+
+  // ITU-R BS.1770 channel weights G_c (L, R, C = 1.0; LFE in 5.1 = 0; Ls, Rs = 1.41)
+  const channelWeight = (c: number): number => {
+    if (chCount >= 6 && c === 3) return 0; // LFE
+    if (chCount >= 5 && ((chCount === 5 && c >= 3) || (chCount >= 6 && c >= 4))) return 1.41;
+    return 1.0;
+  };
+
+  if (subBlockCount < 4) {
+    // Clip shorter than 400ms: compute full K-weighted mean square
+    let totalWeightedEnergy = 0;
+    for (let c = 0; c < chCount; c++) {
+      const g = channelWeight(c);
+      if (g <= 0) continue;
+      const data = buffer.getChannelData(c);
+      let sX1 = 0, sX2 = 0, sY1 = 0, sY2 = 0;
+      let hX1 = 0, hX2 = 0, hY1 = 0, hY2 = 0;
+      let chSumSq = 0;
+      for (let i = 0; i < len; i++) {
+        const x = data[i];
+        const y1 = sB0 * x + sB1 * sX1 + sB2 * sX2 - sA1 * sY1 - sA2 * sY2;
+        sX2 = sX1; sX1 = x; sY2 = sY1; sY1 = y1;
+        const y2 = hB0 * y1 + hB1 * hX1 + hB2 * hX2 - hA1 * hY1 - hA2 * hY2;
+        hX2 = hX1; hX1 = y1; hY2 = hY1; hY1 = y2;
+        chSumSq += y2 * y2;
+      }
+      totalWeightedEnergy += g * (chSumSq / len);
+    }
+    if (totalWeightedEnergy <= 1e-10) return -60;
+    const lufs = -0.691 + 10 * Math.log10(totalWeightedEnergy);
+    return Math.max(-60, Math.min(0, Math.round(lufs * 10) / 10));
+  }
+
+  // Accumulate weighted K-filtered squared energy per 100ms sub-block (O(N), minimal RAM)
+  const subEnergy = new Float64Array(subBlockCount);
+  const fullSamples = subBlockCount * hopSamples;
+
   for (let c = 0; c < chCount; c++) {
+    const g = channelWeight(c);
+    if (g <= 0) continue;
     const data = buffer.getChannelData(c);
-    for (let i = 0; i < data.length; i += step) {
-      const v = data[i];
-      sumSq += v * v;
-      count += 1;
+    let sX1 = 0, sX2 = 0, sY1 = 0, sY2 = 0;
+    let hX1 = 0, hX2 = 0, hY1 = 0, hY2 = 0;
+    let subIdx = 0;
+    let subCount = 0;
+    let subAcc = 0;
+    for (let i = 0; i < fullSamples; i++) {
+      const x = data[i];
+      const y1 = sB0 * x + sB1 * sX1 + sB2 * sX2 - sA1 * sY1 - sA2 * sY2;
+      sX2 = sX1; sX1 = x; sY2 = sY1; sY1 = y1;
+      const y2 = hB0 * y1 + hB1 * hX1 + hB2 * hX2 - hA1 * hY1 - hA2 * hY2;
+      hX2 = hX1; hX1 = y1; hY2 = hY1; hY1 = y2;
+      subAcc += y2 * y2;
+      subCount += 1;
+      if (subCount === hopSamples) {
+        subEnergy[subIdx] += g * subAcc;
+        subIdx += 1;
+        subCount = 0;
+        subAcc = 0;
+      }
     }
   }
-  const meanSq = count > 0 ? sumSq / count : 0;
-  if (meanSq <= 1e-10) return -60;
-  // ITU-R BS.1770 approximate offset (-0.691 dB)
-  const lufs = -0.691 + 10 * Math.log10(meanSq);
+
+  // Compute 400ms overlapping block mean-square power z_j
+  const numBlocks = subBlockCount - 3;
+  const blockPower = new Float64Array(numBlocks);
+  const absGatePower = Math.pow(10, (-70 + 0.691) / 10);
+
+  let absSum = 0;
+  let absCount = 0;
+  for (let j = 0; j < numBlocks; j++) {
+    const z = (subEnergy[j] + subEnergy[j + 1] + subEnergy[j + 2] + subEnergy[j + 3]) / blockSamples;
+    blockPower[j] = z;
+    if (z > absGatePower) {
+      absSum += z;
+      absCount += 1;
+    }
+  }
+
+  if (absCount === 0 || absSum <= 1e-12) return -60;
+
+  // Relative gate threshold: Gamma_r = L_abs - 10 LU (i.e. meanAboveAbs * 10^(-10/10) = meanAboveAbs * 0.1)
+  const relGatePower = (absSum / absCount) * 0.1;
+  let relSum = 0;
+  let relCount = 0;
+  for (let j = 0; j < numBlocks; j++) {
+    const z = blockPower[j];
+    if (z > absGatePower && z > relGatePower) {
+      relSum += z;
+      relCount += 1;
+    }
+  }
+
+  const finalPower = relCount > 0 ? relSum / relCount : absSum / absCount;
+  if (finalPower <= 1e-10) return -60;
+  const lufs = -0.691 + 10 * Math.log10(finalPower);
   return Math.max(-60, Math.min(0, Math.round(lufs * 10) / 10));
 }
 
@@ -293,7 +432,25 @@ export function detectAudioBeats(buffer: AudioBuffer, sensitivity = 0.55): numbe
   return beats;
 }
 
-function stripSilenceFromBuffer(buffer: AudioBuffer, silences: SilenceSegment[]): AudioBuffer {
+// [Roadmap Stage 3B] Exported destructive buffer helpers for Undo/Redo studio edits
+export function trimAudioBuffer(buffer: AudioBuffer, startSec: number, endSec: number): AudioBuffer {
+  const sr = buffer.sampleRate;
+  const numCh = buffer.numberOfChannels;
+  const startSample = Math.max(0, Math.floor(startSec * sr));
+  const endSample = Math.min(
+    buffer.length,
+    Math.max(startSample + Math.floor(sr * 0.1), Math.floor(endSec * sr))
+  );
+  const len = Math.max(1, endSample - startSample);
+  const out = new AudioBuffer({length: len, numberOfChannels: numCh, sampleRate: sr});
+  for (let c = 0; c < numCh; c++) {
+    const src = buffer.getChannelData(c);
+    out.getChannelData(c).set(src.subarray(startSample, startSample + len));
+  }
+  return out;
+}
+
+export function stripSilenceFromBuffer(buffer: AudioBuffer, silences: SilenceSegment[]): AudioBuffer {
   if (silences.length === 0) return buffer;
   const sr = buffer.sampleRate;
   const keepRanges: Array<[number, number]> = [];
@@ -572,11 +729,94 @@ export function connectAudioEffectQueue(
   return head;
 }
 
+// [Roadmap Stage 1 #5] Smooth RMS envelope follower noise gate (eliminates zero-crossing harmonic crackle)
+export function applySmoothDenoiseGate(buffer: AudioBuffer, denoiseStrength: number): void {
+  const k = Math.max(0, Math.min(1, (Number(denoiseStrength) || 0) / 100));
+  if (k <= 0.005) return;
+
+  const sr = buffer.sampleRate || 48000;
+  const numCh = buffer.numberOfChannels;
+  const len = buffer.length;
+  if (numCh === 0 || len === 0) return;
+
+  // Threshold scales from -52 dBFS (subtle) to -30 dBFS (strong); floor scales down to -18 dB
+  const threshDb = -52 + k * 22;
+  const thresh = Math.pow(10, threshDb / 20);
+  const kneeLow = thresh * 0.5;
+  const kneeHigh = thresh * 1.45;
+  const kneeSpan = Math.max(1e-6, kneeHigh - kneeLow);
+  const floorGain = Math.pow(10, -(k * 18) / 20);
+
+  // Smooth RMS envelope follower: 7ms attack, 80ms release, 25ms hold (prevents zero-crossing chatter)
+  const envAttack = 1 - Math.exp(-1 / Math.max(1, sr * 0.007));
+  const envRelease = 1 - Math.exp(-1 / Math.max(1, sr * 0.08));
+  const gainAttack = 1 - Math.exp(-1 / Math.max(1, sr * 0.006));
+  const gainRelease = 1 - Math.exp(-1 / Math.max(1, sr * 0.075));
+  const holdDurationSamples = Math.max(1, Math.round(sr * 0.025));
+
+  const channels: Float32Array[] = [];
+  for (let c = 0; c < numCh; c++) channels.push(buffer.getChannelData(c));
+
+  let envSq = 0;
+  let curGain = 1;
+  let holdCounter = 0;
+
+  for (let i = 0; i < len; i++) {
+    let instSq = 0;
+    for (let c = 0; c < numCh; c++) {
+      const s = channels[c][i];
+      instSq += s * s;
+    }
+    instSq /= numCh;
+
+    const envCoeff = instSq > envSq ? envAttack : envRelease;
+    envSq += envCoeff * (instSq - envSq);
+    const rms = Math.sqrt(Math.max(0, envSq));
+
+    let targetGain: number;
+    if (rms >= kneeHigh) {
+      holdCounter = holdDurationSamples;
+      targetGain = 1.0;
+    } else if (holdCounter > 0) {
+      holdCounter -= 1;
+      targetGain = 1.0;
+    } else if (rms <= kneeLow) {
+      targetGain = floorGain;
+    } else {
+      const t = (rms - kneeLow) / kneeSpan;
+      const smooth = t * t * (3 - 2 * t);
+      targetGain = floorGain + (1 - floorGain) * smooth;
+    }
+
+    const gCoeff = targetGain > curGain ? gainAttack : gainRelease;
+    curGain += gCoeff * (targetGain - curGain);
+
+    for (let c = 0; c < numCh; c++) {
+      channels[c][i] *= curGain;
+    }
+  }
+}
+
+export async function resampleAudioBuffer(
+  buffer: AudioBuffer,
+  targetSampleRate: AudioExportSampleRate
+): Promise<AudioBuffer> {
+  if (buffer.sampleRate === targetSampleRate) return buffer;
+  const outLen = Math.max(1, Math.round((buffer.length * targetSampleRate) / buffer.sampleRate));
+  const offline = new OfflineAudioContext(buffer.numberOfChannels, outLen, targetSampleRate);
+  const src = offline.createBufferSource();
+  src.buffer = buffer;
+  src.connect(offline.destination);
+  src.start(0);
+  return offline.startRendering();
+}
+
 export async function processAudioStudio(
   sourceBuffer: AudioBuffer,
   opts: AudioStudioOptions
 ): Promise<Blob> {
   const sr = sourceBuffer.sampleRate;
+  const outSr = opts.targetSampleRate || sr;
   const numCh = sourceBuffer.numberOfChannels;
   const startSample = Math.max(0, Math.floor(opts.trimStartSec * sr));
   const endSample = Math.min(
@@ -623,16 +863,20 @@ export async function processAudioStudio(
   const hasSubtleEcho = activeEffects.some((e) => e.id === 'subtle_echo');
   const nrLiteEffect = activeEffects.find((e) => e.id === 'noise_reduction_lite');
   const lofiEffect = activeEffects.find((e) => e.id === 'lofi_chill');
-  const echoTailSamples = hasSubtleEcho ? Math.floor(sr * 0.85) : 0;
+  const echoTailSec = hasSubtleEcho ? 0.85 : 0;
+  const renderedDurSec = working.length / sr + echoTailSec;
+  const renderedFrames = Math.max(1, Math.ceil(renderedDurSec * outSr));
 
-  // Build real OfflineAudioContext DSP graph (Denoise HPF + 10-band EQ + Effect Queue + Compressor + Gain + Fades)
-  const offline = new OfflineAudioContext(numCh, working.length + echoTailSamples, sr);
+  // Build real OfflineAudioContext DSP graph (Denoise + 10-band EQ + Effect Queue + Compressor + Gain + Fades)
+  const offline = new OfflineAudioContext(numCh, renderedFrames, outSr);
   const srcNode = offline.createBufferSource();
   srcNode.buffer = working;
 
   let head: AudioNode = srcNode;
 
+  // [Roadmap Stage 1 #5] Denoise spectral shaping aligned with live preview (HPF + gentle high-shelf + air ceiling)
   if (opts.denoiseStrength > 0) {
+    const dk = Math.max(0, Math.min(1, opts.denoiseStrength / 100));
     const hpf = offline.createBiquadFilter();
     hpf.type = 'highpass';
     hpf.frequency.value = 60 + opts.denoiseStrength * 1.4; // 60Hz–200Hz rumble filter
@@ -640,15 +884,19 @@ export async function processAudioStudio(
     head.connect(hpf);
     head = hpf;
 
-    // Gentle high-shelf hiss reduction at high denoise
-    if (opts.denoiseStrength >= 35) {
-      const hiss = offline.createBiquadFilter();
-      hiss.type = 'highshelf';
-      hiss.frequency.value = 9500;
-      hiss.gain.value = -((opts.denoiseStrength - 25) / 75) * 8;
-      head.connect(hiss);
-      head = hiss;
-    }
+    const hissShelf = offline.createBiquadFilter();
+    hissShelf.type = 'highshelf';
+    hissShelf.frequency.value = 8500;
+    hissShelf.gain.value = -(dk * 7.5);
+    head.connect(hissShelf);
+    head = hissShelf;
+
+    const airLp = offline.createBiquadFilter();
+    airLp.type = 'lowpass';
+    airLp.frequency.value = Math.max(10500, Math.min(outSr * 0.45, 18500 - dk * 8000));
+    airLp.Q.value = 0.707;
+    head.connect(airLp);
+    head = airLp;
   }
 
   // 10-Band Peaking EQ
@@ -682,7 +930,7 @@ export async function processAudioStudio(
 
   const gainNode = offline.createGain();
   const baseGain = Math.max(0.1, Math.min(3, opts.gain || 1));
-  const dur = (working.length + echoTailSamples) / sr;
+  const dur = renderedFrames / outSr;
   const fadeIn = Math.min(opts.fadeInSec || 0, dur * 0.45);
   const fadeOut = Math.min(opts.fadeOutSec || 0, dur * 0.45);
 
@@ -703,16 +951,9 @@ export async function processAudioStudio(
 
   const rendered = await offline.startRendering();
 
-  // Soft noise gate pass if denoiseStrength > 0
+  // [Roadmap Stage 1 #5] Smooth RMS envelope follower gate (replaces sample-by-sample zero-crossing clipper)
   if (opts.denoiseStrength > 0) {
-    const gateThresh = (opts.denoiseStrength / 100) * 0.025;
-    const atten = 1 - (opts.denoiseStrength / 100) * 0.72;
-    for (let c = 0; c < rendered.numberOfChannels; c++) {
-      const ch = rendered.getChannelData(c);
-      for (let i = 0; i < ch.length; i++) {
-        if (Math.abs(ch[i]) < gateThresh) ch[i] *= atten;
-      }
-    }
+    applySmoothDenoiseGate(rendered, opts.denoiseStrength);
   }
 
   // Smooth RMS-envelope soft-knee floor attenuation for Noise Reduction Lite
@@ -720,8 +961,8 @@ export async function processAudioStudio(
     const k = Math.max(0, Math.min(1, nrLiteEffect.intensity / 100));
     const thresh = 0.005 + k * 0.011; // ~ -46 to -36 dBFS
     const floorGain = 1 - k * 0.58;
-    const alphaAttack = 1 - Math.exp(-1 / Math.max(1, sr * 0.008));
-    const alphaRelease = 1 - Math.exp(-1 / Math.max(1, sr * 0.065));
+    const alphaAttack = 1 - Math.exp(-1 / Math.max(1, outSr * 0.008));
+    const alphaRelease = 1 - Math.exp(-1 / Math.max(1, outSr * 0.065));
     for (let c = 0; c < rendered.numberOfChannels; c++) {
       const ch = rendered.getChannelData(c);
       let env = 0;
@@ -988,6 +1229,63 @@ function buildApicFrame(bytes: Uint8Array, mime = 'image/jpeg'): Uint8Array {
   return frame;
 }
 
+// [Roadmap Stage 1 #4] Strict MP3 container verification so WAV/M4A/OGG/WebM/FLAC bytes are never corrupted with raw ID3 headers
+export function isValidMp3Bytes(raw: Uint8Array): boolean {
+  if (raw.length < 4) return false;
+  // Reject known non-MP3 containers immediately
+  // RIFF (WAV/AVI), OggS (OGG/Opus), fLaC (FLAC), EBML (WebM/MKV), ISO BMFF ftyp (M4A/MP4)
+  if (
+    (raw[0] === 0x52 && raw[1] === 0x49 && raw[2] === 0x46 && raw[3] === 0x46) ||
+    (raw[0] === 0x4f && raw[1] === 0x67 && raw[2] === 0x67 && raw[3] === 0x53) ||
+    (raw[0] === 0x66 && raw[1] === 0x4c && raw[2] === 0x61 && raw[3] === 0x43) ||
+    (raw[0] === 0x1a && raw[1] === 0x45 && raw[2] === 0xdf && raw[3] === 0xa3) ||
+    (raw.length >= 8 && raw[4] === 0x66 && raw[5] === 0x74 && raw[6] === 0x79 && raw[7] === 0x70)
+  ) {
+    return false;
+  }
+
+  let offset = 0;
+  if (raw.length >= 10 && raw[0] === 0x49 && raw[1] === 0x44 && raw[2] === 0x33) {
+    const tagSize = decodeSynchsafe(raw[6], raw[7], raw[8], raw[9]);
+    offset = 10 + tagSize;
+  }
+
+  // Scan up to 4096 bytes after ID3 header for valid MPEG Audio frame sync (11 set bits + valid layer != 00)
+  const scanEnd = Math.min(raw.length - 2, offset + 4096);
+  for (let i = offset; i < scanEnd; i++) {
+    if (raw[i] === 0xff && (raw[i + 1] & 0xe0) === 0xe0) {
+      const mpegVersion = (raw[i + 1] >> 3) & 0x03;
+      const layer = (raw[i + 1] >> 1) & 0x03;
+      if (mpegVersion !== 1 && layer !== 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export async function isValidMp3Blob(blob: Blob, fileName = ''): Promise<boolean> {
+  const nameLower = fileName.toLowerCase();
+  const mimeLower = (blob.type || '').toLowerCase();
+  const mimeOrExtLooksMp3 = mimeLower.includes('mpeg') || nameLower.endsWith('.mp3');
+  if (!mimeOrExtLooksMp3) return false;
+  // Also sniff actual bytes in case a WAV/M4A/OGG/WebM file was renamed .mp3
+  const head = new Uint8Array(await blob.slice(0, Math.min(blob.size, 65536)).arrayBuffer());
+  return isValidMp3Bytes(head);
+}
+
+export function hasAnyId3Tag(tags: Id3Tags | null | undefined): boolean {
+  if (!tags) return false;
+  return Boolean(
+    tags.title.trim() ||
+      tags.artist.trim() ||
+      tags.album.trim() ||
+      tags.year.trim() ||
+      tags.genre.trim() ||
+      (tags.coverBytes && tags.coverBytes.length > 0)
+  );
+}
+
 export async function writeId3Tags(blob: Blob, tags: Id3Tags): Promise<Blob> {
   const raw = new Uint8Array(await blob.arrayBuffer());
   let audioStart = 0;
@@ -1026,8 +1324,178 @@ export async function writeId3Tags(blob: Blob, tags: Id3Tags): Promise<Blob> {
 
   const audioBody = raw.subarray(audioStart);
   return new Blob([header, ...frames, audioBody] as unknown as BlobPart[], {
-    type: blob.type || 'audio/mpeg',
+    type: 'audio/mpeg',
   });
+}
+
+// [Roadmap Stage 1 #4 & Stage 4] Multi-format Audio Pro exporter honoring Bitrate (128/192/320k), Sample Rate (44.1/48k) & ID3 preservation
+async function runAudioFfmpegWasmWithArgs(
+  wavBlob: Blob,
+  inName: string,
+  outName: string,
+  args: string[],
+  outMime: string,
+  onStatus?: (msg: string) => void
+): Promise<Blob> {
+  const ffmpeg = new FFmpeg();
+  const localBase = typeof window !== 'undefined' ? `${window.location.origin}/ffmpeg` : '/ffmpeg';
+  const cdnBase = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
+  const fetchLocalBlobUrl = async (url: string, mime: string): Promise<string> => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html')) throw new Error('HTML fallback');
+    const ab = await res.arrayBuffer();
+    if (ab.byteLength < 1024) throw new Error('Small payload');
+    return URL.createObjectURL(new Blob([ab], {type: mime}));
+  };
+  let coreURL = '';
+  let wasmURL = '';
+  try {
+    onStatus?.('FFmpeg...');
+    [coreURL, wasmURL] = await Promise.all([
+      fetchLocalBlobUrl(`${localBase}/ffmpeg-core.js`, 'text/javascript'),
+      fetchLocalBlobUrl(`${localBase}/ffmpeg-core.wasm`, 'application/wasm'),
+    ]).catch(async () =>
+      Promise.all([
+        toBlobURL(`${cdnBase}/ffmpeg-core.js`, 'text/javascript'),
+        toBlobURL(`${cdnBase}/ffmpeg-core.wasm`, 'application/wasm'),
+      ])
+    );
+    await ffmpeg.load({coreURL, wasmURL});
+    await ffmpeg.writeFile(inName, await fetchFile(wavBlob));
+    const rc = await ffmpeg.exec(args);
+    if (rc !== 0) throw new Error(`FFmpeg rc=${rc}`);
+    const data = await ffmpeg.readFile(outName);
+    const bytes = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
+    if (bytes.byteLength === 0) throw new Error('Empty encoded output');
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    return new Blob([copy], {type: outMime});
+  } finally {
+    try {
+      ffmpeg.terminate();
+    } catch {
+      // ignore
+    }
+    if (coreURL.startsWith('blob:')) URL.revokeObjectURL(coreURL);
+    if (wasmURL.startsWith('blob:')) URL.revokeObjectURL(wasmURL);
+  }
+}
+
+export async function exportAudioProBlob(
+  wavBlob: Blob,
+  opts: {
+    format: AudioExportFormat;
+    bitrateKbps?: AudioExportBitrate;
+    sampleRateHz?: AudioExportSampleRate;
+    id3Tags?: Id3Tags | null;
+    onStatus?: (msg: string) => void;
+    signal?: AbortSignal;
+  }
+): Promise<Blob> {
+  const {format, bitrateKbps = 192, sampleRateHz = 44100, id3Tags, onStatus, signal} = opts;
+  if (format === 'wav') {
+    return wavBlob;
+  }
+
+  const ts = Date.now();
+  const inName = `ap_in_${ts}.wav`;
+  const outName = `ap_out_${ts}.${format}`;
+  const outMime =
+    format === 'mp3'
+      ? 'audio/mpeg'
+      : format === 'm4a'
+        ? 'audio/mp4'
+        : format === 'ogg'
+          ? 'audio/ogg'
+          : 'audio/flac';
+
+  let args: string[];
+  switch (format) {
+    case 'mp3':
+      args = ['-i', inName, '-vn', '-ar', String(sampleRateHz), '-c:a', 'libmp3lame', '-b:a', `${bitrateKbps}k`, '-y', outName];
+      break;
+    case 'm4a':
+      args = ['-i', inName, '-vn', '-ar', String(sampleRateHz), '-c:a', 'aac', '-b:a', `${bitrateKbps}k`, '-y', outName];
+      break;
+    case 'ogg':
+      args = ['-i', inName, '-vn', '-ar', String(sampleRateHz), '-c:a', 'libvorbis', '-b:a', `${bitrateKbps}k`, '-y', outName];
+      break;
+    case 'flac':
+      args = ['-i', inName, '-vn', '-ar', String(sampleRateHz), '-c:a', 'flac', '-y', outName];
+      break;
+  }
+
+  let encodedBlob: Blob | null = null;
+
+  if (hasNativeFfmpeg()) {
+    try {
+      const nativeOuts = await runNativeFfmpeg({
+        args,
+        inputFiles: [{name: inName, blob: wavBlob}],
+        outputNames: [outName],
+        signal,
+      });
+      if (nativeOuts?.[0]?.blob && nativeOuts[0].blob.size > 0) {
+        encodedBlob = nativeOuts[0].blob.type
+          ? nativeOuts[0].blob
+          : new Blob([nativeOuts[0].blob], {type: outMime});
+      }
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) throw err;
+      // Fallback to WASM below
+    }
+  }
+
+  if (!encodedBlob) {
+    try {
+      encodedBlob = await runAudioFfmpegWasmWithArgs(wavBlob, inName, outName, args, outMime, onStatus);
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) throw err;
+      // Final safety fallback to shared transcodeAudioBlob
+      encodedBlob = await transcodeAudioBlob(wavBlob, format, onStatus, signal);
+    }
+  }
+
+  if (format === 'mp3' && hasAnyId3Tag(id3Tags)) {
+    return writeId3Tags(encodedBlob, id3Tags!);
+  }
+  return encodedBlob;
+}
+
+// [Roadmap Stage 1 #4] Safe ID3 exporter: encodes non-MP3 inputs (WAV/M4A/OGG/WebM/FLAC) to real MP3 BEFORE injecting ID3v2.3 tags
+export async function exportTaggedMp3(
+  sourceFile: Blob,
+  decodedBuffer: AudioBuffer,
+  tags: Id3Tags,
+  opts?: {
+    fileName?: string;
+    bitrateKbps?: AudioExportBitrate;
+    sampleRateHz?: AudioExportSampleRate;
+    ditherEnabled?: boolean;
+    onStatus?: (msg: string) => void;
+    signal?: AbortSignal;
+  }
+): Promise<{blob: Blob; wasTranscoded: boolean}> {
+  const isRealMp3 = await isValidMp3Blob(sourceFile, opts?.fileName ?? '');
+  if (isRealMp3) {
+    const tagged = await writeId3Tags(sourceFile, tags);
+    return {blob: tagged, wasTranscoded: false};
+  }
+
+  const targetSr = opts?.sampleRateHz ?? (decodedBuffer.sampleRate === 48000 ? 48000 : 44100);
+  const readyBuf = await resampleAudioBuffer(decodedBuffer, targetSr);
+  const wavBlob = encodeWavBlob(readyBuf, Boolean(opts?.ditherEnabled));
+  const mp3Blob = await exportAudioProBlob(wavBlob, {
+    format: 'mp3',
+    bitrateKbps: opts?.bitrateKbps ?? 192,
+    sampleRateHz: targetSr,
+    id3Tags: tags,
+    onStatus: opts?.onStatus,
+    signal: opts?.signal,
+  });
+  return {blob: mp3Blob, wasTranscoded: true};
 }
 
 /**
@@ -1129,13 +1597,16 @@ export function applyPitchAndTempo(
 
 /**
  * Merges two AudioBuffers either end-to-end ('append') or overlaid ('mix')
- * with automatic sample-rate resampling and clipping protection.
+ * with automatic sample-rate resampling, optional Track 2 start offset,
+ * real Track-1->Track-2 sidechain ducking, and clipping protection.
  */
+// [Roadmap Stage 3B] Sidechain ducking + Track-2 start offset support
 export function mergeOrMixAudioBuffers(
   primary: AudioBuffer,
   secondary: AudioBuffer,
   mode: 'append' | 'mix',
-  secondaryGain = 0.85
+  secondaryGain = 0.85,
+  mixOpts?: MixAudioOptions
 ): AudioBuffer {
   const sr = primary.sampleRate;
   const numCh = Math.max(primary.numberOfChannels, secondary.numberOfChannels);
@@ -1180,9 +1651,76 @@ export function mergeOrMixAudioBuffers(
     return out;
   }
 
-  // Overlay Mix with gentle peak protection
-  const totalLen = Math.max(primary.length, secResampledLen);
+  // Overlay Mix with optional Track-2 start offset, real sidechain ducking & gentle peak protection
+  const offsetSec = Math.max(0, Number(mixOpts?.secondaryOffsetSec) || 0);
+  const offsetSamples = Math.round(offsetSec * sr);
+  const totalLen = Math.max(primary.length, offsetSamples + secResampledLen);
   const out = new AudioBuffer({length: totalLen, numberOfChannels: numCh, sampleRate: sr});
+
+  // Compute smooth Track 1 RMS sidechain envelope to duck Track 2 cleanly when Track 1 speaks
+  let duckEnvelope: Float32Array | null = null;
+  if (mixOpts?.sidechainDucking) {
+    duckEnvelope = new Float32Array(totalLen);
+    const duckDepthDb = Math.max(3, Math.min(24, Math.abs(Number(mixOpts.duckDepthDb) || 12)));
+    const threshDb = Math.max(-48, Math.min(-10, Number(mixOpts.duckThresholdDb) || -28));
+    const attackMs = Math.max(5, Math.min(100, Number(mixOpts.duckAttackMs) || 25));
+    const releaseMs = Math.max(60, Math.min(1200, Number(mixOpts.duckReleaseMs) || 320));
+
+    const threshAmp = Math.pow(10, threshDb / 20);
+    const kneeLow = threshAmp * 0.65;
+    const kneeHigh = threshAmp * 2.2;
+    const kneeSpan = Math.max(1e-6, kneeHigh - kneeLow);
+    const minDuckGain = Math.pow(10, -duckDepthDb / 20);
+
+    const envAttack = 1 - Math.exp(-1 / Math.max(1, sr * 0.01));
+    const envRelease = 1 - Math.exp(-1 / Math.max(1, sr * 0.14));
+    const gainAttack = 1 - Math.exp(-1 / Math.max(1, sr * (attackMs / 1000)));
+    const gainRelease = 1 - Math.exp(-1 / Math.max(1, sr * (releaseMs / 1000)));
+    const holdSamples = Math.max(1, Math.round(sr * 0.12));
+
+    const pChCount = primary.numberOfChannels;
+    const pChData: Float32Array[] = [];
+    for (let c = 0; c < pChCount; c++) pChData.push(primary.getChannelData(c));
+
+    let envSq = 0;
+    let curGain = 1.0;
+    let holdCnt = 0;
+
+    for (let i = 0; i < totalLen; i++) {
+      let sq = 0;
+      if (i < primary.length) {
+        for (let c = 0; c < pChCount; c++) {
+          const s = pChData[c][i];
+          sq += s * s;
+        }
+        sq /= pChCount;
+      }
+      const ec = sq > envSq ? envAttack : envRelease;
+      envSq += ec * (sq - envSq);
+      const rms = Math.sqrt(Math.max(0, envSq));
+
+      let targetGain: number;
+      if (rms >= kneeHigh) {
+        holdCnt = holdSamples;
+        targetGain = minDuckGain;
+      } else if (rms > kneeLow) {
+        holdCnt = Math.max(holdCnt, Math.round(holdSamples * 0.5));
+        const t = (rms - kneeLow) / kneeSpan;
+        const smooth = t * t * (3 - 2 * t);
+        targetGain = 1 - smooth * (1 - minDuckGain);
+      } else if (holdCnt > 0) {
+        holdCnt -= 1;
+        targetGain = curGain;
+      } else {
+        targetGain = 1.0;
+      }
+
+      const gc = targetGain < curGain ? gainAttack : gainRelease;
+      curGain += gc * (targetGain - curGain);
+      duckEnvelope[i] = curGain;
+    }
+  }
+
   let maxAbs = 0;
   for (let c = 0; c < numCh; c++) {
     const pCh = primary.getChannelData(Math.min(c, primary.numberOfChannels - 1));
@@ -1190,7 +1728,9 @@ export function mergeOrMixAudioBuffers(
     const dst = out.getChannelData(c);
     for (let i = 0; i < totalLen; i++) {
       const a = i < pCh.length ? pCh[i] : 0;
-      const b = i < sCh.length ? sCh[i] * gain2 : 0;
+      const secIdx = i - offsetSamples;
+      const duckMult = duckEnvelope ? duckEnvelope[i] : 1;
+      const b = secIdx >= 0 && secIdx < sCh.length ? sCh[secIdx] * gain2 * duckMult : 0;
       const v = a + b;
       dst[i] = v;
       const absV = Math.abs(v);

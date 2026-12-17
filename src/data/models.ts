@@ -95,6 +95,7 @@ export interface ExportItem {
   nativePath?: string;
   nativeDirectory?: string;
   qualityNotice?: string;
+  starred?: boolean;
 }
 
 export interface ExportResult {
@@ -822,24 +823,11 @@ export interface Prefs {
   wheelInnerStyle?: WheelInnerStylePref;
   wheelMenuStyle?: WheelMenuStylePref;
   uiScale?: UiScalePref;
-  /** Automatically adapt general app UI & text scale per device viewport (default false) */
-  appAutoUiScale?: boolean;
-  /** Density bias when appAutoUiScale is enabled ('compact_fit' | 'balanced' | 'comfort_read') */
-  appAutoScaleMode?: AppAutoScaleModePref;
-  /** Fine root font-size multiplier percentage when appAutoUiScale is enabled (90 - 112, default 100) */
-  appAutoScaleFinePct?: number;
-  /** Also adapt corner softness per screen tier when appAutoUiScale is enabled */
-  appAutoScaleCorners?: boolean;
-  /** Sync Video Editor control sizes automatically alongside appAutoUiScale */
-  appAutoSyncVideoEditor?: boolean;
   cornerStyle?: CornerStylePref;
   reducedMotion?: boolean;
   hapticsEnabled?: boolean;
-  showIntegratedEngines?: boolean;
   /** Defaults to false (icon-first compact tool UI); set true to show verbose tool descriptions & button labels */
   showToolLabels?: boolean;
-  lastEngineAction?: 'update' | 'manage';
-  lastEngineSegment?: 'ffmpeg' | 'office' | 'link' | null;
   downloadEngine?: DownloadEngineId;
   downloadWifiOnly?: boolean;
   cellularLimitMb?: number;
@@ -848,41 +836,48 @@ export interface Prefs {
   concurrentFragments?: number;
   cobaltUrl?: string;
   cobaltApiKey?: string;
-  quickEnginePicker?: boolean;
   wheelConfig?: WheelConfigPrefs;
   videoEditorSizing?: Partial<VideoEditorSizingPrefs>;
   /** Automatically optimize all 4 Video Editor control sizes per device & viewport (default false) */
   videoEditorAutoSizing?: boolean;
   /** Hide Android system bottom navigation bar while Video Editor is open (default false: stays visible) */
   videoEditorHideNavBar?: boolean;
+  /** Promoted stable Video Editor smart preview height setting (migrated from expVeSmartInspectorPreview) */
+  veSmartInspectorPreview?: boolean;
+  /** Promoted stable timeline audio layout toggle & mode */
+  timelineAudioLayoutEnabled?: boolean;
+  timelineAudioLayoutMode?: ExpTimelineAudioLayoutMode;
+  /** Promoted stable timeline audio waveform style toggle & mode */
+  timelineWaveformStyleEnabled?: boolean;
+  timelineWaveformStyle?: ExpTimelineWaveformStyle;
+  /** Promoted stable job progress floating capsule & detail level */
+  jobFloatingDefault?: boolean;
+  jobDetailedMetrics?: boolean;
+  jobDetailLevel?: ExpJobDetailLevel;
+  /** Promoted stable recommended download engine glow highlight */
+  dlRecommendedEngineGlow?: boolean;
+  /** Stage 2-3 Downloader & Utility settings */
+  dlRateLimitKbps?: number;
+  ytDlpUpdateChannel?: 'stable' | 'nightly';
+  dlAutoSubFolder?: boolean;
+  dlFilenameTemplate?: string;
+  dlPoToken?: string;
+  dlProxyUrl?: string;
+  dlForceH264?: boolean;
+  dlSkipDuplicates?: boolean;
+  dlScheduleChargeWifiOnly?: boolean;
+  defaultFilenameTemplate?: string;
+  autoStripExifOnExport?: boolean;
+  libraryAutoCleanDays?: number;
+  defaultOcrLang?: 'tur' | 'eng' | 'tur+eng' | 'deu' | 'fra' | 'spa' | 'ara' | 'rus';
+  qrDefaultEcc?: 'L' | 'M' | 'Q' | 'H';
+  veDefaultBitrateMbps?: number;
+  veEncoderPreset?: 'ultrafast' | 'veryfast' | 'fast';
+  veLoudnormEnabled?: boolean;
+  veHardwareEncodeEnabled?: boolean;
+  studioDiscoveryDismissed?: boolean;
   /** Personal toggle (default true): enables 8s Developer card H♥S cloud easter egg */
   devCloudEasterEggEnabled?: boolean;
-  /** Shell fill style: linear, radial, conic, or solid */
-  /** Outer shell linear/conic gradient angle in degrees (0 - 360, default 135) */
-  /** Outer neon glow intensity (0 - 100, default 0) */
-  /** Pulse outer neon glow softly */
-  /** Outer shell border/rim thickness in px (0 - 4, default 1) */
-  /** Outer shell border line style */
-  /** Emblem inner ring line style */
-  /** Emblem inner ring stroke width (0.8 - 3.2, default 1.65) */
-  /** Overall shell size multiplier (0.85 - 1.2, default 1) */
-  /** Optional custom corner radius % override (0 - 50, null = default shape) */
-  /** Surface texture pattern overlaid on the outer shell */
-  /** Surface texture opacity (0 - 100, default 40) */
-  /** Specular gloss / glass reflection mode on shell */
-  /** Specular gloss opacity (0 - 100, default 45) */
-  /** Inner radial edge vignette intensity (0 - 100, default 0) */
-  /** Idle breathing / heartbeat / floating animation */
-  /** Independent inner emblem motion mode */
-  /** Interactive tap micro-reaction effect */
-  /** Decorative outer orbit halo ring around shell */
-  /** Color saturation boost percentage (75 - 150, default 100) */
-  /** Logo margin / padding inside the emblem frame (0 - 24%, default 6) */
-  /** Dedicated logo background preset ('auto' uses outer shell gradient) */
-  /** Optional custom solid background color independent of outer shell gradient */
-  /** Emblem contrast adjustment (75 - 150%, default 100) */
-  /** Horizontal emblem offset inside the 28×28 frame (-4 to +4 viewBox units, default 0) */
-  /** Vertical emblem offset inside the 28×28 frame (-4 to +4 viewBox units, default 0) */
   // Developer-Only ("Sana Özel") Global UI & Runtime Overrides
   devOledBlack?: boolean;
   devCustomAccent?: string | null;
@@ -1051,12 +1046,8 @@ export interface Prefs {
   expSnifferNativeFetch?: boolean;
   /** Experimental (default true): Download & mux unencrypted HLS (.m3u8) streams into a single MP4 via FFmpeg */
   expSnifferHlsMux?: boolean;
-  /** Experimental (default true): Open Android In-App WebView browser to live-capture JS/iframe media streams */
-  expSnifferInAppBrowser?: boolean;
   /** Experimental (default true): Probe detected stream size (MB), duration & resolution in Stream Sniffer */
   expSnifferSizeProbe?: boolean;
-  /** Experimental (default false): Show compact inline video/audio mini preview player for detected streams */
-  expSnifferMiniPreview?: boolean;
   /** Experimental (default false): Keep captured sniffer stream list across navigation/retries until cleared */
   expSnifferKeepResults?: boolean;
   /** Experimental (default false): Show PC/Mobile User-Agent toggle button in the in-app capture browser toolbar */
@@ -1152,18 +1143,27 @@ export interface Prefs {
 export const PREF_BOOL_KEYS: ReadonlyArray<keyof Prefs> = [
   'simpleMode',
   'showQuickWheel',
-  'appAutoUiScale',
-  'appAutoScaleCorners',
-  'appAutoSyncVideoEditor',
   'reducedMotion',
   'hapticsEnabled',
-  'showIntegratedEngines',
   'showToolLabels',
   'downloadWifiOnly',
   'autoFallbackEngine',
-  'quickEnginePicker',
   'videoEditorAutoSizing',
   'videoEditorHideNavBar',
+  'veSmartInspectorPreview',
+  'timelineAudioLayoutEnabled',
+  'timelineWaveformStyleEnabled',
+  'jobFloatingDefault',
+  'jobDetailedMetrics',
+  'dlRecommendedEngineGlow',
+  'dlAutoSubFolder',
+  'dlForceH264',
+  'dlSkipDuplicates',
+  'dlScheduleChargeWifiOnly',
+  'autoStripExifOnExport',
+  'veLoudnormEnabled',
+  'veHardwareEncodeEnabled',
+  'studioDiscoveryDismissed',
   'devCloudEasterEggEnabled',
   'devOledBlack',
   'devPerfHud',
@@ -1236,9 +1236,7 @@ export const PREF_BOOL_KEYS: ReadonlyArray<keyof Prefs> = [
   'expSnifferCustomHeaders',
   'expSnifferNativeFetch',
   'expSnifferHlsMux',
-  'expSnifferInAppBrowser',
   'expSnifferSizeProbe',
-  'expSnifferMiniPreview',
   'expSnifferKeepResults',
   'expSnifferShowUaToggle',
   'expSnifferShowCurlTool',
@@ -2338,7 +2336,7 @@ export function convertTargetsForSelection(files: PickedFile[]): string[] {
   if (files.length === 0) return [];
   const kinds = Array.from(new Set(files.map((f) => f.kind)));
   if (kinds.length !== 1) return [];
-  if (kinds[0] === 'image') return ['jpg', 'png', 'webp', 'gif', 'ico', 'bmp', 'svg', 'pdf'];
+  if (kinds[0] === 'image') return ['jpg', 'png', 'webp', 'avif', 'gif', 'ico', 'bmp', 'svg', 'pdf'];
   if (kinds[0] === 'pdf') return ['jpg', 'png', 'webp', 'docx', 'txt', 'html'];
   if (kinds[0] === 'video') return ['mp4', 'webm', 'mov', 'mkv', 'avi', 'gif', 'mp3', 'm4a', 'wav'];
   if (kinds[0] === 'audio') return ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'opus', 'mp4'];
@@ -2361,9 +2359,9 @@ export function toolsForSelection(files: PickedFile[]): ToolDef[] {
   if (kinds.length === 1) {
     const k = kinds[0];
     if (k === 'image') {
-      result.push('CONVERT', 'COMPRESS', 'OCR_TEXT', 'DPI_CONVERT', 'SCAN_DOC', 'SOCIAL_FIT', 'FILTERS', 'WATERMARK', 'METADATA');
+      result.push('CONVERT', 'COMPRESS', 'CROP', 'OCR_TEXT', 'DPI_CONVERT', 'SCAN_DOC', 'SOCIAL_FIT', 'FILTERS', 'WATERMARK', 'METADATA');
       if (files.length === 1) {
-        result.push('EDIT', 'CROP', 'REDACT', 'FRAME', 'IMAGE_GRID_SPLIT', 'PASSPORT_GRID', 'ICON_PACK');
+        result.push('EDIT', 'REDACT', 'FRAME', 'IMAGE_GRID_SPLIT', 'PASSPORT_GRID', 'ICON_PACK');
       } else {
         result.push('COLLAGE', 'GIF_MAKE');
       }
@@ -2382,12 +2380,19 @@ export function toolsForSelection(files: PickedFile[]): ToolDef[] {
           'PDF_GRAYSCALE',
           'PDF_NUP',
           'PDF_OPTIMIZE',
+          'OCR_TEXT',
           'METADATA'
         );
       }
       result.push('PDF_TO_IMAGES');
     } else if (k === 'archive' && files.length === 1) {
       result.push('ZIP_EXTRACT');
+    }
+  } else if (kinds.length > 1) {
+    // Allow heterogeneous (mixed-type) batch conversion when every selected file has convertible targets
+    const allConvertible = files.every((f) => convertTargetsForSelection([f]).length > 0);
+    if (allConvertible) {
+      result.push('CONVERT');
     }
   }
 

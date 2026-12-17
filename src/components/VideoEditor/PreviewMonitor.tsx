@@ -18,10 +18,13 @@ import {
 } from 'lucide-react';
 import {
   AudioMasterDspSettings,
+  ClipMaskSettings,
+  ColorGradingSettings,
   DEFAULT_PIP_RECT,
   DEFAULT_WATERMARK,
   NleProjectState,
   TimelineFxClip,
+  TimelineShapeClip,
   TimelineTextClip,
   TimelineVideoClip,
   audioClipTimelineDuration,
@@ -29,12 +32,13 @@ import {
   formatSmpteTimecode,
   getClipAudioTrackRow,
   getClipTrackIndex,
+  interpolateAudioVolume,
   isClipPipOverlay,
   sampleClipSpeedAtProgress,
   timelineOffsetToSourceOffset,
 } from '../../engine/videoTimelineEngine';
 import {applyLiveAudioDsp} from '../../engine/liveAudioDsp';
-import {InterpolatedKeyframeState} from '../../engine/keyframeEngine';
+import {InterpolatedKeyframeState, interpolateClipKeyframes} from '../../engine/keyframeEngine';
 import {
   ActiveFxOverlayEntry,
   EvaluatedClipAnimStyle,
@@ -44,6 +48,108 @@ import {
 } from '../../engine/previewEngine';
 import {evaluateTextAnimation} from '../../engine/textAnimationEngine';
 import {StudioTooltipBtn} from './StudioTooltipBtn';
+
+function buildCssMaskStyle(mask?: ClipMaskSettings): React.CSSProperties {
+  if (!mask || mask.shape === 'none') return {};
+  const cx = Math.max(0, Math.min(100, mask.posX ?? 50));
+  const cy = Math.max(0, Math.min(100, mask.posY ?? 50));
+  const scale = Math.max(10, Math.min(150, mask.scale ?? 70));
+  const feather = Math.max(0, Math.min(100, mask.feather ?? 0));
+  const angle = Number.isFinite(mask.angle) ? mask.angle : 0;
+  const inv = Boolean(mask.invert);
+
+  const solid = inv ? 'transparent' : 'black';
+  const clear = inv ? 'black' : 'transparent';
+
+  if (mask.shape === 'linear') {
+    const halfFeather = Math.max(0.5, feather * 0.45);
+    const stopA = Math.max(0, Math.min(100, cy - halfFeather));
+    const stopB = Math.max(stopA + 0.1, Math.min(100, cy + halfFeather));
+    const grad = `linear-gradient(${angle}deg, ${solid} 0%, ${solid} ${stopA.toFixed(1)}%, ${clear} ${stopB.toFixed(1)}%, ${clear} 100%)`;
+    return {maskImage: grad, WebkitMaskImage: grad};
+  }
+
+  if (mask.shape === 'radial' || mask.shape === 'circle') {
+    const r = Math.max(8, scale * 0.5);
+    const inner = Math.max(0, r - feather * 0.38);
+    const outer = Math.min(100, r + Math.max(0.5, feather * 0.38));
+    const grad = `radial-gradient(circle at ${cx.toFixed(1)}% ${cy.toFixed(1)}%, ${solid} 0%, ${solid} ${inner.toFixed(1)}%, ${clear} ${outer.toFixed(1)}%, ${clear} 100%)`;
+    return {maskImage: grad, WebkitMaskImage: grad};
+  }
+
+  if (mask.shape === 'rect') {
+    const halfW = Math.max(6, scale * 0.44);
+    const halfH = Math.max(6, scale * 0.44);
+    const f = Math.max(0.5, feather * 0.25);
+    if (!inv && feather < 2) {
+      const top = Math.max(0, cy - halfH);
+      const bottom = Math.max(0, 100 - (cy + halfH));
+      const left = Math.max(0, cx - halfW);
+      const right = Math.max(0, 100 - (cx + halfW));
+      return {
+        clipPath: `inset(${top.toFixed(1)}% ${right.toFixed(1)}% ${bottom.toFixed(1)}% ${left.toFixed(1)}% round 12px)`,
+      };
+    }
+    const inner = Math.max(0, Math.min(halfW, halfH) - f);
+    const outer = Math.min(100, Math.max(halfW, halfH) + f);
+    const grad = `radial-gradient(ellipse ${halfW.toFixed(1)}% ${halfH.toFixed(1)}% at ${cx.toFixed(1)}% ${cy.toFixed(1)}%, ${solid} 0%, ${solid} ${Math.max(0, 100 - (outer - inner) * 1.4).toFixed(1)}%, ${clear} 100%)`;
+    return {maskImage: grad, WebkitMaskImage: grad};
+  }
+
+  return {};
+}
+
+function buildClipColorCssFilter(
+  grading?: Partial<ColorGradingSettings>,
+  colorFilter?: string
+): string {
+  const parts: string[] = [];
+  if (grading) {
+    const bright =
+      1 +
+      ((grading.brightness || 0) +
+        (grading.exposure || 0) * 0.45 +
+        (grading.hslLumShift || 0) * 0.4 +
+        (grading.curveMid || 0) * 0.35) /
+        100;
+    const cont =
+      1 +
+      ((grading.contrast || 0) +
+        ((grading.curveHighlight || 0) - (grading.curveShadow || 0)) * 0.45) /
+        100;
+    const sat = 1 + ((grading.saturation || 0) + (grading.hslSatBoost || 0) * 0.6) / 100;
+    if (Math.abs(bright - 1) > 0.01) parts.push(`brightness(${Math.max(0.2, bright).toFixed(2)})`);
+    if (Math.abs(cont - 1) > 0.01) parts.push(`contrast(${Math.max(0.2, cont).toFixed(2)})`);
+    if (Math.abs(sat - 1) > 0.01) parts.push(`saturate(${Math.max(0, sat).toFixed(2)})`);
+    if (Math.abs(grading.temperature || 0) > 2) {
+      if ((grading.temperature || 0) > 0) {
+        parts.push(`sepia(${Math.min(0.65, (grading.temperature || 0) / 160).toFixed(2)})`);
+      } else {
+        parts.push(`hue-rotate(${Math.round((grading.temperature || 0) * 0.35)}deg)`);
+      }
+    }
+    const hueDeg = Math.round((grading.hslHueShift || 0) + (grading.tint || 0) * 0.25);
+    if (Math.abs(hueDeg) > 1) {
+      parts.push(`hue-rotate(${hueDeg}deg)`);
+    }
+  }
+  if (colorFilter && colorFilter !== 'none' && colorFilter !== 'orig') {
+    if (colorFilter === 'bw' || colorFilter === 'noir') parts.push('grayscale(1) contrast(1.16)');
+    else if (colorFilter === 'cinema' || colorFilter === 'cinematic')
+      parts.push('contrast(1.12) saturate(1.14)');
+    else if (colorFilter === 'warm') parts.push('sepia(0.22) saturate(1.15)');
+    else if (colorFilter === 'cool') parts.push('hue-rotate(-14deg) saturate(1.08)');
+    else if (colorFilter === 'vintage') parts.push('sepia(0.32) contrast(0.95) brightness(1.03)');
+    else if (colorFilter === 'vivid') parts.push('contrast(1.14) saturate(1.38)');
+  }
+  return parts.join(' ');
+}
+
+function mapBlendModeCss(mode?: TimelineVideoClip['blendMode']): React.CSSProperties['mixBlendMode'] {
+  if (!mode || mode === 'normal') return undefined;
+  if (mode === 'add') return 'plus-lighter';
+  return mode;
+}
 
 const TRANSPARENT_POSTER =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -255,6 +361,9 @@ interface PreviewMonitorProps {
   onQuickToggleKeyframe: () => void;
   onToggleMute: () => void;
   onCaptureSnapshot: () => void;
+  selectedShapeId?: string | null;
+  onSelectShape?: (shapeId: string) => void;
+  onStartShapeDrag?: (e: React.PointerEvent, shapeId: string, mode?: 'move' | 'resize') => void;
 }
 
 /**
@@ -363,6 +472,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   onQuickToggleKeyframe,
   onToggleMute,
   onCaptureSnapshot,
+  selectedShapeId = null,
+  onSelectShape,
+  onStartShapeDrag,
 }) => {
   const tr = (t: string, e: string) => (isTr ? t : e);
   const [holdCompareActive, setHoldCompareActive] = React.useState(false);
@@ -690,9 +802,15 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
       ? `inset(${evaluatedClipAnim.clipPathInset.top.toFixed(1)}% ${evaluatedClipAnim.clipPathInset.right.toFixed(1)}% ${evaluatedClipAnim.clipPathInset.bottom.toFixed(1)}% ${evaluatedClipAnim.clipPathInset.left.toFixed(1)}%)`
       : undefined;
 
+  const activeClipMaskStyle = React.useMemo(
+    () => (!compareOriginal ? buildCssMaskStyle(activeTimelineClip?.mask) : {}),
+    [compareOriginal, activeTimelineClip?.mask]
+  );
+
   const stageMaskClipPath =
     evaluatedTransition.clipPathOverride ||
     animClipPathInset ||
+    activeClipMaskStyle.clipPath ||
     (!compareOriginal
       ? project.vfx.maskShape === 'circle'
         ? `circle(${Math.max(1, Math.round(stageShortEdge * 0.42))}px at 50% 50%)`
@@ -700,6 +818,31 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           ? `inset(12% 12% 12% 12% round ${Math.max(12, Math.round(stageShortEdge * 0.028))}px)`
           : undefined
       : undefined);
+
+  const activeAdjustmentLayers = React.useMemo(
+    () =>
+      compareOriginal
+        ? []
+        : project.videoClips.filter(
+            (c) =>
+              Boolean(c.isAdjustmentLayer) &&
+              playhead >= c.timelineStart - 0.02 &&
+              playhead <= c.timelineStart + clipTimelineDuration(c) + 0.02
+          ),
+    [compareOriginal, project.videoClips, playhead]
+  );
+
+  const activeShapeOverlays = React.useMemo(
+    () =>
+      compareOriginal
+        ? []
+        : (project.shapeClips ?? []).filter(
+            (s) =>
+              playhead >= s.timelineStart - 0.02 &&
+              playhead <= s.timelineStart + s.durationSec + 0.02
+          ),
+    [compareOriginal, project.shapeClips, playhead]
+  );
 
   // Compose extended 3D / non-uniform clip animation transform for paused state (when playing, VideoEditor drives animStageRef at 60fps imperatively)
   const animStageTransform = React.useMemo(() => {
@@ -946,6 +1089,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
               }}
               style={{
                 clipPath: stageMaskClipPath,
+                maskImage: activeClipMaskStyle.maskImage,
+                WebkitMaskImage: activeClipMaskStyle.WebkitMaskImage,
               }}
               className={`relative z-[1] h-full w-full ${
                 hasShakeFx
@@ -1184,33 +1329,157 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           {/* Synchronized Multi-Row V2..V5 Overlay / Picture-in-Picture Layers */}
           {trackVisibility.v2 &&
             !compareOriginal &&
-            resolvedPipList.map((pipClip, pipIdx) => {
-              const pipSrc =
-                (resolveClipVideoSrc ? resolveClipVideoSrc(pipClip) : null) ??
-                (pipIdx === 0 ? activeV2VideoSrc : null) ??
-                activePreviewVideoSrc;
-              if (!pipSrc) return null;
+            resolvedPipList
+              .filter((c) => !c.isAdjustmentLayer)
+              .map((pipClip, pipIdx) => {
+                const pipSrc =
+                  (resolveClipVideoSrc ? resolveClipVideoSrc(pipClip) : null) ??
+                  (pipIdx === 0 ? activeV2VideoSrc : null) ??
+                  activePreviewVideoSrc;
+                if (!pipSrc) return null;
+                return (
+                  <PipLayerVideo
+                    key={pipClip.id}
+                    pipClip={pipClip}
+                    src={pipSrc}
+                    isPrimaryPip={pipIdx === 0}
+                    primaryRef={v2VideoRef}
+                    isSelected={selectedClip?.id === pipClip.id}
+                    zOrder={10 + getClipTrackIndex(pipClip)}
+                    playhead={playhead}
+                    isPlaying={isPlaying}
+                    masterMuted={project.masterMuted}
+                    masterVolume={project.masterVolume}
+                    a1Visible={trackVisibility.a1}
+                    a2Visible={trackVisibility.a2}
+                    audioDsp={project.audioDsp}
+                    chromaKeyEnabled={
+                      pipClip.vfx?.chromaKeyEnabled !== undefined
+                        ? Boolean(pipClip.vfx.chromaKeyEnabled)
+                        : chromaOnPip
+                    }
+                    chromaKeyColor={
+                      pipClip.vfx?.chromaKeyColor || project.vfx.chromaKeyColor || '#00FF00'
+                    }
+                    chromaKeySimilarity={
+                      pipClip.vfx?.chromaKeySimilarity ?? project.vfx.chromaKeySimilarity ?? 25
+                    }
+                    onStartPipDrag={onStartPipDrag}
+                  />
+                );
+              })}
+
+          {/* VE-03: Active Adjustment Layers (color/LUT grading across all tracks beneath) */}
+          {!compareOriginal &&
+            !isInGap &&
+            activeAdjustmentLayers.map((adj) => {
+              const adjFilter = buildClipColorCssFilter(adj.colorGrading, adj.colorFilter);
+              if (!adjFilter) return null;
+              const adjMask = buildCssMaskStyle(adj.mask);
               return (
-                <PipLayerVideo
-                  key={pipClip.id}
-                  pipClip={pipClip}
-                  src={pipSrc}
-                  isPrimaryPip={pipIdx === 0}
-                  primaryRef={v2VideoRef}
-                  isSelected={selectedClip?.id === pipClip.id}
-                  zOrder={10 + getClipTrackIndex(pipClip)}
-                  playhead={playhead}
-                  isPlaying={isPlaying}
-                  masterMuted={project.masterMuted}
-                  masterVolume={project.masterVolume}
-                  a1Visible={trackVisibility.a1}
-                  a2Visible={trackVisibility.a2}
-                  audioDsp={project.audioDsp}
-                  chromaKeyEnabled={chromaOnPip}
-                  chromaKeyColor={project.vfx.chromaKeyColor || '#00FF00'}
-                  chromaKeySimilarity={project.vfx.chromaKeySimilarity ?? 25}
-                  onStartPipDrag={onStartPipDrag}
+                <div
+                  key={adj.id}
+                  aria-hidden="true"
+                  style={{
+                    backdropFilter: adjFilter,
+                    WebkitBackdropFilter: adjFilter,
+                    opacity: Math.max(0.05, Math.min(1, (adj.opacity ?? 100) / 100)),
+                    ...adjMask,
+                  }}
+                  className="pointer-events-none absolute inset-0 z-[15]"
                 />
+              );
+            })}
+
+          {/* VE-14: Vector Shapes, Arrows & Regional Censor (Blur / Pixelate) Boxes */}
+          {!compareOriginal &&
+            activeShapeOverlays.map((shape: TimelineShapeClip) => {
+              const isSel = selectedShapeId === shape.id;
+              const op = Math.max(0.05, Math.min(1, (shape.opacity ?? 100) / 100));
+              const isBlur = shape.shapeType === 'blur_box';
+              const isPixel = shape.shapeType === 'pixelate_box';
+              const blurPx = Math.max(4, Math.min(48, Math.round(shape.blurStrength ?? 18)));
+              return (
+                <div
+                  key={shape.id}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onSelectShape?.(shape.id);
+                    onStartShapeDrag?.(e, shape.id, 'move');
+                  }}
+                  style={{
+                    left: `${shape.x * 100}%`,
+                    top: `${shape.y * 100}%`,
+                    width: `${shape.w * 100}%`,
+                    height: `${shape.h * 100}%`,
+                    opacity: op,
+                    transform: shape.rotation ? `rotate(${shape.rotation}deg)` : undefined,
+                    backdropFilter: isBlur
+                      ? `blur(${blurPx}px)`
+                      : isPixel
+                        ? `blur(${Math.max(4, Math.round(blurPx * 0.55))}px) contrast(1.15)`
+                        : undefined,
+                    WebkitBackdropFilter: isBlur
+                      ? `blur(${blurPx}px)`
+                      : isPixel
+                        ? `blur(${Math.max(4, Math.round(blurPx * 0.55))}px) contrast(1.15)`
+                        : undefined,
+                    backgroundColor:
+                      isBlur || isPixel
+                        ? 'rgba(15, 23, 42, 0.16)'
+                        : shape.shapeType === 'arrow'
+                          ? 'transparent'
+                          : shape.filled
+                            ? shape.color || 'transparent'
+                            : 'transparent',
+                    backgroundImage: isPixel
+                      ? 'repeating-linear-gradient(0deg, rgba(255,255,255,0.14) 0px, rgba(255,255,255,0.14) 1px, transparent 1px, transparent 8px), repeating-linear-gradient(90deg, rgba(0,0,0,0.2) 0px, rgba(0,0,0,0.2) 1px, transparent 1px, transparent 8px)'
+                      : undefined,
+                    border:
+                      shape.shapeType === 'rect' || shape.shapeType === 'circle'
+                        ? `${Math.max(1, shape.strokeWidth)}px solid ${shape.color}`
+                        : undefined,
+                    borderRadius: shape.shapeType === 'circle' ? '9999px' : '4px',
+                  }}
+                  className={`absolute z-[24] cursor-move touch-none select-none ${
+                    isSel ? 'ring-2 ring-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.45)]' : ''
+                  }`}
+                >
+                  {shape.shapeType === 'arrow' && (
+                    <svg
+                      viewBox="0 0 100 40"
+                      preserveAspectRatio="none"
+                      className="pointer-events-none h-full w-full overflow-visible"
+                    >
+                      <line
+                        x1="6"
+                        y1="20"
+                        x2="82"
+                        y2="20"
+                        stroke={shape.color}
+                        strokeWidth={Math.max(2, shape.strokeWidth * 1.4)}
+                        strokeLinecap="round"
+                      />
+                      <polyline
+                        points="68,8 88,20 68,32"
+                        fill="none"
+                        stroke={shape.color}
+                        strokeWidth={Math.max(2, shape.strokeWidth * 1.4)}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  )}
+                  {isSel && onStartShapeDrag && (
+                    <div
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        onStartShapeDrag(e, shape.id, 'resize');
+                      }}
+                      className="absolute -bottom-2 -right-2 flex h-7 w-7 cursor-nwse-resize touch-none items-center justify-center rounded-full border-2 border-white bg-amber-400 shadow"
+                    />
+                  )}
+                </div>
               );
             })}
 
@@ -2863,9 +3132,10 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
 
     const audioRow = getClipAudioTrackRow(pipClip);
     const rowVisible = audioRow === 0 ? a1Visible : a2Visible;
+    const envVol = interpolateAudioVolume(pipClip.audioVolumeKeyframes, localOffset, pipClip.volume);
     const effVol = Math.min(
       1,
-      Math.max(0, (masterVolume / 100) * (pipClip.volume / 100) * fadeGain)
+      Math.max(0, (masterVolume / 100) * (envVol / 100) * fadeGain)
     );
     const effMuted =
       masterMuted ||
@@ -2918,9 +3188,27 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
     );
   }
 
-  // Evaluate CapCut clip animations on PiP layer too (P3/P4)
+  // Evaluate keyframes & CapCut clip animations on PiP layer (VE-02, VE-04, VE-05)
+  const pipKf = interpolateClipKeyframes(pipClip, playhead, 1, pipClip.opacity ?? 100);
   const pipAnim = evaluateClipAnimation(pipClip, playhead);
+  const pipMaskStyle = buildCssMaskStyle(pipClip.mask);
   const pipTransformParts: string[] = [];
+  if (pipKf.hasKeyframes) {
+    if (Math.abs(pipKf.posX) > 0.1 || Math.abs(pipKf.posY) > 0.1) {
+      pipTransformParts.push(`translate(${pipKf.posX.toFixed(1)}%, ${pipKf.posY.toFixed(1)}%)`);
+    }
+    if (Math.abs(pipKf.rotation) > 0.1) {
+      pipTransformParts.push(`rotate(${pipKf.rotation.toFixed(1)}deg)`);
+    }
+    if (Math.abs(pipKf.zoom - 1) > 0.005) {
+      pipTransformParts.push(`scale(${pipKf.zoom.toFixed(3)})`);
+    }
+  }
+  if (pipClip.rotateDeg) {
+    pipTransformParts.push(`rotate(${pipClip.rotateDeg}deg)`);
+  }
+  if (pipClip.flipH) pipTransformParts.push('scaleX(-1)');
+  if (pipClip.flipV) pipTransformParts.push('scaleY(-1)');
   if (pipAnim.isActive) {
     if (Math.abs(pipAnim.extraRotateXDeg) > 0.05 || Math.abs(pipAnim.extraRotateYDeg) > 0.05) {
       pipTransformParts.push('perspective(800px)');
@@ -2953,12 +3241,15 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
   }
   const pipClipPath = pipAnim.clipPathInset
     ? `inset(${pipAnim.clipPathInset.top.toFixed(1)}% ${pipAnim.clipPathInset.right.toFixed(1)}% ${pipAnim.clipPathInset.bottom.toFixed(1)}% ${pipAnim.clipPathInset.left.toFixed(1)}%)`
-    : undefined;
+    : pipMaskStyle.clipPath;
   const pipFilterParts: string[] = [];
+  const pipColorCss = buildClipColorCssFilter(pipClip.colorGrading, pipClip.colorFilter);
+  if (pipColorCss) pipFilterParts.push(pipColorCss);
   if (pipAnim.extraBlurPx > 0.15) pipFilterParts.push(`blur(${pipAnim.extraBlurPx.toFixed(1)}px)`);
   if (Math.abs(pipAnim.extraBrightness - 1) > 0.02) {
     pipFilterParts.push(`brightness(${pipAnim.extraBrightness.toFixed(2)})`);
   }
+  const pipBaseOpacity = pipKf.hasKeyframes ? pipKf.opacity : pipClip.opacity;
 
   return (
     <div
@@ -2968,9 +3259,12 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
         top: `${rect.y * 100}%`,
         width: `${rect.w * 100}%`,
         height: `${rect.h * 100}%`,
-        opacity: Math.max(0, (pipClip.opacity / 100) * visualFadeMult * pipAnim.opacityMultiplier),
+        opacity: Math.max(0, (pipBaseOpacity / 100) * visualFadeMult * pipAnim.opacityMultiplier),
         transform: pipTransformParts.length > 0 ? pipTransformParts.join(' ') : undefined,
         clipPath: pipClipPath,
+        maskImage: pipMaskStyle.maskImage,
+        WebkitMaskImage: pipMaskStyle.WebkitMaskImage,
+        mixBlendMode: mapBlendModeCss(pipClip.blendMode),
         filter: pipFilterParts.length > 0 ? pipFilterParts.join(' ') : undefined,
         zIndex: zOrder,
       }}

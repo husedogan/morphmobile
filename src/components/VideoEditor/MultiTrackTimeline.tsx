@@ -3,18 +3,23 @@ import {createPortal} from 'react-dom';
 import {
   ArrowUpDown,
   AudioLines,
+  BookmarkPlus,
   Check,
+  CheckSquare,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Copy,
   Crosshair,
+  Diamond,
   EyeOff,
   Film,
   FilePlus2,
   Layers,
+  Lock,
   Magnet,
+  Maximize2,
   Mic,
   MoreHorizontal,
   Move,
@@ -27,10 +32,12 @@ import {
   SlidersHorizontal,
   Snowflake,
   Sparkles,
+  Square,
   SquareSplitHorizontal,
   Stamp,
   Trash2,
   Type,
+  Unlock,
   VolumeX,
   X,
   ZoomIn,
@@ -42,6 +49,7 @@ import {
   NleProjectState,
   TimelineAudioClip,
   TimelineFxClip,
+  TimelineShapeClip,
   TimelineTextClip,
   TimelineVideoClip,
   audioClipTimelineDuration,
@@ -364,6 +372,23 @@ interface MultiTrackTimelineProps {
   expTimelineWaveformStyle?: ExpTimelineWaveformStyle;
   onChangeTimelineWaveformStyle?: (style: ExpTimelineWaveformStyle) => void;
   compactTimeline?: boolean;
+  // VE-07..VE-18 Pro NLE Timeline Props
+  selectedClipIds?: string[];
+  multiSelectMode?: boolean;
+  onToggleMultiSelectMode?: () => void;
+  onToggleClipMultiSelect?: (clipId: string) => void;
+  onToggleTrackLock?: (trackKey: string) => void;
+  onToggleTrackSolo?: (trackKey: string) => void;
+  onMoveKeyframe?: (clipId: string, kfId: string, newOffsetSec: number, commit?: boolean) => void;
+  onJumpKeyframe?: (dir: -1 | 1) => void;
+  onSeekToTime?: (sec: number) => void;
+  onAddMarkerAtPlayhead?: () => void;
+  selectedShapeId?: string | null;
+  onSelectShape?: (shapeId: string) => void;
+  onMoveShapeClip?: (shapeId: string, nextStartSec: number, commit?: boolean) => void;
+  onDeleteShapeClip?: (shapeId: string) => void;
+  inOutRange?: {enabled: boolean; startSec: number; endSec: number};
+  onZoomToFit?: () => void;
 }
 
 /**
@@ -456,9 +481,161 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
   expTimelineWaveformStyle = 'mountain',
   onChangeTimelineWaveformStyle,
   compactTimeline = false,
+  selectedClipIds = [],
+  multiSelectMode = false,
+  onToggleMultiSelectMode,
+  onToggleClipMultiSelect,
+  onToggleTrackLock,
+  onToggleTrackSolo,
+  onMoveKeyframe,
+  onJumpKeyframe,
+  onSeekToTime,
+  onAddMarkerAtPlayhead,
+  selectedShapeId = null,
+  onSelectShape,
+  onMoveShapeClip,
+  onDeleteShapeClip,
+  inOutRange,
+  onZoomToFit,
 }) => {
   const isDenseTracks = isCompactLandscape || compactTimeline;
   const tr = (t: string, e: string) => (isTr ? t : e);
+  const lockedSet = React.useMemo(
+    () =>
+      new Set<string>(
+        Object.entries(project.lockedTracks ?? {})
+          .filter(([, v]) => Boolean(v))
+          .map(([k]) => k)
+      ),
+    [project.lockedTracks]
+  );
+  const soloSet = React.useMemo(
+    () =>
+      new Set<string>(
+        Object.entries(project.soloTracks ?? {})
+          .filter(([, v]) => Boolean(v))
+          .map(([k]) => k)
+      ),
+    [project.soloTracks]
+  );
+  const selectedClipIdSet = React.useMemo(() => new Set(selectedClipIds), [selectedClipIds]);
+  const renderLaneLockSolo = (trackKey: string, label: string, toneClass: string) => {
+    const isLocked = lockedSet.has(trackKey);
+    const isSolo = soloSet.has(trackKey);
+    return (
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        className="pointer-events-auto sticky left-1 top-0.5 z-35 inline-flex w-fit items-center gap-0.5 rounded bg-black/65 px-1 py-0.5 backdrop-blur-xs"
+      >
+        <span className={`text-[8px] font-black tracking-wider ${toneClass}`}>{label}</span>
+        {onToggleTrackLock && (
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleTrackLock(trackKey);
+            }}
+            title={isLocked ? tr(`${label} Kilidini Aç`, `Unlock ${label}`) : tr(`${label} Kilitle`, `Lock ${label}`)}
+            aria-label={isLocked ? tr(`${label} Kilidini Aç`, `Unlock ${label}`) : tr(`${label} Kilitle`, `Lock ${label}`)}
+            className={`flex h-3.5 w-3.5 items-center justify-center rounded transition-colors ${
+              isLocked ? 'bg-amber-500/30 text-amber-300' : 'text-white/40 hover:text-white/85'
+            }`}
+          >
+            {isLocked ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
+          </button>
+        )}
+        {onToggleTrackSolo && (
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleTrackSolo(trackKey);
+            }}
+            title={isSolo ? tr(`${label} Solo Kapat`, `Unsolo ${label}`) : tr(`${label} Solo`, `Solo ${label}`)}
+            aria-label={isSolo ? tr(`${label} Solo Kapat`, `Unsolo ${label}`) : tr(`${label} Solo`, `Solo ${label}`)}
+            className={`flex h-3.5 w-3.5 items-center justify-center rounded text-[7.5px] font-black leading-none transition-colors ${
+              isSolo ? 'bg-emerald-500/35 text-emerald-300' : 'text-white/40 hover:text-white/85'
+            }`}
+          >
+            S
+          </button>
+        )}
+      </div>
+    );
+  };
+  const startKeyframeDiamondDrag = (
+    e: React.PointerEvent,
+    clip: TimelineVideoClip,
+    kfId: string,
+    initOffsetSec: number,
+    clipDur: number,
+    clipWidthPx: number
+  ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.stopPropagation();
+    e.preventDefault();
+    const startX = e.clientX;
+    const safePx = Math.max(24, clipWidthPx);
+    let latestSec = initOffsetSec;
+    let moved = false;
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (Math.abs(dx) > 3) moved = true;
+      if (!moved) return;
+      const deltaSec = (dx / safePx) * clipDur;
+      latestSec = Math.round(Math.max(0, Math.min(clipDur, initOffsetSec + deltaSec)) * 100) / 100;
+      onMoveKeyframe?.(clip.id, kfId, latestSec, false);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (moved) {
+        onMoveKeyframe?.(clip.id, kfId, latestSec, true);
+      } else {
+        onSelectClip(clip.id);
+        onSeekToTime?.(clip.timelineStart + initOffsetSec);
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+  const startShapeClipDrag = (e: React.PointerEvent, shape: TimelineShapeClip) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.stopPropagation();
+    const trackEl = timelineTrackRef.current;
+    if (!trackEl) return;
+    const startX = e.clientX;
+    const trackW = Math.max(120, trackEl.getBoundingClientRect().width);
+    const initStart = shape.timelineStart;
+    let latestStart = initStart;
+    let moved = false;
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (Math.abs(dx) > 3) moved = true;
+      if (!moved) return;
+      const deltaSec = (dx / trackW) * safeCanvasDur;
+      latestStart = Math.max(0, Math.round((initStart + deltaSec) * 100) / 100);
+      onMoveShapeClip?.(shape.id, latestStart, false);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (moved) {
+        onMoveShapeClip?.(shape.id, latestStart, true);
+      } else {
+        onSelectShape?.(shape.id);
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
   const activeAudioLayoutMode: ExpTimelineAudioLayoutMode = expTimelineAudioLayoutEnabled
     ? normalizeExpTimelineAudioLayoutMode(expTimelineAudioLayoutMode)
     : 'classic';
@@ -1446,16 +1623,22 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
         className={`relative rounded-lg transition-all ${
           isDenseTracks ? 'h-6.5' : 'h-8'
         } ${
-          isDropTarget
-            ? 'bg-[#38BDF8]/18 ring-1 ring-[#38BDF8]'
-            : rowIdx % 2 === 1
-              ? 'bg-[#0D1A26]/75'
-              : 'bg-white/[0.025]'
+          lockedSet.has(`t${rowIdx + 1}`)
+            ? 'bg-amber-950/25 ring-1 ring-amber-400/35'
+            : isDropTarget
+              ? 'bg-[#38BDF8]/18 ring-1 ring-[#38BDF8]'
+              : rowIdx % 2 === 1
+                ? 'bg-[#0D1A26]/75'
+                : 'bg-white/[0.025]'
         } ${trackVisibility.t1 ? 'opacity-100' : 'opacity-30'}`}
       >
-        <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#7DD3FC]/70">
-          {rowTag}
-        </span>
+        {onToggleTrackLock || onToggleTrackSolo ? (
+          renderLaneLockSolo(`t${rowIdx + 1}`, rowTag, 'text-[#7DD3FC]')
+        ) : (
+          <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#7DD3FC]/70">
+            {rowTag}
+          </span>
+        )}
         {clips.length === 0 && (
           <div
             style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
@@ -3413,7 +3596,93 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </StudioTooltipBtn>
+
+            {/* VE-17: One-tap Zoom-to-Fit */}
+            <StudioTooltipBtn
+              tooltip={tr('Tümüne Sığdır (Zoom-to-Fit)', 'Zoom to Fit')}
+              align="right"
+              onClick={onZoomToFit ?? onResetZoom}
+              className={`relative flex items-center justify-center rounded-[6px] text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white after:absolute after:-inset-1 after:content-[''] ${
+                isCompactLandscape
+                  ? 'h-6 w-[min(24px,var(--ve-tl-inner-w,24px))]'
+                  : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)] sm:w-[var(--ve-tl-inner,26px)]'
+              }`}
+            >
+              <Maximize2 className="h-3 w-3" />
+            </StudioTooltipBtn>
           </div>
+
+          {/* VE-07/VE-09/VE-13: Compact Marker, Multi-Select & Keyframe Prev/Next Controls */}
+          {(onAddMarkerAtPlayhead || onToggleMultiSelectMode || (onJumpKeyframe && selectedClip && selectedClip.keyframes.length > 0)) && (
+            <div
+              className={`flex items-center gap-0.5 rounded-lg border border-white/[0.09] bg-white/[0.03] p-[2px] ${
+                isCompactLandscape ? 'h-7' : 'h-[var(--ve-tl-btn,30px)]'
+              }`}
+            >
+              {onAddMarkerAtPlayhead && (
+                <StudioTooltipBtn
+                  tooltip={tr('İmlece Bölüm İşaretçisi Ekle', 'Add Chapter Marker at Playhead')}
+                  align="right"
+                  onClick={onAddMarkerAtPlayhead}
+                  className={`flex items-center justify-center rounded-[6px] text-amber-300/85 transition-colors hover:bg-amber-400/15 hover:text-amber-200 ${
+                    isCompactLandscape ? 'h-6 w-6' : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)]'
+                  }`}
+                >
+                  <BookmarkPlus className="h-3.5 w-3.5" />
+                </StudioTooltipBtn>
+              )}
+              {onToggleMultiSelectMode && (
+                <StudioTooltipBtn
+                  tooltip={
+                    multiSelectMode
+                      ? tr(`Çoklu Seçim Açık (${selectedClipIds.length})`, `Multi-Select ON (${selectedClipIds.length})`)
+                      : tr('Çoklu Klip Seçimi', 'Multi-Clip Select')
+                  }
+                  align="right"
+                  onClick={onToggleMultiSelectMode}
+                  className={`relative flex items-center justify-center rounded-[6px] transition-colors ${
+                    isCompactLandscape ? 'h-6 w-6' : 'h-[var(--ve-tl-inner,26px)] w-[var(--ve-tl-inner-w,26px)]'
+                  } ${
+                    multiSelectMode || selectedClipIds.length > 1
+                      ? 'bg-[#38BDF8]/25 text-[#7DD3FC]'
+                      : 'text-white/70 hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <CheckSquare className="h-3.5 w-3.5" />
+                  {selectedClipIds.length > 1 && (
+                    <span className="font-mono-num absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#38BDF8] px-0.5 text-[8px] font-black text-slate-950">
+                      {selectedClipIds.length}
+                    </span>
+                  )}
+                </StudioTooltipBtn>
+              )}
+              {onJumpKeyframe && selectedClip && selectedClip.keyframes.length > 0 && (
+                <>
+                  <StudioTooltipBtn
+                    tooltip={tr('Önceki Anahtar Kare', 'Previous Keyframe')}
+                    align="right"
+                    onClick={() => onJumpKeyframe(-1)}
+                    className={`flex items-center justify-center rounded-[6px] text-[#FB7185] transition-colors hover:bg-[#F43F5E]/20 ${
+                      isCompactLandscape ? 'h-6 w-5' : 'h-[var(--ve-tl-inner,26px)] w-5'
+                    }`}
+                  >
+                    <ChevronLeft className="h-3 w-3" />
+                  </StudioTooltipBtn>
+                  <Diamond className="h-2.5 w-2.5 shrink-0 text-[#FB7185]" />
+                  <StudioTooltipBtn
+                    tooltip={tr('Sonraki Anahtar Kare', 'Next Keyframe')}
+                    align="right"
+                    onClick={() => onJumpKeyframe(1)}
+                    className={`flex items-center justify-center rounded-[6px] text-[#FB7185] transition-colors hover:bg-[#F43F5E]/20 ${
+                      isCompactLandscape ? 'h-6 w-5' : 'h-[var(--ve-tl-inner,26px)] w-5'
+                    }`}
+                  >
+                    <ChevronRight className="h-3 w-3" />
+                  </StudioTooltipBtn>
+                </>
+              )}
+            </div>
+          )}
 
           {/* Mobile Landscape Timeline Height Presets (Collapsed / Compact / Expanded) */}
           {isCompactLandscape && onSetLandscapeTimelineState && (
@@ -3551,6 +3820,69 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                   <span>{tk.label}</span>
                   <span className="h-1 w-px bg-[#F43F5E]/35" />
                 </span>
+              );
+            })}
+
+            {/* VE-17: In / Out Export Range Highlight on Ruler */}
+            {inOutRange?.enabled && inOutRange.endSec > inOutRange.startSec && (
+              <div
+                aria-hidden="true"
+                style={{
+                  left: `${Math.max(0, Math.min(100, (inOutRange.startSec / safeCanvasDur) * 100))}%`,
+                  width: `${Math.max(
+                    0.5,
+                    Math.min(
+                      100,
+                      ((inOutRange.endSec - inOutRange.startSec) / safeCanvasDur) * 100
+                    )
+                  )}%`,
+                }}
+                className="pointer-events-none absolute inset-y-0 border-x-2 border-emerald-400 bg-emerald-400/18"
+              />
+            )}
+
+            {/* VE-07: Persistent Beat Markers on Ruler */}
+            {(project.beatMarkers ?? []).map((beatSec, bIdx) => {
+              const pct = (beatSec / safeCanvasDur) * 100;
+              if (pct < 0 || pct > 100) return null;
+              return (
+                <button
+                  key={`beat-${bIdx}`}
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSeekToTime?.(beatSec);
+                  }}
+                  title={`${tr('Ritim', 'Beat')} ${beatSec.toFixed(2)}s`}
+                  style={{left: `${pct.toFixed(3)}%`}}
+                  className="absolute bottom-0 z-10 h-2.5 w-1 -translate-x-1/2 rounded-t-xs bg-[#2DD4BF]/85 hover:bg-[#5EEAD4]"
+                />
+              );
+            })}
+
+            {/* VE-07: User Chapter / Section Markers on Ruler */}
+            {(project.markers ?? []).map((mk) => {
+              const pct = (mk.timeSec / safeCanvasDur) * 100;
+              if (pct < 0 || pct > 100) return null;
+              return (
+                <button
+                  key={mk.id}
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSeekToTime?.(mk.timeSec);
+                  }}
+                  title={`${mk.label} (${formatSmpteTimecode(mk.timeSec, project.exportSettings?.fps || project.fps || 30)})`}
+                  style={{
+                    left: `${pct.toFixed(3)}%`,
+                    backgroundColor: mk.color || '#F59E0B',
+                  }}
+                  className="absolute top-0.5 z-20 flex h-3.5 min-w-2.5 -translate-x-1/2 items-center rounded-b-sm px-1 text-[7.5px] font-black text-slate-950 shadow"
+                >
+                  <span className="max-w-[44px] truncate">{mk.label}</span>
+                </button>
               );
             })}
           </div>
@@ -3789,11 +4121,15 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             className={`relative rounded-lg transition-all ${
               isRowBondedAudio(0) ? '' : isDenseTracks ? 'h-9' : 'h-13'
             } ${
-              activeDragLaneHint?.kind === 'video' && activeDragLaneHint.row === 0
-                ? 'bg-[#F43F5E]/15 ring-1 ring-[#F43F5E]'
-                : 'bg-white/[0.03]'
+              lockedSet.has('v1')
+                ? 'bg-amber-950/25 ring-1 ring-amber-400/35'
+                : activeDragLaneHint?.kind === 'video' && activeDragLaneHint.row === 0
+                  ? 'bg-[#F43F5E]/15 ring-1 ring-[#F43F5E]'
+                  : 'bg-white/[0.03]'
             } ${trackVisibility.v1 ? 'opacity-100' : 'opacity-30'}`}
           >
+            {(onToggleTrackLock || onToggleTrackSolo) &&
+              renderLaneLockSolo('v1', 'V1', 'text-[#FDA4AF]')}
             {v1Clips.length === 0 && (
               <>
                 <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#FDA4AF]/75">
@@ -3868,10 +4204,17 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                     tabIndex={0}
                     aria-label={`${tr('Video klibi', 'Video clip')}: ${clip.label}`}
                     aria-pressed={isSelected}
-                    onPointerDown={(e) => onStartTimelineDrag(e, 'move-video', clip.id)}
+                    onPointerDown={(e) => {
+                      if (lockedSet.has('v1')) return;
+                      onStartTimelineDrag(e, 'move-video', clip.id);
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (isRecentScrollPan()) return;
+                      if ((multiSelectMode || e.shiftKey) && onToggleClipMultiSelect) {
+                        onToggleClipMultiSelect(clip.id);
+                        return;
+                      }
                       onSelectClip(clip.id);
                     }}
                     onKeyDown={(e) => {
@@ -3908,13 +4251,15 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                       className={`relative w-full shrink-0 overflow-hidden bg-[#0C0C0E] ${
                         hasBondedAudio ? 'rounded-t-md' : 'rounded-md'
                       } ${
-                        isSelected
-                          ? sideHandleTrimMode
-                            ? 'ring-[2px] ring-inset ring-[#FB923C]'
-                            : 'ring-[2px] ring-inset ring-[#F43F5E]'
-                          : isSecondarySource
-                            ? 'ring-1 ring-inset ring-[#34D399]/50 hover:ring-[#34D399]'
-                            : 'ring-1 ring-inset ring-[#FB7185]/22 hover:ring-[#FB7185]/55'
+                        selectedClipIdSet.has(clip.id) && selectedClipIds.length > 1
+                          ? 'ring-[2px] ring-inset ring-[#38BDF8]'
+                          : isSelected
+                            ? sideHandleTrimMode
+                              ? 'ring-[2px] ring-inset ring-[#FB923C]'
+                              : 'ring-[2px] ring-inset ring-[#F43F5E]'
+                            : isSecondarySource
+                              ? 'ring-1 ring-inset ring-[#34D399]/50 hover:ring-[#34D399]'
+                              : 'ring-1 ring-inset ring-[#FB7185]/22 hover:ring-[#FB7185]/55'
                       }`}
                     >
                       {renderVideoFilmstripCells(
@@ -4049,6 +4394,16 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                           )}
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
+                          {clip.compoundGroupId && (
+                            <span className="rounded bg-indigo-500/80 px-1 text-[7.5px] font-black text-white">
+                              GRP
+                            </span>
+                          )}
+                          {Math.abs(clip.audioOffsetSec ?? 0) > 0.05 && (
+                            <span className="font-mono-num rounded bg-emerald-500/75 px-1 text-[7.5px] font-black text-slate-950">
+                              {(clip.audioOffsetSec ?? 0) < 0 ? 'J' : 'L'}
+                            </span>
+                          )}
                           {clip.speed !== 1 && (
                             <span className="font-mono-num text-[#FB7185]">{clip.speed}×</span>
                           )}
@@ -4073,19 +4428,32 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         </button>
                       )}
 
-                      {/* Keyframe Diamond Markers (◆) */}
+                      {/* VE-13: Interactive Draggable Keyframe Diamond Markers (◆) */}
                       {clip.keyframes.length > 0 && (
-                        <div className="pointer-events-none absolute inset-x-4 bottom-1 z-20 h-2.5">
+                        <div className="pointer-events-none absolute inset-x-3 bottom-1 z-30 h-3">
                           {clip.keyframes.map((kf) => {
                             const kfPct = Math.min(
                               96,
                               Math.max(4, (kf.timeOffsetSec / Math.max(0.1, dur)) * 100)
                             );
                             return (
-                              <span
+                              <button
                                 key={kf.id}
+                                type="button"
+                                onPointerDown={(e) =>
+                                  startKeyframeDiamondDrag(
+                                    e,
+                                    clip,
+                                    kf.id,
+                                    kf.timeOffsetSec,
+                                    dur,
+                                    renderedWidthPx
+                                  )
+                                }
+                                title={`${tr('Anahtar Kare', 'Keyframe')} @ ${kf.timeOffsetSec.toFixed(2)}s (${tr('Sürükle', 'Drag')})`}
+                                aria-label={`${tr('Anahtar Kare', 'Keyframe')} ${kf.timeOffsetSec.toFixed(2)}s`}
                                 style={{left: `${kfPct}%`}}
-                                className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 bg-[#FB7185] shadow-[0_0_6px_rgba(244,63,94,0.9)] ring-1 ring-black/80"
+                                className="pointer-events-auto absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 cursor-ew-resize touch-none bg-[#FB7185] shadow-[0_0_6px_rgba(244,63,94,0.9)] ring-1 ring-white/80 hover:scale-125 after:absolute after:-inset-2 after:content-['']"
                               />
                             );
                           })}
@@ -4279,16 +4647,22 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                 className={`relative rounded-lg transition-all ${
                   rowBonded ? '' : isDenseTracks ? 'h-9' : 'h-13'
                 } ${
-                  isDropTarget
-                    ? 'bg-[#A855F7]/22 ring-1 ring-[#C084FC]'
-                    : pipTrackIdx % 2 === 0
-                      ? 'bg-[#1D1230]/75'
-                      : 'bg-[#161024]/75'
+                  lockedSet.has(`v${pipTrackIdx + 1}`)
+                    ? 'bg-amber-950/25 ring-1 ring-amber-400/35'
+                    : isDropTarget
+                      ? 'bg-[#A855F7]/22 ring-1 ring-[#C084FC]'
+                      : pipTrackIdx % 2 === 0
+                        ? 'bg-[#1D1230]/75'
+                        : 'bg-[#161024]/75'
                 } ${trackVisibility.v2 ? 'opacity-100' : 'opacity-30'}`}
               >
-                <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#D8B4FE]/75">
-                  {rowLabel}
-                </span>
+                {onToggleTrackLock || onToggleTrackSolo ? (
+                  renderLaneLockSolo(`v${pipTrackIdx + 1}`, rowLabel, 'text-[#D8B4FE]')
+                ) : (
+                  <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#D8B4FE]/75">
+                    {rowLabel}
+                  </span>
+                )}
                 {rowClips.length === 0 && (
                   <div
                     style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
@@ -4372,10 +4746,17 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         tabIndex={0}
                         aria-label={`${isPip ? tr('PiP video katmanı', 'PiP video overlay') : tr('Video klibi', 'Video clip')}: ${clip.label}`}
                         aria-pressed={isSelected}
-                        onPointerDown={(e) => onStartTimelineDrag(e, 'move-video', clip.id)}
+                        onPointerDown={(e) => {
+                          if (lockedSet.has(`v${pipTrackIdx + 1}`)) return;
+                          onStartTimelineDrag(e, 'move-video', clip.id);
+                        }}
                         onClick={(e) => {
                           e.stopPropagation();
                           if (isRecentScrollPan()) return;
+                          if ((multiSelectMode || e.shiftKey) && onToggleClipMultiSelect) {
+                            onToggleClipMultiSelect(clip.id);
+                            return;
+                          }
                           onSelectClip(clip.id);
                         }}
                         onKeyDown={(e) => {
@@ -4410,52 +4791,81 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                           style={{height: `${pipLaneHeightPx}px`}}
                           className={`relative w-full shrink-0 overflow-hidden ${
                             hasBondedAudio ? 'rounded-t-md' : 'rounded-md'
-                          } ${isPip ? 'bg-[#2B1B46]' : 'bg-[#17171E]'} ${
-                            isSelected
-                              ? sideHandleTrimMode
-                                ? 'ring-[2px] ring-inset ring-[#FB923C]'
-                                : isPip
-                                  ? 'ring-[2px] ring-inset ring-[#C084FC] shadow-[0_0_12px_rgba(192,132,252,0.4)]'
-                                  : 'ring-[2px] ring-inset ring-[#F43F5E]'
+                          } ${
+                            clip.isAdjustmentLayer
+                              ? 'bg-gradient-to-r from-amber-500/35 via-fuchsia-500/30 to-violet-600/35'
                               : isPip
-                                ? 'ring-1 ring-inset ring-[#A855F7]/50 hover:ring-[#C084FC]'
-                                : 'ring-1 ring-inset ring-[#FB7185]/25 hover:ring-[#FB7185]/70'
+                                ? 'bg-[#2B1B46]'
+                                : 'bg-[#17171E]'
+                          } ${
+                            selectedClipIdSet.has(clip.id) && selectedClipIds.length > 1
+                              ? 'ring-[2px] ring-inset ring-[#38BDF8]'
+                              : isSelected
+                                ? sideHandleTrimMode
+                                  ? 'ring-[2px] ring-inset ring-[#FB923C]'
+                                  : clip.isAdjustmentLayer
+                                    ? 'ring-[2px] ring-inset ring-amber-400'
+                                    : isPip
+                                      ? 'ring-[2px] ring-inset ring-[#C084FC] shadow-[0_0_12px_rgba(192,132,252,0.4)]'
+                                      : 'ring-[2px] ring-inset ring-[#F43F5E]'
+                                : clip.isAdjustmentLayer
+                                  ? 'ring-1 ring-inset ring-amber-400/60'
+                                  : isPip
+                                    ? 'ring-1 ring-inset ring-[#A855F7]/50 hover:ring-[#C084FC]'
+                                    : 'ring-1 ring-inset ring-[#FB7185]/25 hover:ring-[#FB7185]/70'
                           }`}
                         >
-                          {renderVideoFilmstripCells(
-                            clip,
-                            Math.min(94, Math.max(0, leftPct)),
-                            Math.min(100 - Math.max(0, leftPct), widthPct),
-                            pipLaneHeightPx,
-                            true,
-                            assetThumb ??
-                              (getClipMediaId(clip) === PRIMARY_MEDIA_ID ? thumbnails[0] : undefined)
-                          )}
+                          {!clip.isAdjustmentLayer &&
+                            renderVideoFilmstripCells(
+                              clip,
+                              Math.min(94, Math.max(0, leftPct)),
+                              Math.min(100 - Math.max(0, leftPct), widthPct),
+                              pipLaneHeightPx,
+                              true,
+                              assetThumb ??
+                                (getClipMediaId(clip) === PRIMARY_MEDIA_ID ? thumbnails[0] : undefined)
+                            )}
                           <div
                             className={`pointer-events-none absolute inset-0 flex items-center gap-1 overflow-hidden text-[9px] font-bold ${
                               isSelected ? 'pl-4' : 'pl-2'
                             } ${
                               isSelected && renderedWidthPx >= 84 ? 'pr-9' : isSelected ? 'pr-4' : 'pr-2'
                             } ${
-                              isPip
-                                ? 'bg-gradient-to-r from-[#3B0764]/85 via-[#3B0764]/40 to-transparent text-purple-100'
-                                : 'bg-gradient-to-r from-[#0E0E13]/85 via-[#0E0E13]/35 to-transparent text-white'
+                              clip.isAdjustmentLayer
+                                ? 'bg-gradient-to-r from-amber-950/75 via-fuchsia-950/35 to-transparent text-amber-100'
+                                : isPip
+                                  ? 'bg-gradient-to-r from-[#3B0764]/85 via-[#3B0764]/40 to-transparent text-purple-100'
+                                  : 'bg-gradient-to-r from-[#0E0E13]/85 via-[#0E0E13]/35 to-transparent text-white'
                             }`}
                           >
                             <span
                               className={`flex h-4 w-4 shrink-0 items-center justify-center rounded ${
-                                isPip
-                                  ? 'bg-[#A855F7]/30 text-[#E9D5FF]'
-                                  : 'bg-[#F43F5E]/30 text-[#FDA4AF]'
+                                clip.isAdjustmentLayer
+                                  ? 'bg-amber-400/30 text-amber-200'
+                                  : isPip
+                                    ? 'bg-[#A855F7]/30 text-[#E9D5FF]'
+                                    : 'bg-[#F43F5E]/30 text-[#FDA4AF]'
                               }`}
                             >
-                              {isPip ? (
+                              {clip.isAdjustmentLayer ? (
+                                <SlidersHorizontal className="h-2.5 w-2.5" />
+                              ) : isPip ? (
                                 <PictureInPicture2 className="h-2.5 w-2.5" />
                               ) : (
                                 <Film className="h-2.5 w-2.5" />
                               )}
                             </span>
                             <span className="truncate">{clip.label}</span>
+                            {clip.isAdjustmentLayer && (
+                              <span className="rounded bg-amber-400/85 px-1 text-[7.5px] font-black text-slate-950">
+                                ADJ
+                              </span>
+                            )}
+                            {clip.compoundGroupId && (
+                              <span className="rounded bg-indigo-500/85 px-1 text-[7.5px] font-black text-white">
+                                GRP
+                              </span>
+                            )}
                             {Boolean(
                               (clip.animIn && clip.animIn !== 'none') ||
                                 (clip.animOut && clip.animOut !== 'none') ||
@@ -4473,6 +4883,35 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                               </span>
                             )}
                           </div>
+                          {clip.keyframes.length > 0 && (
+                            <div className="pointer-events-none absolute inset-x-3 bottom-1 z-30 h-3">
+                              {clip.keyframes.map((kf) => {
+                                const kfPct = Math.min(
+                                  96,
+                                  Math.max(4, (kf.timeOffsetSec / Math.max(0.1, dur)) * 100)
+                                );
+                                return (
+                                  <button
+                                    key={kf.id}
+                                    type="button"
+                                    onPointerDown={(e) =>
+                                      startKeyframeDiamondDrag(
+                                        e,
+                                        clip,
+                                        kf.id,
+                                        kf.timeOffsetSec,
+                                        dur,
+                                        renderedWidthPx
+                                      )
+                                    }
+                                    title={`${tr('Anahtar Kare', 'Keyframe')} @ ${kf.timeOffsetSec.toFixed(2)}s`}
+                                    style={{left: `${kfPct}%`}}
+                                    className="pointer-events-auto absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 cursor-ew-resize touch-none bg-[#C084FC] shadow-[0_0_6px_rgba(192,132,252,0.9)] ring-1 ring-white/80 hover:scale-125 after:absolute after:-inset-2 after:content-['']"
+                                  />
+                                );
+                              })}
+                            </div>
+                          )}
                           {isSelected && renderedWidthPx >= 84 && (
                             <button
                               type="button"
@@ -4786,6 +5225,68 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             </div>
           )}
 
+          {/* VE-14: DEDICATED VECTOR SHAPE & REGIONAL BLUR/PIXELATE CENSOR LANE (S1) */}
+          {(project.shapeClips?.length ?? 0) > 0 && (
+            <div className={`relative rounded-lg bg-[#1C160C]/80 ${isDenseTracks ? 'h-6.5' : 'h-7.5'}`}>
+              <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-amber-300/80">
+                S1
+              </span>
+              {(project.shapeClips ?? []).map((shape) => {
+                const leftPct = (shape.timelineStart / safeCanvasDur) * 100;
+                const widthPct = Math.max(5.5, (shape.durationSec / safeCanvasDur) * 100);
+                const isSel = selectedShapeId === shape.id;
+                const kindLabel =
+                  shape.shapeType === 'blur_box'
+                    ? tr('Bulanık Sansür', 'Blur Censor')
+                    : shape.shapeType === 'pixelate_box'
+                      ? tr('Piksel Sansür', 'Pixelate')
+                      : shape.shapeType === 'arrow'
+                        ? tr('Ok', 'Arrow')
+                        : shape.shapeType === 'circle'
+                          ? tr('Daire', 'Circle')
+                          : tr('Kutu', 'Rect');
+                return (
+                  <div
+                    key={shape.id}
+                    role="button"
+                    tabIndex={0}
+                    onPointerDown={(e) => startShapeClipDrag(e, shape)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectShape?.(shape.id);
+                    }}
+                    style={{
+                      left: `${Math.min(94, Math.max(0, leftPct))}%`,
+                      width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
+                    }}
+                    className={`absolute inset-y-0.5 flex cursor-grab items-center gap-1 overflow-hidden rounded-md px-1.5 text-[9.5px] font-bold touch-none ${
+                      isSel
+                        ? 'z-20 bg-amber-500/35 text-amber-100 ring-[1.5px] ring-inset ring-amber-400'
+                        : 'z-10 bg-amber-500/20 text-amber-200 ring-1 ring-inset ring-amber-400/45 hover:bg-amber-500/30'
+                    }`}
+                  >
+                    <Square className="h-2.5 w-2.5 shrink-0 text-amber-300" />
+                    <span className="truncate">{kindLabel}</span>
+                    {isSel && onDeleteShapeClip && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteShapeClip(shape.id);
+                        }}
+                        title={tr('Şekli Sil', 'Delete Shape')}
+                        className="ml-auto flex h-4 w-4 shrink-0 items-center justify-center rounded bg-black/70 text-rose-300 hover:bg-rose-500 hover:text-white"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {/* LANE A1 + DYNAMIC EXTRA AUDIO LANES (Full A1..A6 in Classic; Independent/Detached Audio in Paired/Bonded/Toggle) */}
           <div className={`flex flex-col ${isDenseTracks ? 'gap-1' : 'gap-1.5'}`}>
           {(() => {
@@ -4824,9 +5325,17 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                       className="pointer-events-none absolute inset-0 rounded-lg border border-dashed border-white/[0.08]"
                     />
                   )}
-                  <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#6EE7B7]/70">
-                    {isAttachedHandledByVideoLanes ? 'M1' : 'A1'}
-                  </span>
+                  {onToggleTrackLock || onToggleTrackSolo ? (
+                    renderLaneLockSolo(
+                      'a1',
+                      isAttachedHandledByVideoLanes ? 'M1' : 'A1',
+                      'text-[#6EE7B7]'
+                    )
+                  ) : (
+                    <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#6EE7B7]/70">
+                      {isAttachedHandledByVideoLanes ? 'M1' : 'A1'}
+                    </span>
+                  )}
                   {!a1HasContent && (
                     <div
                       style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}
@@ -4908,9 +5417,13 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                             : 'bg-[#0F1B24]/80'
                       } ${trackVisibility.a2 && !project.masterMuted ? 'opacity-100' : 'opacity-35'}`}
                     >
-                      <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#A5B4FC]/75">
-                        {rowLabel}
-                      </span>
+                      {onToggleTrackLock || onToggleTrackSolo ? (
+                        renderLaneLockSolo(`a${rowIdx + 1}`, rowLabel, 'text-[#A5B4FC]')
+                      ) : (
+                        <span className="pointer-events-none absolute left-1.5 top-1/2 z-0 -translate-y-1/2 rounded bg-black/45 px-1 py-0.5 text-[8px] font-black tracking-wider text-[#A5B4FC]/75">
+                          {rowLabel}
+                        </span>
+                      )}
                       {!rowHasContent && (
                         <div
                           style={{width: `${emptyRowStickyWidthPx}px`, maxWidth: '100%'}}

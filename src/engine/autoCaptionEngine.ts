@@ -10,8 +10,9 @@ import {
 } from './videoTimelineEngine';
 import {CAPTION_FONTS} from './textFonts';
 import {getOwnApiHeaders} from './serverApi';
+import {hasNativeFfmpeg, runNativeFfmpeg} from './nativeBridge';
 
-export type CaptionStylePresetId = 'classic' | 'reels' | 'highlight' | 'cinema';
+export type CaptionStylePresetId = 'classic' | 'reels' | 'highlight' | 'cinema' | 'karaoke';
 export type CaptionDensityMode = 'standard' | 'short';
 
 export interface CaptionLanguageOption {
@@ -180,11 +181,67 @@ export function detectSpeechWindows(
 /**
  * Decodes a browser video/audio File and extracts a lightweight mono PCM WAV
  * suitable for fast server-side speech transcription.
+ * [Roadmap Stage 3B] On Capacitor Android, uses native multi-core FFmpeg (`-vn -ac 1 -ar 16000`)
+ * first so large videos never hit WebView AudioContext OOM limits.
  */
 export async function extractMonoWavForTranscription(
   sourceFile: File | Blob,
   maxDurationSec = 360
 ): Promise<ExtractedCaptionAudio> {
+  // [Roadmap Stage 3B] Native FFmpeg 16kHz mono extraction path for Android
+  if (hasNativeFfmpeg()) {
+    try {
+      const extMatch =
+        sourceFile instanceof File ? sourceFile.name.match(/\.([a-z0-9]{2,5})$/i)?.[1] : undefined;
+      const inName = `cap_src.${(extMatch || 'mp4').toLowerCase()}`;
+      const outName = 'cap_mono_16k.wav';
+      const outputs = await runNativeFfmpeg({
+        args: [
+          '-i',
+          inName,
+          '-t',
+          String(Math.max(1, Math.round(maxDurationSec))),
+          '-vn',
+          '-ac',
+          '1',
+          '-ar',
+          '16000',
+          '-c:a',
+          'pcm_s16le',
+          '-y',
+          outName,
+        ],
+        inputFiles: [{name: inName, blob: sourceFile}],
+        outputNames: [outName],
+      });
+      const wavBlob = outputs[0]?.blob;
+      if (wavBlob && wavBlob.size > 44) {
+        const rawBytes = new Uint8Array(await wavBlob.arrayBuffer());
+        const sampleCount = Math.max(0, Math.floor((rawBytes.byteLength - 44) / 2));
+        const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+        const monoSamples = new Float32Array(sampleCount);
+        let peak = 0;
+        for (let i = 0; i < sampleCount; i += 1) {
+          const s = view.getInt16(44 + i * 2, true) / 32768;
+          monoSamples[i] = s;
+          const abs = Math.abs(s);
+          if (abs > peak) peak = abs;
+        }
+        if (peak >= 0.0025 && sampleCount > 1600) {
+          const speechWindows = detectSpeechWindows(monoSamples, 16000);
+          return {
+            audioBase64: uint8ToBase64(rawBytes),
+            mimeType: 'audio/wav',
+            durationSec: Number((sampleCount / 16000).toFixed(3)),
+            speechWindows,
+          };
+        }
+      }
+    } catch {
+      // Fall through cleanly to Web AudioContext decoder
+    }
+  }
+
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
@@ -269,7 +326,28 @@ export function getCaptionStylePatch(
   | 'customPosX'
   | 'customPosY'
   | 'animation'
+  | 'karaokeEnabled'
+  | 'karaokeHighlightColor'
 > {
+  if (preset === 'karaoke') {
+    return {
+      fontFamily: CAPTION_FONTS[0].id,
+      fontSize: 'lg',
+      textColor: '#FFFFFF',
+      bgEnabled: true,
+      bgColor: 'rgba(10,12,18,0.72)',
+      strokeColor: '#000000',
+      strokeWidth: 2.5,
+      shadowEnabled: true,
+      align: 'center',
+      posY: 'bottom',
+      customPosX: 0.5,
+      customPosY: 0.82,
+      animation: 'pop',
+      karaokeEnabled: true,
+      karaokeHighlightColor: '#FACC15',
+    };
+  }
   if (preset === 'reels') {
     return {
       fontFamily: CAPTION_FONTS[0].id,
@@ -432,10 +510,208 @@ export function buildSubtitleTextClips(
       timelineStart: startSec,
       durationSec,
       ...stylePatch,
+      wordTimings: buildWordTimingsForClip(cur.text.trim(), durationSec),
     });
   }
 
   return results;
+}
+
+/**
+ * [Roadmap Stage 3B] Distributes word-level karaoke timings across a caption clip's duration
+ * weighted by character count so active-word highlight stays synced to speech pacing.
+ */
+export function buildWordTimingsForClip(
+  text: string,
+  durationSec: number
+): Array<{word: string; startOffsetSec: number; endOffsetSec: number}> {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const safeDur = Math.max(0.25, durationSec);
+  const weights = words.map((w) => Math.max(2, w.replace(/[^\p{L}\p{N}]/gu, '').length || w.length));
+  const totalWeight = weights.reduce((a, b) => a + b, 0) || words.length;
+  let cursor = 0;
+  return words.map((word, idx) => {
+    const share = (weights[idx] / totalWeight) * safeDur;
+    const startOffsetSec = Number(cursor.toFixed(3));
+    cursor += share;
+    const endOffsetSec = Number(
+      (idx === words.length - 1 ? safeDur : Math.min(safeDur, cursor)).toFixed(3)
+    );
+    return {word, startOffsetSec, endOffsetSec};
+  });
+}
+
+function hexToAssColor(hex: string, alpha = 0): string {
+  const clean = (hex || '#FFFFFF').replace('#', '').trim();
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean.padEnd(6, 'F').slice(0, 6);
+  const r = full.slice(0, 2);
+  const g = full.slice(2, 4);
+  const b = full.slice(4, 6);
+  const a = Math.max(0, Math.min(255, Math.round(alpha))).toString(16).padStart(2, '0').toUpperCase();
+  return `&H${a}${b}${g}${r}`.toUpperCase();
+}
+
+function formatAssTimestamp(sec: number): string {
+  const safe = Math.max(0, sec);
+  const totalCs = Math.round(safe * 100);
+  const h = Math.floor(totalCs / 360000);
+  const m = Math.floor((totalCs % 360000) / 6000);
+  const s = Math.floor((totalCs % 6000) / 100);
+  const cs = totalCs % 100;
+  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+/**
+ * [Roadmap Stage 3B] Exports timeline captions as styled Advanced SubStation Alpha (.ass)
+ * preserving colors, outline, alignment, and optional `{\k}` word-level karaoke timing tags.
+ */
+export function exportTextClipsToAss(
+  textClips: TimelineTextClip[],
+  playResX = 1080,
+  playResY = 1920
+): string {
+  const sorted = [...textClips]
+    .filter((c) => c.text.trim().length > 0)
+    .sort((a, b) => a.timelineStart - b.timelineStart);
+  if (sorted.length === 0) return '';
+
+  const ref = sorted[0];
+  const fontSizePx =
+    ref.fontSize === 'xl' ? 76 : ref.fontSize === 'lg' ? 62 : ref.fontSize === 'sm' ? 38 : 50;
+  const primaryCol = hexToAssColor(ref.textColor || '#FFFFFF', 0);
+  const secondaryCol = hexToAssColor(ref.karaokeHighlightColor || '#FACC15', 0);
+  const outlineCol = hexToAssColor(ref.strokeColor || '#000000', 0);
+  const backCol = ref.bgEnabled ? '&H640A0C12' : '&H80000000';
+  const alignment = ref.posY === 'top' ? 8 : ref.posY === 'center' ? 5 : 2;
+  const outlineWidth = Math.max(1, Math.round(ref.strokeWidth || 2));
+
+  const header = [
+    '[Script Info]',
+    'Title: MorphMobile Captions',
+    'ScriptType: v4.00+',
+    `PlayResX: ${Math.max(320, Math.round(playResX))}`,
+    `PlayResY: ${Math.max(320, Math.round(playResY))}`,
+    'ScaledBorderAndShadow: yes',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    `Style: MorphDefault,Arial,${fontSizePx},${primaryCol},${secondaryCol},${outlineCol},${backCol},-1,0,0,0,100,100,0,0,${ref.bgEnabled ? 3 : 1},${outlineWidth},${ref.shadowEnabled ? 2 : 0},${alignment},48,48,96,1`,
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+  ];
+
+  const events = sorted.map((clip) => {
+    const start = formatAssTimestamp(clip.timelineStart);
+    const dur = Math.max(0.3, clip.durationSec);
+    const end = formatAssTimestamp(clip.timelineStart + dur);
+    let body = clip.text.trim().replace(/\r?\n/g, '\\N');
+    if (clip.karaokeEnabled) {
+      const timings =
+        clip.wordTimings && clip.wordTimings.length > 0
+          ? clip.wordTimings
+          : buildWordTimingsForClip(clip.text, dur);
+      body = timings
+        .map((w) => {
+          const cs = Math.max(5, Math.round((w.endOffsetSec - w.startOffsetSec) * 100));
+          return `{\\kf${cs}}${w.word}`;
+        })
+        .join(' ');
+    }
+    return `Dialogue: 0,${start},${end},MorphDefault,,0,0,0,,${body}`;
+  });
+
+  return [...header, ...events].join('\n');
+}
+
+export async function downloadAssFile(
+  textClips: TimelineTextClip[],
+  baseFileName: string,
+  playResX = 1080,
+  playResY = 1920
+): Promise<boolean> {
+  const content = exportTextClipsToAss(textClips, playResX, playResY);
+  if (!content.trim()) return false;
+  const cleanBase = baseFileName.replace(/\.[^/.]+$/, '') || 'morph-subtitles';
+  const blob = new Blob([content], {type: 'text/plain;charset=utf-8'});
+  const {saveOrDownloadBlob} = await import('./nativeBridge');
+  await saveOrDownloadBlob(blob, `${cleanBase}.ass`);
+  return true;
+}
+
+/**
+ * [Roadmap Stage 3B] Parses `.ass` / `.ssa` subtitle files into TimelineTextClip entries,
+ * preserving word-level karaoke timings when `{\k}` / `{\kf}` tags are present.
+ */
+export function parseAssSubtitles(
+  assContent: string,
+  fps: ProjectFps = 30
+): TimelineTextClip[] {
+  const parseTs = (raw: string): number => {
+    const m = raw.trim().match(/^(\d+):(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?$/);
+    if (!m) return 0;
+    const h = Number(m[1]) || 0;
+    const min = Number(m[2]) || 0;
+    const sec = Number(m[3]) || 0;
+    const fracRaw = m[4] || '0';
+    const frac = fracRaw.length === 2 ? Number(fracRaw) / 100 : Number(fracRaw) / Math.pow(10, fracRaw.length);
+    return h * 3600 + min * 60 + sec + frac;
+  };
+
+  const lines = assContent.replace(/\r\n/g, '\n').split('\n');
+  const stylePatch = getCaptionStylePatch('classic');
+  const stamp = Date.now().toString(36).slice(-4);
+  const clips: TimelineTextClip[] = [];
+
+  for (const rawLine of lines) {
+    if (!rawLine.startsWith('Dialogue:')) continue;
+    const rest = rawLine.slice('Dialogue:'.length).trim();
+    const parts = rest.split(',');
+    if (parts.length < 10) continue;
+    const startSec = snapToFrame(parseTs(parts[1]), fps);
+    const endSec = snapToFrame(parseTs(parts[2]), fps);
+    const durationSec = Math.max(0.35, Number((endSec - startSec).toFixed(3)));
+    const rawText = parts.slice(9).join(',').replace(/\\N/g, '\n').trim();
+    const hasKaraokeTags = /\{\\k[fo]?\d+\}/i.test(rawText);
+    const cleanText = rawText.replace(/\{[^}]*\}/g, '').trim();
+    if (!cleanText) continue;
+
+    let wordTimings: Array<{word: string; startOffsetSec: number; endOffsetSec: number}> | undefined;
+    if (hasKaraokeTags) {
+      wordTimings = [];
+      let offset = 0;
+      const re = /\{\\k[fo]?(\d+)\}([^{]*)/gi;
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(rawText)) !== null) {
+        const durWord = (Number(match[1]) || 10) / 100;
+        const wText = match[2].trim();
+        if (wText) {
+          wordTimings.push({
+            word: wText,
+            startOffsetSec: Number(offset.toFixed(3)),
+            endOffsetSec: Number((offset + durWord).toFixed(3)),
+          });
+        }
+        offset += durWord;
+      }
+      if (wordTimings.length === 0) wordTimings = buildWordTimingsForClip(cleanText, durationSec);
+    }
+
+    clips.push({
+      id: `ass-${clips.length + 1}-${stamp}`,
+      text: cleanText,
+      trackRow: 0,
+      timelineStart: startSec,
+      durationSec,
+      ...stylePatch,
+      karaokeEnabled: hasKaraokeTags,
+      karaokeHighlightColor: '#FACC15',
+      wordTimings: wordTimings ?? buildWordTimingsForClip(cleanText, durationSec),
+    });
+  }
+
+  return clips.sort((a, b) => a.timelineStart - b.timelineStart);
 }
 
 function formatSrtTimestamp(sec: number): string {

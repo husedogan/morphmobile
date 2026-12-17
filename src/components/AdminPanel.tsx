@@ -376,17 +376,6 @@ function validateImportedPrefsPatch(raw: unknown): Partial<Prefs> | null {
   ) {
     patch.preferredVideoQuality = obj.preferredVideoQuality;
   }
-  if (obj.lastEngineAction === 'update' || obj.lastEngineAction === 'manage') {
-    patch.lastEngineAction = obj.lastEngineAction;
-  }
-  if (
-    obj.lastEngineSegment === 'ffmpeg' ||
-    obj.lastEngineSegment === 'office' ||
-    obj.lastEngineSegment === 'link' ||
-    obj.lastEngineSegment === null
-  ) {
-    patch.lastEngineSegment = obj.lastEngineSegment;
-  }
   if (
     obj.devFontFamily === 'default' ||
     obj.devFontFamily === 'mono' ||

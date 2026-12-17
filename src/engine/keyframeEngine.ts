@@ -12,7 +12,37 @@ export interface InterpolatedKeyframeState {
   keyframeCount: number;
 }
 
-function applyEasing(t: number, mode: KeyframeEasing): number {
+function evalCubic(a: number, b: number, t: number): number {
+  const inv = 1 - t;
+  return 3 * inv * inv * t * a + 3 * inv * t * t * b + t * t * t;
+}
+
+function solveCubicBezier(
+  x: number,
+  pts: [number, number, number, number] = [0.25, 0.1, 0.25, 1]
+): number {
+  const [x1, y1, x2, y2] = pts;
+  const target = Math.max(0, Math.min(1, x));
+  if (target <= 0) return 0;
+  if (target >= 1) return 1;
+  let lo = 0;
+  let hi = 1;
+  let t = target;
+  for (let i = 0; i < 12; i++) {
+    t = (lo + hi) * 0.5;
+    const est = evalCubic(x1, x2, t);
+    if (Math.abs(est - target) < 0.0005) break;
+    if (est < target) lo = t;
+    else hi = t;
+  }
+  return evalCubic(y1, y2, t);
+}
+
+function applyEasing(
+  t: number,
+  mode: KeyframeEasing,
+  bezierPoints?: [number, number, number, number]
+): number {
   const c = Math.max(0, Math.min(1, t));
   switch (mode) {
     case 'linear':
@@ -21,6 +51,8 @@ function applyEasing(t: number, mode: KeyframeEasing): number {
       return c * c * c;
     case 'easeOut':
       return 1 - Math.pow(1 - c, 3);
+    case 'bezier':
+      return solveCubicBezier(c, bezierPoints);
     case 'easeInOut':
     default:
       return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
@@ -81,7 +113,11 @@ export function interpolateClipKeyframes(
     if (localTime >= k0.timeOffsetSec && localTime <= k1.timeOffsetSec) {
       const span = Math.max(0.0001, k1.timeOffsetSec - k0.timeOffsetSec);
       const rawT = (localTime - k0.timeOffsetSec) / span;
-      const eased = applyEasing(rawT, k1.easing ?? k0.easing ?? defaultEasing);
+      const eased = applyEasing(
+        rawT,
+        k1.easing ?? k0.easing ?? defaultEasing,
+        k1.bezierPoints ?? k0.bezierPoints
+      );
       const x0 = k0.posX ?? 0;
       const x1 = k1.posX ?? 0;
       const y0 = k0.posY ?? 0;

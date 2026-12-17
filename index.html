@@ -11,7 +11,8 @@
     <meta property="og:url" content="https://morphmobile.vercel.app/" />
     <link rel="canonical" href="https://morphmobile.vercel.app/" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#101722" />
+    <!-- Roadmap Stage 2 #14: Synced initial theme-color with midnight dark paper (#0D1320) -->
+    <meta name="theme-color" content="#0D1320" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -29,36 +30,38 @@
             window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
           var isDark = mode === 'dark' || (mode === 'system' && sysDark);
           var pid = (prefs && prefs.preset === 'graphite') ? 'studio' : ((prefs && prefs.preset) || 'midnight');
+          /* Roadmap Stage 2 #14: Pre-load palette synced 1:1 with all 21 dark/light themes in src/data/themes.ts */
           var P = {
-            midnight: ['#101722', '#0B111B', '#182333', '#131D2B', '#F4F7FC', '#E94F78', '#42C9D9', '#EDEFF3', '#E2E7EE', '#F8FAFC', '#E7ECF2', '#182230', '#C83C60', '#2B7A8E'],
-            oled: ['#000000', '#05070A', '#10141C', '#0A0D13', '#F5F7FA', '#38BDF8', '#6366F1', '#F1F3F6', '#E6E9EF', '#FFFFFF', '#EAEFF5', '#0F172A', '#0284C7', '#4F46E5'],
-            aurora: ['#0A131F', '#060C15', '#122133', '#0D1928', '#F2FAFF', '#12C49A', '#5B67EA', '#EAF1F6', '#DDE8F0', '#FAFCFE', '#E3EDF5', '#102336', '#0D9488', '#4F46E5'],
-            nordic: ['#121820', '#0D1219', '#1B2430', '#151D27', '#EEF4FA', '#4FD1C5', '#38BDF8', '#EEF3F7', '#E2EAF1', '#FAFDFE', '#E7EEF4', '#172330', '#0F766E', '#0369A1'],
-            sapphire: ['#101927', '#0B121D', '#19273B', '#132032', '#F4F7FC', '#56A5F5', '#45D0C0', '#ECF1F7', '#E0E8F2', '#F9FBFE', '#E6EDF6', '#17263A', '#2563EB', '#0D9488'],
-            emerald: ['#0F1B17', '#0A1310', '#172923', '#12211C', '#F1FAF6', '#34D399', '#10B981', '#EDF3F0', '#E0EBE6', '#F9FCFA', '#E5EFEA', '#142922', '#0D8A60', '#0A6B50'],
-            forest: ['#111814', '#0B110E', '#19241E', '#141D18', '#EFF7F1', '#57C96B', '#22A06B', '#EEF2EE', '#E2E9E3', '#F9FBF9', '#E7EDE8', '#17251C', '#1F7A4C', '#166534'],
-            studio: ['#08080A', '#0B0B0E', '#141418', '#0F0F13', '#F5F5F7', '#F43F5E', '#FB7185', '#F4F4F6', '#EAEAEF', '#FFFFFF', '#EFEFF3', '#0E0E12', '#E11D48', '#F43F5E'],
-            sand: ['#1A1714', '#13100E', '#25211C', '#1F1B17', '#F8F4EE', '#E09F5A', '#C67D3B', '#F2EFE9', '#E7E2D9', '#FCFBF8', '#ECE7DF', '#29231C', '#9A5B1F', '#7C4416'],
-            copper: ['#1D1614', '#140F0E', '#2A201D', '#221A18', '#FAF3F0', '#F08C64', '#D96846', '#F4EEEA', '#E9DFD9', '#FCF9F7', '#EDE5DF', '#2D201C', '#C0502C', '#9A3B20'],
-            crimson: ['#141519', '#0E0F12', '#1E2026', '#181A1F', '#F6F6F8', '#F43F5E', '#E11D48', '#F0F0F3', '#E4E5EA', '#FAFAFC', '#E9EAEF', '#191B22', '#BE123C', '#9F1239'],
-            ruby: ['#111A28', '#0B121D', '#1A273B', '#141F30', '#F6F4F7', '#F07185', '#C83759', '#EDEFF2', '#E1E5EC', '#F8F9FB', '#E6E9EF', '#1C2430', '#C83C60', '#A32748'],
-            sunset: ['#1D151B', '#140E13', '#291E26', '#221820', '#FCF4F6', '#FF856D', '#DE7EB8', '#F4ECEF', '#EADEE3', '#FCF9FA', '#EFE4E8', '#31212B', '#C44B43', '#8E4A82'],
-            plum: ['#18141F', '#110E17', '#241E2E', '#1D1826', '#FAF5FC', '#E86B9A', '#A688EB', '#F3EFF5', '#E8E1EC', '#FCF9FD', '#EDE6F1', '#2A1F33', '#B53B6B', '#7551B0'],
-            obsidian: ['#19161B', '#121014', '#252028', '#1E1A21', '#FAF5F8', '#E2748F', '#B394C4', '#F2EFF2', '#E7E1E7', '#FCF9FC', '#ECE6EC', '#2D252D', '#B54560', '#77537A'],
-            nebula: ['#191524', '#120F1B', '#251F35', '#1E192B', '#F9F5FF', '#DF84B5', '#9E8FEF', '#F2EEF7', '#E7E0F0', '#FCF9FE', '#ECE6F4', '#2B2138', '#AD4A7F', '#6B50A0'],
-            astral: ['#121A2E', '#0C1221', '#1B2744', '#152038', '#F4F6FF', '#8596EE', '#63C5D6', '#EEF1FA', '#E1E7F5', '#FAFBFF', '#E8ECF7', '#1E2B45', '#4F5FC0', '#26798A'],
-            monochrome: ['#121316', '#0B0C0E', '#1C1E23', '#16181C', '#F5F6F8', '#E4E7EC', '#B8C0CC', '#F1F2F4', '#E5E7EB', '#FFFFFF', '#EAECEF', '#14171C', '#1F242D', '#374151'],
-            onyx: ['#000000', '#050506', '#111012', '#09090B', '#F7F4EF', '#D6963E', '#B8722B', '#F3F1ED', '#E8E4DD', '#FCFBF8', '#ECE8E1', '#221E18', '#9C621F', '#7D4914'],
-            platinum: ['#000000', '#040507', '#0F1116', '#080A0D', '#F2F5FA', '#7CA3D1', '#577AA6', '#F1F3F7', '#E4E8EF', '#FAFBFD', '#E8ECF2', '#171E29', '#3B5C85', '#2B4669'],
-            bordeaux: ['#171115', '#100B0E', '#23191F', '#1C1419', '#FAF3F5', '#D4627B', '#A6415E', '#F4EEF0', '#EAE0E4', '#FCF9FA', '#EFE6E9', '#2D1D23', '#A63A55', '#822841']
+            midnight: ['#0D1320', '#080C15', '#162033', '#101828', '#F4F7FC', '#F04E7A', '#38D4E6', '#EAEFF6', '#DFE6F0', '#FFFFFF', '#E4EAF3', '#131D2B', '#C93059', '#0E7C90'],
+            oled: ['#000000', '#04060A', '#111621', '#090C12', '#F8FAFC', '#38BDF8', '#818CF8', '#ECEFF4', '#E1E6EE', '#FFFFFF', '#E6EBF3', '#0F172A', '#0284C7', '#4F46E5'],
+            aurora: ['#07131E', '#040B13', '#102436', '#0B1A28', '#F0FAFF', '#14D9A6', '#7C6EF6', '#E6F1F5', '#D8E8EE', '#FFFFFF', '#E0ECF1', '#0D2233', '#0B8A78', '#4F46E5'],
+            nordic: ['#101822', '#0A1018', '#1B2838', '#141F2C', '#F1F7FC', '#2DD4BF', '#60A5FA', '#EAF2F7', '#DCE7F0', '#FFFFFF', '#E2ECF4', '#132433', '#0D7A72', '#2563EB'],
+            sapphire: ['#0B1426', '#070D1B', '#162542', '#101C34', '#F4F7FF', '#4F9CF9', '#22D3EE', '#E8EFFA', '#DAE5F5', '#FFFFFF', '#E1EAF7', '#13233D', '#1D5FD6', '#0891B2'],
+            emerald: ['#0A1914', '#06110D', '#132B23', '#0D201A', '#F0FBF6', '#10B981', '#22D3EE', '#E7F3EE', '#D9EAE3', '#FFFFFF', '#E0EFE8', '#0F2920', '#05865E', '#0891B2'],
+            forest: ['#0F1810', '#09100A', '#1A291C', '#131F15', '#F1FAF2', '#4ADE80', '#EAB308', '#EAF2E8', '#DCE8DA', '#FFFFFF', '#E3EDE1', '#142616', '#15803D', '#A16207'],
+            studio: ['#09090D', '#050508', '#1A1A24', '#12121A', '#F8F8FA', '#F43F5E', '#FB923C', '#EFEFF4', '#E3E3EB', '#FFFFFF', '#E9E9F0', '#111118', '#E11D48', '#EA580C'],
+            sand: ['#1B1611', '#120E0B', '#29221A', '#211B15', '#FAF5EE', '#F59E0B', '#EF6C35', '#F3EEE5', '#E8E0D3', '#FFFDF9', '#ECE5DA', '#292017', '#B45309', '#C2410C'],
+            copper: ['#1E1412', '#140D0C', '#2E1F1B', '#251916', '#FCF4F0', '#FB923C', '#F43F5E', '#F4EBE6', '#EADCD5', '#FFFBF9', '#EFE3DC', '#2E1D18', '#C2410C', '#BE123C'],
+            crimson: ['#131318', '#0C0C10', '#1F2028', '#181920', '#F8F8FA', '#EF4444', '#EC4899', '#EFEFF3', '#E3E4EA', '#FFFFFF', '#E8E9EF', '#181A22', '#DC2626', '#BE185D'],
+            ruby: ['#170B12', '#0F070C', '#2B1824', '#20111B', '#FCF3F7', '#FB7185', '#F59E0B', '#F5ECF0', '#EBDEE4', '#FFFBFD', '#EFE4E9', '#2D1622', '#BE123C', '#D97706'],
+            sunset: ['#1E141C', '#140C13', '#2D1E2A', '#241822', '#FDF4F8', '#FF7849', '#E855B5', '#F5EBF0', '#EBDDE4', '#FFFBFD', '#EFE2E9', '#301C28', '#D94826', '#A21CAF'],
+            plum: ['#171021', '#0F0A17', '#241A33', '#1D1429', '#FAF5FF', '#C084FC', '#F472B6', '#F1EBF8', '#E5DCF0', '#FFFFFF', '#EAE2F3', '#261836', '#7E22CE', '#DB2777'],
+            obsidian: ['#100F16', '#09080E', '#201E2C', '#181622', '#F7F6FC', '#8B5CF6', '#38BDF8', '#ECEBF5', '#E0DEEE', '#FFFFFF', '#E5E4F1', '#1E1B30', '#6D28D9', '#0284C7'],
+            nebula: ['#140F26', '#0C091A', '#21193D', '#1A1331', '#F8F5FF', '#EC4899', '#6366F1', '#EFEBF8', '#E2DBF2', '#FFFFFF', '#E7E1F4', '#22183B', '#DB2777', '#4F46E5'],
+            astral: ['#0D162B', '#080E1E', '#172647', '#111E38', '#F4F7FF', '#818CF8', '#2DD4BF', '#E9EEF9', '#DCE3F4', '#FFFFFF', '#E2E8F6', '#182542', '#4338CA', '#0D9488'],
+            monochrome: ['#101215', '#090A0C', '#1C1F25', '#15181D', '#F8FAFC', '#F8FAFC', '#94A3B8', '#ECEEF2', '#E0E3E9', '#FFFFFF', '#E5E8EE', '#0F131A', '#111827', '#4B5563'],
+            onyx: ['#000000', '#050404', '#1A1713', '#100E0B', '#FAF6F0', '#FBBF24', '#F97316', '#F2EFE9', '#E6E1D7', '#FFFFFF', '#EAE5DC', '#221C14', '#B45309', '#EA580C'],
+            platinum: ['#05070B', '#020306', '#121722', '#0B0F17', '#F4F7FC', '#93C5FD', '#C4B5FD', '#ECF0F7', '#DFE6F1', '#FFFFFF', '#E4EAF4', '#131D2E', '#1D4ED8', '#6D28D9'],
+            bordeaux: ['#15090E', '#0D0509', '#2B1620', '#200F17', '#FCF3F6', '#F43F5E', '#C084FC', '#F4EAEE', '#EADCE2', '#FFFBFD', '#EEE2E7', '#2B151F', '#9F1239', '#7E22CE']
           };
           var row = P[pid] || P.midnight;
           var o = isDark ? 0 : 7;
+          var oledOn = Boolean(isDark && prefs && prefs.devOledBlack);
           var hx = function (v) { return typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v.trim()) ? v.trim().toUpperCase() : null; };
-          var paper = hx(prefs && prefs.devCustomPaper) || row[o];
-          var sidebar = hx(prefs && prefs.devCustomPaper) || row[o + 1];
-          var surface = hx(prefs && prefs.devCustomSurface) || row[o + 2];
-          var inset = row[o + 3];
+          var paper = hx(prefs && prefs.devCustomPaper) || (oledOn ? '#000000' : row[o]);
+          var sidebar = hx(prefs && prefs.devCustomPaper) || (oledOn ? '#000000' : row[o + 1]);
+          var surface = hx(prefs && prefs.devCustomSurface) || (oledOn ? '#070709' : row[o + 2]);
+          var inset = oledOn && !hx(prefs && prefs.devCustomPaper) ? '#0E0E12' : row[o + 3];
           var ink = hx(prefs && prefs.devCustomInk) || row[o + 4];
           var accent = hx(prefs && prefs.devCustomAccent) || row[o + 5];
           var accentEnd = hx(prefs && prefs.devCustomAccentEnd) || hx(prefs && prefs.devCustomAccent) || row[o + 6];

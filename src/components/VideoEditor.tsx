@@ -78,6 +78,8 @@ import {
   ClipAnimComboPreset,
   ClipAnimInPreset,
   ClipAnimOutPreset,
+  ClipBlendMode,
+  ClipMaskShape,
   ClipTransitionType,
   ColorFilterPreset,
   ColorGradingSettings,
@@ -89,12 +91,16 @@ import {
   ExportQualityCrf,
   ExportResolution,
   FitFillMode,
+  KEYFRAME_BEZIER_PRESETS,
   KeyframeEasingType,
   NleProjectState,
   ProjectFps,
   SavedNleProjectSummary,
+  ShapeLayerType,
   TextAnimationPreset,
   TimelineAudioClip,
+  TimelineMarker,
+  TimelineShapeClip,
   TimelineTextClip,
   TimelineVideoClip,
   VideoSpeedRampPreset,
@@ -108,6 +114,7 @@ import {
   VideoVisualFxPreset,
   addFxClipToTimeline,
   computeTotalTimelineDuration,
+  createAdjustmentLayerClip,
   createAppendedVideoClip,
   createInitialNleProject,
   deleteClipKeepGap,
@@ -118,6 +125,8 @@ import {
   duplicateTextClip,
   duplicateVideoClip,
   estimateOutputFileSizeBytes,
+  exportProjectToEdl,
+  exportProjectToOtioJson,
   findAvailableAudioRow,
   findAvailableTextRow,
   findAllOverlayVideoClipsAtTime,
@@ -126,11 +135,13 @@ import {
   findVideoClipAtTime,
   formatSecondsShort,
   formatSmpteTimecode,
+  formatYouTubeChapters,
   getAttachedV1AudioIntervals,
   getClipAudioTrackRow,
   getClipMediaId,
   getClipTrackIndex,
   insertFreezeFrameAtPlayhead,
+  interpolateAudioVolume,
   isClipPipOverlay,
   loadSavedNleProjects,
   migrateLegacyVisualFxToClips,
@@ -142,9 +153,11 @@ import {
   parseSrtSubtitles,
   relabelTrackClips,
   reorderClipByStep,
+  resolveEffectiveClipColor,
   sampleClipSpeedAtProgress,
   shiftFxClipsAfterRemovals,
   sourceOffsetToTimelineOffset,
+  splitVideoClipsAtTimestamps,
   timelineOffsetToSourceOffset,
   resolveOutputDimensions,
   EXPORT_RESOLUTION_SHORT_EDGE,
@@ -180,10 +193,12 @@ import {
   cloneAudioClipBlob,
   detectAudioSilences,
   extractRealAudioWaveform,
+  getAudioClipBlob,
   registerAudioClipBlob,
   removeAudioClipBlob,
 } from '../engine/audioEngine';
 import {decodeAudioBlob, detectAudioBeats} from '../engine/audioProOps';
+import {detectVideoSceneAndBlackFrames} from '../engine/ffmpegOps';
 import {applyLiveAudioDsp, resumeLiveAudioDspContext} from '../engine/liveAudioDsp';
 import {interpolateClipKeyframes} from '../engine/keyframeEngine';
 import {
@@ -233,10 +248,13 @@ import {
   CaptionDensityMode,
   CaptionStylePresetId,
   buildSubtitleTextClips,
+  buildWordTimingsForClip,
+  downloadAssFile,
   downloadSrtFile,
   downloadVttFile,
   extractMonoWavForTranscription,
   getCaptionStylePatch,
+  parseAssSubtitles,
   requestAutoCaptions,
   requestTranslateCaptions,
 } from '../engine/autoCaptionEngine';
@@ -1028,7 +1046,46 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [isImportingMedia, setIsImportingMedia] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const userEditedRef = useRef(false);
+  const discardedOnExitRef = useRef(false);
   const [showUnsavedExitDialog, setShowUnsavedExitDialog] = useState(false);
+  const [pendingRecoveryDraft, setPendingRecoveryDraft] = useState<{
+    state: NleProjectState;
+    savedAt: number;
+  } | null>(null);
+  const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null);
+  const [colorEditScope, setColorEditScope] = useState<'project' | 'clip'>('project');
+  const [transformEditScope, setTransformEditScope] = useState<'project' | 'clip'>('project');
+  const [isDetectingScenes, setIsDetectingScenes] = useState(false);
+  const [kfBezierPresetId, setKfBezierPresetId] = useState<string>('smooth');
+  const [captionAudioSourceId, setCaptionAudioSourceId] = useState<string>('primary');
+  const [captionKaraokeEnabled, setCaptionKaraokeEnabled] = useState<boolean>(false);
+  const assInputRef = useRef<HTMLInputElement | null>(null);
+  const [savedExportTemplates, setSavedExportTemplates] = useState<
+    Array<{
+      id: string;
+      name: string;
+      aspectRatio: AspectRatioPreset;
+      colorFilter: ColorFilterPreset;
+      colorGrading: ColorGradingSettings;
+      watermark?: WatermarkSettings;
+      exportSettings: NleProjectState['exportSettings'];
+      loudnormLufs14?: boolean;
+    }>
+  >(() => {
+    try {
+      const raw = window.localStorage.getItem('morph_nle_export_templates_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return [];
+  });
+  const [exportTemplateNameInput, setExportTemplateNameInput] = useState('');
   const [selectedLayerType, setSelectedLayerType] = useState<SelectedLayerType>('video');
   const [activeDragLaneHint, setActiveDragLaneHint] = useState<ActiveDragLaneHint>(null);
   const [extraTrackRows, setExtraTrackRows] = useState<{audio: number; text: number; pip: number}>({
@@ -1724,7 +1781,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       pendingRelinkSrcRef.current = null;
     }
     setRelinkedVideoUrl(null);
-    const cached = getCachedProxyUrl(file, '540') ?? getCachedProxyUrl(file, '720');
+    const cached = getCachedProxyUrl(file, '480') ?? getCachedProxyUrl(file, '720');
     setProxyUrl(cached?.url ?? null);
     setIsProxyEnabled(false);
     setHasUnsavedChanges(false);
@@ -3033,10 +3090,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           Math.min(1, Math.max(0, (playhead - clip.timelineStart) / Math.max(0.05, clipTimelineDuration(clip))))
         )
       : 1;
-    const clipTrackVisible =
-      clip && getClipAudioTrackRow(clip) >= 1 ? trackVisibility.a2 : trackVisibility.a1;
+    const clipAudioRow = clip ? getClipAudioTrackRow(clip) : 0;
+    const clipTrackVisible = clipAudioRow >= 1 ? trackVisibility.a2 : trackVisibility.a1;
+    const soloAudioKeys = Object.entries(project.soloTracks || {})
+      .filter(([k, v]) => v && k.startsWith('a'))
+      .map(([k]) => k);
+    const soloBlocked =
+      soloAudioKeys.length > 0 && !soloAudioKeys.includes(`a${clipAudioRow + 1}`);
     const effMuted =
-      project.masterMuted || !clipTrackVisible || (clip ? clip.muted || Boolean(clip.audioDetached) : false);
+      project.masterMuted ||
+      !clipTrackVisible ||
+      soloBlocked ||
+      (clip ? clip.muted || Boolean(clip.audioDetached) : false);
     const hasActiveVoiceover = project.audioClips.some(
       (a) =>
         a.kind === 'voiceover' &&
@@ -3047,9 +3112,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     );
     const duckFactor = project.audioDucking && hasActiveVoiceover ? 0.55 : 1;
     let mainFadeGain = 1;
+    let clipEnvVol = clip ? clip.volume : 100;
     if (clip) {
       const clipDur = Math.max(0.1, clipTimelineDuration(clip));
       const localT = Math.max(0, playhead - clip.timelineStart);
+      clipEnvVol = interpolateAudioVolume(clip.audioVolumeKeyframes, localT, clip.volume);
       const fadeIn = Math.max(0, clip.fadeInSec ?? 0);
       const fadeOut = Math.max(0, clip.fadeOutSec ?? 0);
       if (fadeIn > 0.01 && localT < fadeIn) {
@@ -3060,7 +3127,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
     }
     const effVol =
-      (project.masterVolume / 100) * ((clip ? clip.volume : 100) / 100) * duckFactor * mainFadeGain;
+      (project.masterVolume / 100) * (clipEnvVol / 100) * duckFactor * mainFadeGain;
     v.playbackRate = Math.min(4, Math.max(0.25, effSpeed));
     v.muted = effMuted || effVol <= 0.005;
     v.volume = Math.min(1, Math.max(0, effVol));
@@ -3069,6 +3136,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     project.masterVolume,
     project.audioDucking,
     project.audioClips,
+    project.soloTracks,
     trackVisibility.a1,
     trackVisibility.a2,
     activeTimelineClip,
@@ -3076,17 +3144,27 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     playhead,
   ]);
 
-  // Apply Live Web Audio DSP only when DSP settings, clip set, or play state changes (decoupled from 60fps playhead)
+  // Apply Live Web Audio DSP + Stereo Pan when DSP, clip pan, or play state changes
   useEffect(() => {
-    applyLiveAudioDsp(videoRef.current, project.audioDsp);
-    applyLiveAudioDsp(v2VideoRef.current, project.audioDsp);
-    for (const el of externalAudioElsRef.current.values()) {
-      applyLiveAudioDsp(el, project.audioDsp);
+    const activeMainPan = (activeTimelineClip || selectedClip)?.audioPan ?? 0;
+    const activeV2Pan = activeV2Clip?.audioPan ?? 0;
+    applyLiveAudioDsp(videoRef.current, project.audioDsp, activeMainPan);
+    applyLiveAudioDsp(v2VideoRef.current, project.audioDsp, activeV2Pan);
+    for (const [id, el] of externalAudioElsRef.current.entries()) {
+      const ac = project.audioClips.find((a) => a.id === id);
+      applyLiveAudioDsp(el, project.audioDsp, ac?.pan ?? 0);
     }
     if (isPlaying) {
       resumeLiveAudioDspContext();
     }
-  }, [project.audioDsp, project.audioClips.length, isPlaying]);
+  }, [
+    project.audioDsp,
+    project.audioClips,
+    activeTimelineClip?.audioPan,
+    selectedClip?.audioPan,
+    activeV2Clip?.audioPan,
+    isPlaying,
+  ]);
 
   // Synchronize external music & voiceover HTMLAudio elements with live preview playback
   useEffect(() => {
@@ -3095,6 +3173,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     if (!hasExternalClips && map.size === 0) return;
 
     const activeIds = new Set<string>();
+    const soloAudioKeys = Object.entries(project.soloTracks || {})
+      .filter(([k, v]) => v && k.startsWith('a'))
+      .map(([k]) => k);
     const hasActiveVoiceover = project.audioClips.some(
       (a) =>
         a.kind === 'voiceover' &&
@@ -3113,7 +3194,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         el = new Audio(aClip.blobUrl);
         el.preload = 'auto';
         map.set(aClip.id, el);
-        applyLiveAudioDsp(el, project.audioDsp);
+        applyLiveAudioDsp(el, project.audioDsp, aClip.pan ?? 0);
       }
 
       const rate = Math.min(4, Math.max(0.25, aClip.playbackRate ?? 1));
@@ -3137,13 +3218,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       if (aFadeOut > 0.01 && localT > clipDur - aFadeOut) {
         audFadeGain = Math.min(audFadeGain, Math.max(0, (clipDur - localT) / aFadeOut));
       }
+      const envVol = interpolateAudioVolume(aClip.volumeKeyframes, localT, aClip.volume);
       const vol = Math.min(
         1,
-        Math.max(0, (project.masterVolume / 100) * (aClip.volume / 100) * duckMult * audFadeGain)
+        Math.max(0, (project.masterVolume / 100) * (envVol / 100) * duckMult * audFadeGain)
       );
-      const isRowVisible = (aClip.trackRow ?? 0) === 0 ? trackVisibility.a1 : trackVisibility.a2;
+      const aRow = aClip.trackRow ?? 0;
+      const isRowVisible = aRow === 0 ? trackVisibility.a1 : trackVisibility.a2;
+      const soloBlocked =
+        soloAudioKeys.length > 0 && !soloAudioKeys.includes(`a${aRow + 1}`);
       el.muted =
-        project.masterMuted || !isRowVisible || aClip.muted || vol <= 0.005;
+        project.masterMuted || !isRowVisible || soloBlocked || aClip.muted || vol <= 0.005;
       el.volume = vol;
 
       if (isPlaying && inRange && !el.muted) {
@@ -3180,6 +3265,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     project.masterMuted,
     project.masterVolume,
     project.audioDucking,
+    project.soloTracks,
     trackVisibility.a1,
     trackVisibility.a2,
     isPlaying,
@@ -4932,7 +5018,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     setCaptionProgressLabel(tr('Ses ayrıştırılıyor...', 'Extracting audio...'));
 
     try {
-      const extracted = await extractMonoWavForTranscription(getActiveSourceFile());
+      let sourceBlob: Blob = getActiveSourceFile();
+      let sourceOffsetSec = 0;
+      if (captionAudioSourceId !== 'primary') {
+        const reg = getAudioClipBlob(captionAudioSourceId);
+        const aClip = project.audioClips.find((a) => a.id === captionAudioSourceId);
+        if (reg?.blob) {
+          sourceBlob = reg.blob;
+          sourceOffsetSec = aClip ? aClip.timelineStart : 0;
+        }
+      }
+      const extracted = await extractMonoWavForTranscription(sourceBlob);
       setCaptionProgressLabel(tr('Konuşma çözülüyor...', 'Transcribing speech...'));
 
       const result = await requestAutoCaptions({
@@ -4955,13 +5051,28 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
 
       setCaptionProgressLabel(tr('Zaman çizelgesine ekleniyor...', 'Adding to timeline...'));
-      const generatedClips = buildSubtitleTextClips(
+      const rawGeneratedClips = buildSubtitleTextClips(
         result.segments,
         captionStyle,
         project.fps,
-        project.videoClips,
+        captionAudioSourceId === 'primary' ? project.videoClips : [],
         PRIMARY_MEDIA_ID
       );
+      const generatedClips = rawGeneratedClips.map((c) => {
+        const shiftedStart =
+          captionAudioSourceId === 'primary'
+            ? c.timelineStart
+            : snapToFrame(Math.max(0, c.timelineStart + sourceOffsetSec), project.fps);
+        const withPos = {...c, timelineStart: shiftedStart};
+        if (captionKaraokeEnabled) {
+          return {
+            ...withPos,
+            karaokeEnabled: true,
+            wordTimings: buildWordTimingsForClip(withPos.text, withPos.durationSec),
+          };
+        }
+        return withPos;
+      });
 
       if (generatedClips.length === 0) {
         const msg = tr('Altyazı blokları oluşturulamadı.', 'Could not create subtitle blocks.');
@@ -5086,6 +5197,47 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
     } catch {
       notifyStatus(tr('.VTT altyazı dosyası kaydedilemedi.', 'Failed to export .VTT subtitle file.'));
+    }
+  };
+
+  const handleExportAssFile = async () => {
+    try {
+      const ok = await downloadAssFile(project.textClips, file.file.name || 'morph-video');
+      if (ok) {
+        notifyStatus(tr('Stilli altyazılar .ASS olarak kaydedildi.', 'Exported styled subtitles as .ASS.'));
+      } else {
+        notifyStatus(tr('Dışa aktarılacak altyazı bulunamadı.', 'No subtitles to export.'));
+      }
+    } catch {
+      notifyStatus(tr('.ASS altyazı dosyası kaydedilemedi.', 'Failed to export .ASS subtitle file.'));
+    }
+  };
+
+  const handleImportAssFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const content = await f.text();
+      const parsed = parseAssSubtitles(content, project.fps);
+      if (parsed.length === 0) {
+        notifyStatus(tr('.ASS dosyasında altyazı satırı bulunamadı.', 'No subtitle events found in .ASS file.'));
+        return;
+      }
+      commitProject((prev) => ({
+        ...prev,
+        textClips: [...prev.textClips, ...parsed],
+      }));
+      setSelectedTextId(parsed[0].id);
+      setSelectedLayerType('text');
+      notifyStatus(
+        tr(
+          `${parsed.length} adet .ASS altyazı katmanı içe aktarıldı.`,
+          `Imported ${parsed.length} .ASS subtitle layers.`
+        )
+      );
+    } catch {
+      notifyStatus(tr('.ASS dosyası okunamadı.', 'Failed to parse .ASS file.'));
     }
   };
 
@@ -5901,6 +6053,560 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
+  // [VE-14] Interactive drag & resize for vector shape / blur-box / censor overlays on preview stage
+  const startShapeDrag = (
+    e: React.PointerEvent,
+    shapeId: string,
+    mode: 'move' | 'resize' = 'move'
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const stage = previewStageRef.current;
+    const target = (projectRef.current.shapeClips || []).find((s) => s.id === shapeId);
+    if (!stage || !target) return;
+    setSelectedShapeId(shapeId);
+    const rect = stage.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const init = {...target};
+
+    let didMove = false;
+    const onMove = (ev: PointerEvent) => {
+      didMove = true;
+      const dx = (ev.clientX - startX) / Math.max(1, rect.width);
+      const dy = (ev.clientY - startY) / Math.max(1, rect.height);
+      setProject((prev) => {
+        const updated = {
+          ...prev,
+          shapeClips: (prev.shapeClips || []).map((s) => {
+            if (s.id !== shapeId) return s;
+            if (mode === 'resize') {
+              const nw = Math.max(0.06, Math.min(1 - init.x, init.w + dx));
+              const nh = Math.max(0.06, Math.min(1 - init.y, init.h + dy));
+              return {...s, w: Number(nw.toFixed(4)), h: Number(nh.toFixed(4))};
+            }
+            const nx = Math.max(0, Math.min(1 - init.w, init.x + dx));
+            const ny = Math.max(0, Math.min(1 - init.h, init.y + dy));
+            return {...s, x: Number(nx.toFixed(4)), y: Number(ny.toFixed(4))};
+          }),
+        };
+        projectRef.current = updated;
+        return updated;
+      });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (didMove) commitDragSnapshot();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  // [VE-14] Add / Move / Delete Shape & Blur-Box Censor layers
+  const handleAddShapeLayer = (shapeType: ShapeLayerType) => {
+    const dur = Math.min(4, Math.max(1.5, totalTimelineDur - playhead || 3));
+    const labels: Record<ShapeLayerType, string> = {
+      rect: tr('Kutu', 'Box'),
+      circle: tr('Daire', 'Circle'),
+      arrow: tr('Ok İşareti', 'Arrow'),
+      blur_box: tr('Bulanık Sansür', 'Blur Censor'),
+      pixelate_box: tr('Mozaik Sansür', 'Pixelate Censor'),
+    };
+    const nextShape: TimelineShapeClip = {
+      id: `shp-${Date.now().toString(36)}`,
+      shapeType,
+      label: labels[shapeType],
+      timelineStart: snapToFrame(playhead, project.fps),
+      durationSec: Number(dur.toFixed(2)),
+      x: 0.34,
+      y: 0.34,
+      w: shapeType === 'arrow' ? 0.34 : 0.32,
+      h: shapeType === 'arrow' ? 0.14 : 0.24,
+      color: shapeType === 'arrow' ? '#F43F5E' : '#38BDF8',
+      strokeWidth: 4,
+      opacity: 90,
+      blurStrength: shapeType === 'blur_box' || shapeType === 'pixelate_box' ? 18 : 0,
+      rotation: 0,
+      filled: false,
+      trackRow: 0,
+    };
+    commitProject((prev) => ({
+      ...prev,
+      shapeClips: [...(prev.shapeClips || []), nextShape],
+    }));
+    setSelectedShapeId(nextShape.id);
+    notifyStatus(
+      tr(
+        `"${nextShape.label}" katmanı eklendi. Önizlemeden sürükleyip boyutlandırabilirsiniz.`,
+        `Added "${nextShape.label}" layer. Drag or resize it on the preview.`
+      )
+    );
+  };
+
+  const handleMoveShapeClip = (shapeId: string, nextStartSec: number) => {
+    setProject((prev) => {
+      const updated = {
+        ...prev,
+        shapeClips: (prev.shapeClips || []).map((s) =>
+          s.id === shapeId
+            ? {...s, timelineStart: snapToFrame(Math.max(0, nextStartSec), prev.fps)}
+            : s
+        ),
+      };
+      projectRef.current = updated;
+      return updated;
+    });
+  };
+
+  const handleDeleteShapeClip = (shapeId: string) => {
+    commitProject((prev) => ({
+      ...prev,
+      shapeClips: (prev.shapeClips || []).filter((s) => s.id !== shapeId),
+    }));
+    setSelectedShapeId((cur) => (cur === shapeId ? null : cur));
+    notifyStatus(tr('Şekil / sansür katmanı silindi.', 'Shape / censor layer deleted.'));
+  };
+
+  // [VE-03] Add Adjustment Layer above timeline tracks
+  const handleAddAdjustmentLayer = () => {
+    const dur = Math.max(2, Math.min(6, Math.max(2, totalTimelineDur - playhead)));
+    const adj = createAdjustmentLayerClip(
+      snapToFrame(playhead, project.fps),
+      dur,
+      1,
+      tr('Ayar Katmanı', 'Adjustment Layer')
+    );
+    commitProject((prev) => ({
+      ...prev,
+      videoClips: [...prev.videoClips, adj],
+    }));
+    setSelectedClipId(adj.id);
+    setSelectedLayerType('video');
+    setColorEditScope('clip');
+    notifyStatus(
+      tr(
+        'Ayar Katmanı (V2) eklendi. Renk sekmesinden altındaki tüm klipleri topluca derecelendirin.',
+        'Adjustment Layer added on V2. Grade all clips beneath from the Color panel.'
+      )
+    );
+  };
+
+  // [VE-10] Track Lock & Solo toggles (persisted in project)
+  const handleToggleTrackLock = (trackKey: string) => {
+    commitProject((prev) => {
+      const nextLocked = {...(prev.lockedTracks || {})};
+      nextLocked[trackKey] = !nextLocked[trackKey];
+      return {...prev, lockedTracks: nextLocked};
+    });
+  };
+
+  const handleToggleTrackSolo = (trackKey: string) => {
+    commitProject((prev) => {
+      const nextSolo = {...(prev.soloTracks || {})};
+      nextSolo[trackKey] = !nextSolo[trackKey];
+      return {...prev, soloTracks: nextSolo};
+    });
+  };
+
+  // [VE-09 & VE-18] Multi-clip selection, bulk delete & Compound Clip group/ungroup
+  const handleToggleClipMultiSelect = (clipId: string) => {
+    setSelectedClipIds((prev) =>
+      prev.includes(clipId) ? prev.filter((id) => id !== clipId) : [...prev, clipId]
+    );
+    setSelectedClipId(clipId);
+    setSelectedLayerType('video');
+  };
+
+  const handleBulkDeleteSelectedClips = () => {
+    if (selectedClipIds.length === 0) return;
+    const locked = project.lockedTracks || {};
+    const deletableIds = selectedClipIds.filter((id) => {
+      const vc = project.videoClips.find((c) => c.id === id);
+      if (!vc) return false;
+      return !locked[`v${getClipTrackIndex(vc) + 1}`];
+    });
+    if (deletableIds.length === 0) {
+      notifyStatus(tr('Seçili klipler kilitli kanallarda.', 'Selected clips are on locked tracks.'));
+      return;
+    }
+    const remaining = project.videoClips.filter((c) => !deletableIds.includes(c.id));
+    if (remaining.length === 0) {
+      notifyStatus(tr('En az bir video klibi kalmalıdır.', 'At least one video clip must remain.'));
+      return;
+    }
+    commitProject((prev) => ({
+      ...prev,
+      videoClips: relabelTrackClips(prev.videoClips.filter((c) => !deletableIds.includes(c.id))),
+    }));
+    setSelectedClipIds([]);
+    setSelectedClipId(remaining[0]?.id || '');
+    notifyStatus(
+      tr(
+        `${deletableIds.length} klip topluca silindi.`,
+        `Deleted ${deletableIds.length} selected clips.`
+      )
+    );
+  };
+
+  const handleToggleCompoundGroup = () => {
+    const ids =
+      selectedClipIds.length >= 2
+        ? selectedClipIds
+        : selectedClip?.compoundGroupId
+          ? project.videoClips
+              .filter((c) => c.compoundGroupId === selectedClip.compoundGroupId)
+              .map((c) => c.id)
+          : [];
+    if (ids.length < 2) {
+      notifyStatus(
+        tr(
+          'Bileşik klip oluşturmak için Çoklu Seçim ile en az 2 klip seçin.',
+          'Select at least 2 clips in Multi-Select mode to create a Compound Clip.'
+        )
+      );
+      return;
+    }
+    const alreadyGrouped = ids.every((id) =>
+      Boolean(project.videoClips.find((c) => c.id === id)?.compoundGroupId)
+    );
+    if (alreadyGrouped) {
+      commitProject((prev) => ({
+        ...prev,
+        videoClips: prev.videoClips.map((c) =>
+          ids.includes(c.id) ? {...c, compoundGroupId: undefined, compoundLabel: undefined} : c
+        ),
+      }));
+      notifyStatus(tr('Bileşik klip grubu çözüldü.', 'Compound clip ungrouped.'));
+      return;
+    }
+    const gid = `cmp-${Date.now().toString(36)}`;
+    const glabel = tr('Bileşik Grup', 'Compound');
+    commitProject((prev) => ({
+      ...prev,
+      videoClips: prev.videoClips.map((c) =>
+        ids.includes(c.id) ? {...c, compoundGroupId: gid, compoundLabel: glabel} : c
+      ),
+    }));
+    notifyStatus(
+      tr(
+        `${ids.length} klip Bileşik Klip (GRP) olarak gruplandı.`,
+        `Grouped ${ids.length} clips into a Compound Clip (GRP).`
+      )
+    );
+  };
+
+  // [VE-13] Draggable timeline keyframe diamonds + Prev/Next keyframe navigation
+  const handleMoveKeyframe = (clipId: string, keyframeId: string, nextOffsetSec: number) => {
+    setProject((prev) => {
+      const updated = {
+        ...prev,
+        videoClips: prev.videoClips.map((c) => {
+          if (c.id !== clipId) return c;
+          const dur = Math.max(0.1, clipTimelineDuration(c));
+          const clamped = Number(Math.max(0, Math.min(dur, nextOffsetSec)).toFixed(2));
+          return {
+            ...c,
+            keyframes: c.keyframes.map((k) =>
+              k.id === keyframeId ? {...k, timeOffsetSec: clamped} : k
+            ),
+          };
+        }),
+      };
+      projectRef.current = updated;
+      return updated;
+    });
+  };
+
+  const handleJumpKeyframe = (direction: 'prev' | 'next') => {
+    const clip = selectedClip ?? activeTimelineClip;
+    if (!clip || !clip.keyframes || clip.keyframes.length === 0) {
+      notifyStatus(tr('Seçili klipte keyframe yok.', 'No keyframes on selected clip.'));
+      return;
+    }
+    const times = clip.keyframes
+      .map((k) => clip.timelineStart + k.timeOffsetSec)
+      .sort((a, b) => a - b);
+    const target =
+      direction === 'prev'
+        ? [...times].reverse().find((t) => t < playhead - 0.04) ?? times[0]
+        : times.find((t) => t > playhead + 0.04) ?? times[times.length - 1];
+    if (typeof target === 'number') {
+      seekTimelineTo(target);
+    }
+  };
+
+  // [VE-07 & VE-08] Chapter Markers, Split-at-Beats & YouTube Chapters (.txt)
+  const handleAddMarkerAtPlayhead = () => {
+    const t = snapToFrame(playhead, project.fps);
+    const existingCount = (project.markers || []).length;
+    const nextMarker: TimelineMarker = {
+      id: `mk-${Date.now().toString(36)}`,
+      timeSec: t,
+      label: tr(`Bölüm ${existingCount + 1}`, `Chapter ${existingCount + 1}`),
+      color: '#38BDF8',
+      kind: 'chapter',
+    };
+    commitProject((prev) => ({
+      ...prev,
+      markers: [...(prev.markers || []), nextMarker].sort((a, b) => a.timeSec - b.timeSec),
+    }));
+    notifyStatus(
+      tr(
+        `${formatSecondsShort(t)} konumuna bölüm işareti eklendi.`,
+        `Added chapter marker at ${formatSecondsShort(t)}.`
+      )
+    );
+  };
+
+  const handleExportYouTubeChapters = async () => {
+    const list = project.markers || [];
+    if (list.length === 0) {
+      notifyStatus(
+        tr(
+          'Önce zaman çizelgesine en az 1 bölüm işareti ekleyin.',
+          'Add at least 1 chapter marker on the timeline first.'
+        )
+      );
+      return;
+    }
+    const txt = formatYouTubeChapters(list, tr('Giriş', 'Intro'));
+    const blob = new Blob([txt], {type: 'text/plain;charset=utf-8'});
+    const base = (project.projectName || 'morph-project').replace(/[^a-zA-Z0-9_-]/g, '_');
+    await saveOrDownloadBlob(blob, `${base}_youtube_chapters.txt`);
+    notifyStatus(
+      tr(
+        `YouTube Bölümleri (${list.length} işaret) .txt olarak indirildi.`,
+        `Exported YouTube Chapters (${list.length} markers) as .txt.`
+      )
+    );
+  };
+
+  const handleSplitAtBeats = () => {
+    const beats = (project.beatMarkers && project.beatMarkers.length > 0 ? project.beatMarkers : beatMarkers) || [];
+    if (beats.length === 0) {
+      notifyStatus(
+        tr(
+          'Önce "Ritim İşaretleri (Beat Sync)" ile vuruşları tarayın.',
+          'Run "Beat Sync" first to detect beats.'
+        )
+      );
+      return;
+    }
+    const targetTrack = selectedClip ? getClipTrackIndex(selectedClip) : 0;
+    const res = splitVideoClipsAtTimestamps(project.videoClips, beats, project.fps, targetTrack);
+    if (res.splitCount === 0) {
+      notifyStatus(tr('Ritim konumlarında bölünecek uygun klip aralığı yok.', 'No splittable clip spans at beat positions.'));
+      return;
+    }
+    commitProject((prev) => ({
+      ...prev,
+      videoClips: relabelTrackClips(res.clips),
+    }));
+    notifyStatus(
+      tr(
+        `Ritimlere göre ${res.splitCount} noktadan otomatik bölündü.`,
+        `Auto-split clips at ${res.splitCount} beat markers.`
+      )
+    );
+  };
+
+  // [VE-15] FFmpeg scdet / blackdetect automatic scene & black-frame split
+  const handleDetectSceneOrBlack = async (mode: 'scene' | 'black') => {
+    if (isDetectingScenes) return;
+    setIsDetectingScenes(true);
+    notifyStatus(
+      mode === 'scene'
+        ? tr('Sahne değişimleri taranıyor (scdet)...', 'Detecting scene changes (scdet)...')
+        : tr('Siyah kare geçişleri taranıyor (blackdetect)...', 'Detecting black frames (blackdetect)...')
+    );
+    try {
+      const srcFile = getActiveSourceFile();
+      const picked: PickedFile = {
+        ...file,
+        file: srcFile,
+        name: srcFile.name,
+        size: srcFile.size,
+      };
+      const cuts = await detectVideoSceneAndBlackFrames(picked, mode, mode === 'scene' ? 12 : 10);
+      if (cuts.length === 0) {
+        notifyStatus(
+          mode === 'scene'
+            ? tr('Belirgin sahne değişimi bulunamadı.', 'No distinct scene cuts detected.')
+            : tr('Siyah kare geçişi bulunamadı.', 'No black-frame intervals detected.')
+        );
+        return;
+      }
+      const res = splitVideoClipsAtTimestamps(projectRef.current.videoClips, cuts, projectRef.current.fps, 0);
+      if (res.splitCount > 0) {
+        commitProject((prev) => ({
+          ...prev,
+          videoClips: relabelTrackClips(res.clips),
+        }));
+        notifyStatus(
+          tr(
+            `${cuts.length} geçiş algılandı, zaman çizelgesi ${res.splitCount} noktadan bölündü.`,
+            `Detected ${cuts.length} cuts and split timeline at ${res.splitCount} points.`
+          )
+        );
+      } else {
+        notifyStatus(
+          tr(
+            `${cuts.length} geçiş bulundu ancak mevcut klipler zaten bölünmüş.`,
+            `Found ${cuts.length} cuts, but clips are already split there.`
+          )
+        );
+      }
+    } catch {
+      notifyStatus(tr('Sahne / siyah kare taraması başarısız oldu.', 'Scene / black-frame detection failed.'));
+    } finally {
+      setIsDetectingScenes(false);
+    }
+  };
+
+  // [VE-17] One-tap Zoom-to-Fit timeline
+  const handleZoomToFit = () => {
+    setTimelineZoom(1);
+    if (timelineScrollRef.current) {
+      timelineScrollRef.current.scrollLeft = 0;
+    }
+    notifyStatus(tr('Zaman çizelgesi ekrana sığdırıldı.', 'Timeline zoomed to fit.'));
+  };
+
+  // [VE-22] Local Macro Recipes (1-tap multi-step automation)
+  const handleApplyMacroRecipe = async (macroId: 'reels_pack' | 'cinema_1080' | 'podcast_clean') => {
+    if (macroId === 'reels_pack') {
+      commitProject((prev) => ({
+        ...prev,
+        aspectRatio: '9:16',
+        fitMode: 'crop',
+        audioDsp: {
+          ...(prev.audioDsp ?? DEFAULT_AUDIO_DSP),
+          loudnormLufs14: true,
+          limiter: true,
+        },
+        exportSettings: {
+          ...prev.exportSettings,
+          resolution: '1080',
+          fps: 30,
+          format: 'mp4',
+        },
+      }));
+      await handleAutoCutSilence();
+      notifyStatus(
+        tr(
+          'Reels Paketi uygulandı: 9:16 + -14 LUFS + Sessizlik Kesimi.',
+          'Applied Reels Pack: 9:16 + -14 LUFS + Auto Silence Cut.'
+        )
+      );
+      return;
+    }
+    if (macroId === 'cinema_1080') {
+      commitProject((prev) => ({
+        ...prev,
+        aspectRatio: '16:9',
+        colorFilter: 'cinema',
+        colorGrading: {
+          ...prev.colorGrading,
+          ...COLOR_PRESET_VALUES.cinema.grading,
+        },
+        videoClips: prev.videoClips.map((c, idx, arr) => ({
+          ...c,
+          fadeInSec: idx === 0 ? Math.max(c.fadeInSec || 0, 0.5) : c.fadeInSec,
+          fadeOutSec: idx === arr.length - 1 ? Math.max(c.fadeOutSec || 0, 0.6) : c.fadeOutSec,
+        })),
+        exportSettings: {
+          ...prev.exportSettings,
+          resolution: '1080',
+          fps: 24,
+          qualityCrf: '18',
+          format: 'mp4',
+        },
+      }));
+      notifyStatus(
+        tr(
+          'Sinematik 1080p reçetesi uygulandı: 16:9 · Sinema LUT · Fade · 24fps HQ.',
+          'Applied Cinema 1080p macro: 16:9 · Cinema LUT · Fade · 24fps HQ.'
+        )
+      );
+      return;
+    }
+    commitProject((prev) => ({
+      ...prev,
+      audioDsp: {
+        ...(prev.audioDsp ?? DEFAULT_AUDIO_DSP),
+        denoise: true,
+        compressor: true,
+        limiter: true,
+        loudnormLufs14: true,
+        eqMid: 2,
+      },
+      audioDucking: true,
+    }));
+    notifyStatus(
+      tr(
+        'Podcast Temiz Ses reçetesi uygulandı: Denoise + Kompresör + -14 LUFS + Ducking.',
+        'Applied Clean Podcast macro: Denoise + Compressor + -14 LUFS + Ducking.'
+      )
+    );
+  };
+
+  // [VE-20] Saved Export / Style / Watermark Templates
+  const handleSaveExportTemplate = () => {
+    const name =
+      exportTemplateNameInput.trim() ||
+      tr(`Şablon #${savedExportTemplates.length + 1}`, `Template #${savedExportTemplates.length + 1}`);
+    const entry = {
+      id: `tpl-${Date.now().toString(36)}`,
+      name,
+      aspectRatio: project.aspectRatio,
+      colorFilter: project.colorFilter,
+      colorGrading: {...project.colorGrading},
+      watermark: project.watermark ? {...project.watermark} : undefined,
+      exportSettings: {...project.exportSettings},
+      loudnormLufs14: Boolean(project.audioDsp?.loudnormLufs14),
+    };
+    const next = [entry, ...savedExportTemplates].slice(0, 12);
+    setSavedExportTemplates(next);
+    setExportTemplateNameInput('');
+    try {
+      window.localStorage.setItem('morph_nle_export_templates_v1', JSON.stringify(next));
+    } catch {
+      // Ignore quota errors
+    }
+    notifyStatus(tr(`"${name}" dışa aktarım şablonu kaydedildi.`, `Saved export template "${name}".`));
+  };
+
+  const handleApplyExportTemplate = (tplId: string) => {
+    const tpl = savedExportTemplates.find((t) => t.id === tplId);
+    if (!tpl) return;
+    commitProject((prev) => ({
+      ...prev,
+      aspectRatio: tpl.aspectRatio,
+      colorFilter: tpl.colorFilter,
+      colorGrading: {...prev.colorGrading, ...tpl.colorGrading},
+      watermark: tpl.watermark ? {...tpl.watermark} : prev.watermark,
+      exportSettings: {...prev.exportSettings, ...tpl.exportSettings},
+      audioDsp: {
+        ...(prev.audioDsp ?? DEFAULT_AUDIO_DSP),
+        loudnormLufs14: Boolean(tpl.loudnormLufs14),
+      },
+    }));
+    notifyStatus(tr(`"${tpl.name}" şablonu uygulandı.`, `Applied template "${tpl.name}".`));
+  };
+
+  const handleDeleteExportTemplate = (tplId: string) => {
+    const next = savedExportTemplates.filter((t) => t.id !== tplId);
+    setSavedExportTemplates(next);
+    try {
+      window.localStorage.setItem('morph_nle_export_templates_v1', JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
   // ============================================================================
   // PROJECT SAVE / LOAD + DEBOUNCED INDEXEDDB AUTOSAVE
   // ============================================================================
@@ -5931,6 +6637,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   const writeSyncDraftFallback = useCallback(
     (stateToSave: NleProjectState) => {
+      if (discardedOnExitRef.current) return;
       try {
         const payload = JSON.stringify({
           draftKey: nleDraftKey,
@@ -5947,8 +6654,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     [nleDraftKey, syncDraftStorageKey]
   );
 
-  // Restore active NLE timeline draft on cold restart / app exit & reopen (C-1)
+  // [VE-20] Timestamped Crash Recovery check on open (offers Restore vs Start Fresh instead of silent overwrite)
   useEffect(() => {
+    discardedOnExitRef.current = false;
     if (skipNextDraftRestoreRef.current) {
       skipNextDraftRestoreRef.current = false;
       nleDraftHydratedRef.current = true;
@@ -5961,11 +6669,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       .then((idbDraft) => {
         if (cancelled) return;
         nleDraftHydratedRef.current = true;
-        // User already edited before the draft finished loading: never
-        // overwrite their fresh edits with the restored draft.
-        if (userEditedRef.current) return;
+        if (userEditedRef.current || discardedOnExitRef.current) return;
 
-        // Also check fast synchronous localStorage fallback (survives instant Android app kill)
         let syncDraft: {savedAt?: number; state?: NleProjectState} | null = null;
         try {
           const raw = window.localStorage.getItem(syncDraftStorageKey);
@@ -5984,25 +6689,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             : null;
 
         let chosenState: NleProjectState | null = idbState;
+        let chosenSavedAt = idbDraft?.savedAt || idbState?.updatedAt || Date.now();
         if (syncState && (!idbState || (syncState.updatedAt || 0) >= (idbState.updatedAt || 0))) {
           chosenState = syncState;
+          chosenSavedAt = syncDraft?.savedAt || syncState.updatedAt || Date.now();
         }
 
         if (chosenState) {
           const migratedDraft = migrateLegacyVisualFxToClips(chosenState);
-          draftRestoredRef.current = true;
-          projectRef.current = migratedDraft;
-          setProject(migratedDraft);
-          setExtraTrackRows(migratedDraft.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
-          resetHistoryState(migratedDraft);
-          setSelectedClipId(migratedDraft.videoClips[0]?.id || 'clip-main-1');
-          setHasUnsavedChanges(false);
-          notifyStatus(
-            tr(
-              'Kaldığınız zaman çizelgesi kaydı geri yüklendi.',
-              'Previous timeline session restored.'
-            )
-          );
+          setPendingRecoveryDraft({state: migratedDraft, savedAt: chosenSavedAt});
         }
       })
       .catch(() => {
@@ -6015,8 +6710,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   // Fast 1.2s debounced NLE timeline draft persistence (IDB + sync localStorage)
   useEffect(() => {
-    if (!nleDraftHydratedRef.current || !hasUnsavedChanges) return;
+    if (!nleDraftHydratedRef.current || !hasUnsavedChanges || discardedOnExitRef.current) return;
     const timer = window.setTimeout(() => {
+      if (discardedOnExitRef.current) return;
       writeSyncDraftFallback(project);
       void saveActiveNleDraft(nleDraftKey, project);
     }, 1200);
@@ -6026,7 +6722,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   // Immediate flush when app goes to background, unmounts, or is evicted by OEM fast-kill
   useEffect(() => {
     const flushNleDraft = () => {
-      if (!nleDraftHydratedRef.current) return;
+      if (!nleDraftHydratedRef.current || discardedOnExitRef.current) return;
       writeSyncDraftFallback(projectRef.current);
       void saveActiveNleDraft(nleDraftKey, projectRef.current);
     };
@@ -6045,9 +6741,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   }, [nleDraftKey, writeSyncDraftFallback]);
 
   useEffect(() => {
-    if (!hasUnsavedChanges) return;
+    if (!hasUnsavedChanges || discardedOnExitRef.current) return;
     const savedUpdatedAt = project.updatedAt;
     const timer = window.setTimeout(() => {
+      if (discardedOnExitRef.current) return;
       writeSyncDraftFallback(project);
       void saveActiveNleDraft(nleDraftKey, project);
       void saveNleProjectIdb(project, getActiveSourceFile())
@@ -6414,15 +7111,36 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const updated = saveCustomColorPreset(parsed.title, parsed.grading, 'cube');
       setCustomColorPresets(updated);
       setActiveCustomPresetId(updated[0]?.id ?? null);
-      commitProject((prev) => ({
-        ...prev,
-        colorFilter: 'orig',
-        colorGrading: {...parsed.grading},
-      }));
+      // [VE-06] Preserve raw .cube file text for true FFmpeg lut3d export alongside CSS approximation
+      const rawCube = text.length <= 2_500_000 ? text : undefined;
+      if (colorEditScope === 'clip' && selectedClip) {
+        commitProject((prev) => ({
+          ...prev,
+          videoClips: prev.videoClips.map((c) =>
+            c.id === selectedClip.id
+              ? {
+                  ...c,
+                  colorFilter: 'orig',
+                  colorGrading: {...(c.colorGrading || {}), ...parsed.grading},
+                  customCubeLutText: rawCube,
+                  customCubeLutName: f.name,
+                }
+              : c
+          ),
+        }));
+      } else {
+        commitProject((prev) => ({
+          ...prev,
+          colorFilter: 'orig',
+          colorGrading: {...parsed.grading},
+          customCubeLutText: rawCube,
+          customCubeLutName: f.name,
+        }));
+      }
       notifyStatus(
         tr(
-          `"${parsed.title}" .cube LUT uygulandı (${parsed.sampleCount} renk noktası).`,
-          `Applied "${parsed.title}" .cube LUT (${parsed.sampleCount} color entries).`
+          `"${parsed.title}" gerçek 3D .cube LUT uygulandı (${parsed.sampleCount} nokta).`,
+          `Applied real 3D .cube LUT "${parsed.title}" (${parsed.sampleCount} entries).`
         )
       );
     } catch (err) {
@@ -6577,6 +7295,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       if (project.watermark && !project.watermark.fullDuration && excludeClipId !== '__watermark__') {
         targets.push(project.watermark.startSec, project.watermark.endSec);
       }
+      // [VE-07] Magnetic snap to persistent beat markers and user chapter markers
+      for (const bt of project.beatMarkers || []) {
+        if (Number.isFinite(bt) && bt >= 0) targets.push(bt);
+      }
+      for (const mk of project.markers || []) {
+        if (Number.isFinite(mk.timeSec) && mk.timeSec >= 0) targets.push(mk.timeSec);
+      }
 
       let bestStart = clamped;
       let bestDist = snapThresholdSec + 0.0001;
@@ -6616,6 +7341,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       project.textClips,
       project.audioClips,
       project.watermark,
+      project.beatMarkers,
+      project.markers,
       canvasDuration,
       playhead,
     ]
@@ -6716,9 +7443,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     let initRow = 0;
     let maxSrcDur = Math.max(duration || 10, 1);
 
+    // [VE-10] Block drag / trim on locked tracks
+    const lockedMap = project.lockedTracks || {};
     if ((mode === 'move-video' || mode === 'trim-left' || mode === 'trim-right') && targetId) {
       const vc = project.videoClips.find((c) => c.id === targetId);
       if (!vc) return;
+      if (lockedMap[`v${getClipTrackIndex(vc) + 1}`]) {
+        notifyStatus(tr('Bu video kanalı kilitli.', 'This video track is locked.'));
+        return;
+      }
       initStartSec = vc.timelineStart;
       initSpanSec = clipTimelineDuration(vc);
       initSourceStart = vc.sourceStart;
@@ -6728,10 +7461,6 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       initRow = getClipTrackIndex(vc);
       const mediaId = getClipMediaId(vc);
       const assetMeta = (project.mediaAssets || []).find((m) => m.id === mediaId);
-      // The source limit MUST come from the real asset duration. Allowing vc.sourceEnd to raise it
-      // meant one over-extended clip permanently raised the ceiling, so dragging kept inflating
-      // the total timeline (5s clip -> 7s -> 8s...). Freeze frames are handled inside
-      // trimVideoClipHandle and are allowed to overrun.
       const assetDur = Number(assetMeta?.durationSec);
       const fallbackDur = Number(duration);
       const realDur =
@@ -6747,9 +7476,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     ) {
       const tc = project.textClips.find((t) => t.id === targetId);
       if (!tc) return;
+      const tRow = Math.max(0, Math.floor(tc.trackRow ?? 0));
+      if (lockedMap[`t${tRow + 1}`]) {
+        notifyStatus(tr('Bu metin kanalı kilitli.', 'This text track is locked.'));
+        return;
+      }
       initStartSec = tc.timelineStart;
       initSpanSec = tc.durationSec;
-      initRow = Math.max(0, Math.floor(tc.trackRow ?? 0));
+      initRow = tRow;
     } else if (
       (mode === 'move-audio' || mode === 'trim-audio-left' || mode === 'trim-audio-right') &&
       targetId
@@ -6958,18 +7692,48 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             nextTrack !== initRow && Math.abs(dxPx) < 16 ? initStartSec : snappedStart;
           triggerRowSwitchHaptic(nextTrack);
           setActiveDragLaneHint({kind: 'video', row: nextTrack});
-          applyDragProject((prev) => ({
-            ...prev,
-            videoClips: moveVideoClip2D(
-              prev.videoClips,
-              targetId!,
-              effStart,
-              nextTrack,
-              prev.fps,
-              freeTimelineMode,
-              Boolean(prev.allowVideoLayerOverlap)
-            ),
-          }));
+          // [VE-09 & VE-18] Group move when dragging a clip inside multi-select or a compound clip group
+          const draggedClipInit = project.videoClips.find((c) => c.id === targetId);
+          const groupClipIds =
+            selectedClipIds.length > 1 && selectedClipIds.includes(targetId!)
+              ? selectedClipIds
+              : draggedClipInit?.compoundGroupId
+                ? project.videoClips
+                    .filter((c) => c.compoundGroupId === draggedClipInit.compoundGroupId)
+                    .map((c) => c.id)
+                : [];
+          if (groupClipIds.length > 1) {
+            const initStartsMap = new Map<string, number>();
+            for (const gid of groupClipIds) {
+              const found = project.videoClips.find((c) => c.id === gid);
+              if (found) initStartsMap.set(gid, found.timelineStart);
+            }
+            const shiftDelta = effStart - initStartSec;
+            applyDragProject((prev) => ({
+              ...prev,
+              videoClips: prev.videoClips.map((c) => {
+                if (!initStartsMap.has(c.id)) return c;
+                const baseS = initStartsMap.get(c.id) ?? c.timelineStart;
+                return {
+                  ...c,
+                  timelineStart: Math.max(0, snapToFrame(baseS + shiftDelta, prev.fps)),
+                };
+              }),
+            }));
+          } else {
+            applyDragProject((prev) => ({
+              ...prev,
+              videoClips: moveVideoClip2D(
+                prev.videoClips,
+                targetId!,
+                effStart,
+                nextTrack,
+                prev.fps,
+                freeTimelineMode,
+                Boolean(prev.allowVideoLayerOverlap)
+              ),
+            }));
+          }
         } else if (mode === 'move-text' && targetId) {
           // Dragging DOWN moves T1 -> T2 -> T3...; dragging UP moves back toward T1
           const textRowPitch = Math.max(28, Math.round(cardHeightPx + 4));
@@ -8531,11 +9295,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     return evaluateClipAnimation(activeTimelineClip, playhead);
   }, [isPlaying, activeTimelineClip, playhead]);
 
-  // Live CSS Preview Filter String (Grading + Motion Blur + Stacked Visual FX + Transition/Animation Blur & Flash)
+  // Live CSS Preview Filter String (Per-clip + Project Grading + Motion Blur + Stacked Visual FX)
   const cssFilter = useMemo(() => {
     if (compareOriginal) return 'none';
     const parts: string[] = [];
-    const base = buildCssFilterFromGrading(project.colorGrading, project.vfx.motionBlur);
+    const effColor = resolveEffectiveClipColor(project, activeTimelineClip ?? selectedClip, playhead);
+    const base = buildCssFilterFromGrading(effColor.grading, project.vfx.motionBlur);
     if (base && base !== 'none') parts.push(base);
     const fxStack = evaluateActiveFxStack(
       project.fxClips,
@@ -8553,12 +9318,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
     return parts.length > 0 ? parts.join(' ') : 'none';
   }, [
-    project.colorGrading,
-    project.vfx.motionBlur,
-    project.fxClips,
+    project,
+    activeTimelineClip,
+    selectedClip,
     playhead,
-    project.vfx.visualFx,
-    project.vfx.visualFxIntensity,
     evaluatedTransition.extraBlurPx,
     evaluatedClipAnim.extraBlurPx,
     evaluatedClipAnim.extraBrightness,
@@ -8567,14 +9330,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   const previewTransform = useMemo(() => {
     if (compareOriginal) return 'none';
+    const clipForXform = activeTimelineClip ?? selectedClip;
     const stabScale = project.vfx.stabilization ? 1.06 : 1;
     const effZoom =
       (interpolatedKeyframe.hasKeyframes ? interpolatedKeyframe.zoom : project.zoom) *
       evaluatedTransition.extraScale *
       evaluatedClipAnim.extraScale *
       stabScale;
+    const clipRot = clipForXform?.rotateDeg ?? 0;
     const effRot =
       project.rotateDeg +
+      clipRot +
       (interpolatedKeyframe.hasKeyframes ? interpolatedKeyframe.rotation : 0) +
       evaluatedClipAnim.extraRotateDeg;
     const tx =
@@ -8586,8 +9352,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       (project.canvasPosY ?? 0) +
       (interpolatedKeyframe.hasKeyframes ? interpolatedKeyframe.posY : 0) +
       evaluatedClipAnim.extraTranslateYPct;
-    const sx = (project.flipH ? -1 : 1) * effZoom;
-    const sy = (project.flipV ? -1 : 1) * effZoom;
+    const effFlipH = Boolean(project.flipH) !== Boolean(clipForXform?.flipH);
+    const effFlipV = Boolean(project.flipV) !== Boolean(clipForXform?.flipV);
+    const sx = (effFlipH ? -1 : 1) * effZoom;
+    const sy = (effFlipV ? -1 : 1) * effZoom;
     return `translate(${tx.toFixed(2)}%, ${ty.toFixed(2)}%) rotate(${effRot.toFixed(1)}deg) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
   }, [
     project.rotateDeg,
@@ -8597,6 +9365,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     project.canvasPosX,
     project.canvasPosY,
     project.vfx.stabilization,
+    activeTimelineClip,
+    selectedClip,
     interpolatedKeyframe,
     evaluatedTransition,
     evaluatedClipAnim,
@@ -9173,10 +9943,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       .sort((a, b) => a.timelineStart - b.timelineStart || getClipTrackIndex(b) - getClipTrackIndex(a));
     const firstClip = sortedMainClips[0] ?? effectiveVideoClips[0];
     const lastClip = sortedMainClips[sortedMainClips.length - 1] ?? effectiveVideoClips[effectiveVideoClips.length - 1];
+    const soloAudioKeys = Object.entries(project.soloTracks || {})
+      .filter(([k, v]) => v && k.startsWith('a'))
+      .map(([k]) => k);
     const effectiveAudioClips = project.audioClips.map((a) => {
       const row = a.trackRow ?? 0;
       const isRowVisible = row === 0 ? trackVisibility.a1 : trackVisibility.a2;
-      return !isRowVisible ? {...a, muted: true} : a;
+      const soloBlocked = soloAudioKeys.length > 0 && !soloAudioKeys.includes(`a${row + 1}`);
+      return !isRowVisible || soloBlocked ? {...a, muted: true} : a;
     });
 
     const payload: Record<string, string> = {
@@ -9218,10 +9992,18 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       lift: String(g.lift ?? 0),
       gamma: String(g.gamma ?? 0),
       gain: String(g.gain ?? 0),
+      hslHueShift: String(g.hslHueShift ?? 0),
+      hslSatBoost: String(g.hslSatBoost ?? 0),
+      hslLumShift: String(g.hslLumShift ?? 0),
+      curveShadow: String(g.curveShadow ?? 0),
+      curveMid: String(g.curveMid ?? 0),
+      curveHighlight: String(g.curveHighlight ?? 0),
       visualFx: vfx.visualFx ?? 'none',
       visualFxIntensity: String(vfx.visualFxIntensity ?? 75),
       motionBlur: String(vfx.motionBlur ?? 0),
       maskShape: vfx.maskShape ?? 'none',
+      maskFeather: String(vfx.maskFeather ?? 0),
+      maskInvert: vfx.maskInvert ? '1' : '0',
       stabilization: vfx.stabilization ? '1' : '0',
       chromaKeyEnabled: vfx.chromaKeyEnabled ? '1' : '0',
       chromaKeyColor: vfx.chromaKeyColor,
@@ -9235,6 +10017,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       eqTreble: String(dsp.eqTreble),
       audioCompressor: dsp.compressor ? '1' : '0',
       audioLimiter: dsp.limiter ? '1' : '0',
+      loudnormLufs14: dsp.loudnormLufs14 ? '1' : '0',
       speed: String(firstClip?.speed ?? 1),
       speedRamp: String(firstClip?.speedRamp ?? 'none'),
       animIn: String(firstClip?.animIn ?? 'none'),
@@ -9260,12 +10043,27 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       fps: String(exp.fps),
       codec: exp.codec,
       audioBitrate: exp.audioBitrate,
+      bitrateMbps: String(exp.bitrateMbps ?? 0),
+      encoderPreset: exp.encoderPreset ?? 'ultrafast',
+      losslessFastCut: exp.losslessFastCut ? '1' : '0',
+      useHwCodec: exp.useHwCodec === false ? '0' : '1',
       audioDucking: project.audioDucking ? '1' : '0',
       allowVideoLayerOverlap: project.allowVideoLayerOverlap ? '1' : '0',
       clipsJson: JSON.stringify(effectiveVideoClips),
       audioClipsJson: JSON.stringify(effectiveAudioClips),
       fxClipsJson: JSON.stringify(project.fxClips ?? []),
     };
+    if (project.customCubeLutText) {
+      payload.customCubeLutText = project.customCubeLutText;
+    }
+    if (project.shapeClips && project.shapeClips.length > 0) {
+      payload.shapeClipsJson = JSON.stringify(project.shapeClips);
+    }
+    if (project.inOutRange?.enabled && project.inOutRange.outSec > project.inOutRange.inSec + 0.1) {
+      payload.inOutEnabled = '1';
+      payload.inOutStartSec = String(project.inOutRange.inSec.toFixed(3));
+      payload.inOutEndSec = String(project.inOutRange.outSec.toFixed(3));
+    }
     if (timedTextOverlays.length > 0) {
       if (action === 'snapshot') {
         const activeAtPlayhead = timedTextOverlays.filter(
@@ -9781,6 +10579,93 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   </div>
                 </div>
               </div>
+              {/* [VE-16] J-Cut / L-Cut Audio Offset without detaching audio */}
+              {selectedClip && !selectedClip.isAdjustmentLayer && (
+                <div className="rounded-lg border border-white/[0.08] bg-[#0E0E11] px-2.5 py-2">
+                  <NleSlider
+                    label={tr('J-Cut / L-Cut (Ses Kaydırma)', 'J-Cut / L-Cut (Audio Offset)')}
+                    value={selectedClip.audioOffsetSec ?? 0}
+                    min={-3}
+                    max={3}
+                    step={0.1}
+                    defaultValue={0}
+                    valueText={`${(selectedClip.audioOffsetSec ?? 0) > 0 ? '+' : ''}${(selectedClip.audioOffsetSec ?? 0).toFixed(1)}s`}
+                    onChange={(val) =>
+                      commitProject(
+                        (prev) => ({
+                          ...prev,
+                          videoClips: prev.videoClips.map((c) =>
+                            c.id === selectedClip.id ? {...c, audioOffsetSec: Number(val.toFixed(2))} : c
+                          ),
+                        }),
+                        `jlcut:${selectedClip.id}`
+                      )
+                    }
+                  />
+                </div>
+              )}
+              {/* [VE-03, VE-08, VE-09, VE-15, VE-18] Pro Timeline Actions */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleAddAdjustmentLayer}
+                  className="min-h-[34px] rounded-lg border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-2.5 py-1 text-[10.5px] font-bold text-[#38BDF8] hover:bg-[#38BDF8]/20"
+                >
+                  {tr('+ Ayar Katmanı', '+ Adjustment Layer')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleCompoundGroup}
+                  className="min-h-[34px] rounded-lg border border-amber-400/40 bg-amber-500/12 px-2.5 py-1 text-[10.5px] font-bold text-amber-300 hover:bg-amber-500/20"
+                >
+                  {selectedClip?.compoundGroupId
+                    ? tr('Bileşik Grubu Çöz', 'Ungroup Compound')
+                    : tr('Bileşik Klip Grupla', 'Compound Clip')}
+                </button>
+                {selectedClipIds.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleBulkDeleteSelectedClips}
+                    className="min-h-[34px] rounded-lg border border-rose-500/45 bg-rose-500/15 px-2.5 py-1 text-[10.5px] font-bold text-rose-300 hover:bg-rose-500/25"
+                  >
+                    {tr(`Seçilileri Sil (${selectedClipIds.length})`, `Delete Selected (${selectedClipIds.length})`)}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isDetectingScenes}
+                  onClick={() => void handleDetectSceneOrBlack('scene')}
+                  className="min-h-[34px] rounded-lg border border-[#A855F7]/40 bg-[#A855F7]/12 px-2.5 py-1 text-[10.5px] font-bold text-[#C084FC] hover:bg-[#A855F7]/20 disabled:opacity-50"
+                >
+                  {isDetectingScenes
+                    ? tr('Taranıyor…', 'Scanning…')
+                    : tr('Sahne Değişimi Böl', 'Auto Scene Split')}
+                </button>
+                <button
+                  type="button"
+                  disabled={isDetectingScenes}
+                  onClick={() => void handleDetectSceneOrBlack('black')}
+                  className="min-h-[34px] rounded-lg border border-white/15 bg-white/[0.05] px-2.5 py-1 text-[10.5px] font-bold text-white/80 hover:border-white/30 disabled:opacity-50"
+                >
+                  {tr('Siyah Kare Böl', 'Black-Frame Split')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddMarkerAtPlayhead}
+                  className="min-h-[34px] rounded-lg border border-[#34D399]/40 bg-[#34D399]/12 px-2.5 py-1 text-[10.5px] font-bold text-[#34D399] hover:bg-[#34D399]/20"
+                >
+                  {tr('+ Bölüm İşareti', '+ Chapter Marker')}
+                </button>
+                {(project.markers?.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleExportYouTubeChapters()}
+                    className="min-h-[34px] rounded-lg border border-[#38BDF8]/40 bg-[#38BDF8]/10 px-2.5 py-1 text-[10.5px] font-bold text-[#38BDF8] hover:bg-[#38BDF8]/20"
+                  >
+                    {tr('YouTube Chapters (.txt)', 'YouTube Chapters (.txt)')}
+                  </button>
+                )}
+              </div>
               {history.length > 1 && (
                 <div className="no-scrollbar flex items-center gap-1 overflow-x-auto pt-0.5">
                   {history.slice(-12).map((snap, relIdx) => {
@@ -9997,7 +10882,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     <span className="min-w-0 whitespace-nowrap text-[11px] font-bold text-[var(--muted)]">
                       {tr('Klip Giriş Geçişi (xfade)', 'Clip In Transition (xfade)')}
                     </span>
-                    <span className="font-mono-num shrink-0 whitespace-nowrap text-[10px] font-bold text-[var(--accent-text)]">
+                    <span className="font-mono-num shrink-0 whitespace-nowrap text-[10px] font-bold text-[var(--accent)]">
                       {selectedClip.transitionDurationSec.toFixed(1)}s
                     </span>
                   </div>
@@ -10319,8 +11204,207 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     </span>
                   </button>
                 </div>
+
+                {/* [VE-04] Blend Mode Selector for upper / PiP clips */}
+                {!selectedClip.isAdjustmentLayer && (
+                  <div className="space-y-1.5 border-t border-[var(--line)] pt-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[var(--muted)]">
+                        {tr('Karışım Modu (Blend Mode)', 'Blend Mode')}
+                      </span>
+                      <span className="font-mono-num text-[10px] font-bold uppercase text-[var(--accent)]">
+                        {selectedClip.blendMode ?? 'normal'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {(
+                        [
+                          {id: 'normal', label: 'Normal'},
+                          {id: 'screen', label: 'Screen'},
+                          {id: 'multiply', label: 'Multiply'},
+                          {id: 'overlay', label: 'Overlay'},
+                          {id: 'add', label: 'Add'},
+                        ] as {id: ClipBlendMode; label: string}[]
+                      ).map((bm) => {
+                        const active = (selectedClip.blendMode ?? 'normal') === bm.id;
+                        return (
+                          <button
+                            key={bm.id}
+                            type="button"
+                            onClick={() =>
+                              commitProject((prev) => ({
+                                ...prev,
+                                videoClips: prev.videoClips.map((c) =>
+                                  c.id === selectedClip.id ? {...c, blendMode: bm.id} : c
+                                ),
+                              }))
+                            }
+                            className={`min-h-[34px] rounded-lg border px-1 text-[10px] font-bold transition-colors ${
+                              active
+                                ? 'morph-accent-solid border-transparent'
+                                : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            {bm.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
+
+            {/* [VE-14] Vector Shape / Arrow / Regional Blur-Box Censor Layer */}
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-[var(--ink)]">
+                  {tr('Şekil, Ok & Bölgesel Sansür (Blur Box)', 'Shapes, Arrows & Regional Censor')}
+                </span>
+                <span className="font-mono-num text-[10px] font-bold text-[var(--muted)]">
+                  {(project.shapeClips || []).length}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
+                {(
+                  [
+                    {id: 'blur_box', label: tr('Bulanık Sansür', 'Blur Box')},
+                    {id: 'pixelate_box', label: tr('Mozaik Sansür', 'Pixelate')},
+                    {id: 'arrow', label: tr('Ok İşareti', 'Arrow')},
+                    {id: 'rect', label: tr('Kutu', 'Rect')},
+                    {id: 'circle', label: tr('Daire', 'Circle')},
+                  ] as {id: ShapeLayerType; label: string}[]
+                ).map((sh) => (
+                  <button
+                    key={sh.id}
+                    type="button"
+                    onClick={() => handleAddShapeLayer(sh.id)}
+                    className="min-h-[36px] rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 py-1 text-[10.5px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                  >
+                    + {sh.label}
+                  </button>
+                ))}
+              </div>
+              {(() => {
+                const activeShape = (project.shapeClips || []).find((s) => s.id === selectedShapeId) || (project.shapeClips || [])[0];
+                if (!activeShape) return null;
+                return (
+                  <div className="space-y-2 rounded-lg border border-white/10 bg-[#0E0E11] p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[#38BDF8]">{activeShape.label}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteShapeClip(activeShape.id)}
+                        className="rounded-md border border-rose-500/40 bg-rose-500/12 px-2 py-0.5 text-[10px] font-bold text-rose-300"
+                      >
+                        {tr('Sil', 'Delete')}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <NleSlider
+                        label={tr('Süre', 'Duration')}
+                        value={activeShape.durationSec}
+                        min={0.5}
+                        max={Math.max(10, totalTimelineDur)}
+                        step={0.2}
+                        defaultValue={3}
+                        valueText={`${activeShape.durationSec.toFixed(1)}s`}
+                        onChange={(val) =>
+                          commitProject((prev) => ({
+                            ...prev,
+                            shapeClips: (prev.shapeClips || []).map((s) =>
+                              s.id === activeShape.id ? {...s, durationSec: Number(val.toFixed(2))} : s
+                            ),
+                          }))
+                        }
+                      />
+                      {(activeShape.shapeType === 'blur_box' || activeShape.shapeType === 'pixelate_box') ? (
+                        <NleSlider
+                          label={tr('Sansür Gücü', 'Blur Strength')}
+                          value={activeShape.blurStrength ?? 18}
+                          min={4}
+                          max={40}
+                          step={2}
+                          defaultValue={18}
+                          valueText={`${activeShape.blurStrength ?? 18}px`}
+                          onChange={(val) =>
+                            commitProject((prev) => ({
+                              ...prev,
+                              shapeClips: (prev.shapeClips || []).map((s) =>
+                                s.id === activeShape.id ? {...s, blurStrength: val} : s
+                              ),
+                            }))
+                          }
+                        />
+                      ) : (
+                        <NleSlider
+                          label={tr('Opaklık', 'Opacity')}
+                          value={activeShape.opacity}
+                          min={10}
+                          max={100}
+                          step={5}
+                          defaultValue={90}
+                          valueText={`${activeShape.opacity}%`}
+                          onChange={(val) =>
+                            commitProject((prev) => ({
+                              ...prev,
+                              shapeClips: (prev.shapeClips || []).map((s) =>
+                                s.id === activeShape.id ? {...s, opacity: val} : s
+                              ),
+                            }))
+                          }
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* [VE-22] Local Macro Recipes (1-tap multi-step automation) */}
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2">
+              <span className="text-xs font-extrabold text-[var(--ink)]">
+                {tr('Yerel Makro Reçeteleri (Tek Dokunuş)', 'Local Macro Recipes (One-Tap)')}
+              </span>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => void handleApplyMacroRecipe('reels_pack')}
+                  className="flex flex-col items-start rounded-lg border border-[#F43F5E]/40 bg-[#F43F5E]/10 px-2.5 py-2 text-left hover:bg-[#F43F5E]/18"
+                >
+                  <span className="text-[11px] font-extrabold text-white">
+                    {tr('Reels Hızlı Paket', 'Reels Quick Pack')}
+                  </span>
+                  <span className="text-[9.5px] text-white/60">
+                    {tr('Sessizlik Kes + -14 LUFS + 9:16', 'Silence Cut + -14 LUFS + 9:16')}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleApplyMacroRecipe('cinema_1080')}
+                  className="flex flex-col items-start rounded-lg border border-[#38BDF8]/40 bg-[#38BDF8]/10 px-2.5 py-2 text-left hover:bg-[#38BDF8]/18"
+                >
+                  <span className="text-[11px] font-extrabold text-white">
+                    {tr('Sinematik 1080p', 'Cinema 1080p')}
+                  </span>
+                  <span className="text-[9.5px] text-white/60">
+                    {tr('Sinema LUT + Fade + 24fps HQ', 'Cinema LUT + Fade + 24fps HQ')}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleApplyMacroRecipe('podcast_clean')}
+                  className="flex flex-col items-start rounded-lg border border-[#34D399]/40 bg-[#34D399]/10 px-2.5 py-2 text-left hover:bg-[#34D399]/18"
+                >
+                  <span className="text-[11px] font-extrabold text-white">
+                    {tr('Podcast Temiz Ses', 'Clean Podcast Audio')}
+                  </span>
+                  <span className="text-[9.5px] text-white/60">
+                    {tr('Denoise + Kompresör + -14 LUFS', 'Denoise + Compressor + -14 LUFS')}
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -10426,7 +11510,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 return (
                   <div className="space-y-2">
                     {activeExtAudio && (
-                      <div className="flex items-center justify-between rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 py-1 text-[10.5px] font-bold text-[var(--accent-text)]">
+                      <div className="flex items-center justify-between rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 py-1 text-[10.5px] font-bold text-[var(--accent)]">
                         <span className="truncate">
                           {tr('Düzenlenen Ses Kartı:', 'Editing Audio Clip:')} A
                           {(activeExtAudio.trackRow ?? 1) + 1} · {activeExtAudio.label}
@@ -10605,17 +11689,33 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   type="button"
                   disabled={isScanningBeats}
                   onClick={async () => {
-                    if (!file?.file) return;
                     setIsScanningBeats(true);
                     try {
-                      const decoded = await decodeAudioBlob(getActiveSourceFile());
-                      const beats = detectAudioBeats(decoded, 0.58);
-                      setBeatMarkers(beats.slice(0, 64));
+                      // [VE-07] Analyze selected imported music audio clip if selected, otherwise primary source
+                      const extAudioEntry =
+                        selectedLayerType === 'audio' && selectedAudioId
+                          ? getAudioClipBlob(selectedAudioId)
+                          : undefined;
+                      const extAudioClip =
+                        selectedLayerType === 'audio' && selectedAudioId
+                          ? project.audioClips.find((a) => a.id === selectedAudioId)
+                          : undefined;
+                      const blobToScan = extAudioEntry?.blob ?? getActiveSourceFile();
+                      const offsetSec = extAudioClip ? extAudioClip.timelineStart : 0;
+                      const decoded = await decodeAudioBlob(blobToScan);
+                      const beats = detectAudioBeats(decoded, 0.58)
+                        .map((b) => Number((b + offsetSec).toFixed(2)))
+                        .slice(0, 64);
+                      setBeatMarkers(beats);
+                      commitProject((prev) => ({
+                        ...prev,
+                        beatMarkers: beats,
+                      }));
                       notifyStatus(
                         beats.length > 0
                           ? tr(
-                              `${beats.length} ritim işareti (Beat Sync) bulundu. Atlama için işarete dokun.`,
-                              `Detected ${beats.length} beat sync markers. Tap any beat to jump.`
+                              `${beats.length} ritim işareti cetvele işlendi. Atlama veya otomatik bölme kullanın.`,
+                              `Detected ${beats.length} beat markers on ruler. Jump or auto-split clips.`
                             )
                           : tr('Belirgin ritim vuruşu bulunamadı.', 'No prominent beats detected.')
                       );
@@ -10631,16 +11731,155 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   <span>
                     {isScanningBeats
                       ? tr('Ritim Taranıyor…', 'Scanning Beats…')
-                      : tr(`Ritim İşaretleri (Beat Sync${beatMarkers.length ? `: ${beatMarkers.length}` : ''})`, `Beat Sync${beatMarkers.length ? ` (${beatMarkers.length})` : ''}`)}
+                      : tr(
+                          `Ritim İşaretleri (Beat Sync${(project.beatMarkers?.length || beatMarkers.length) ? `: ${project.beatMarkers?.length || beatMarkers.length}` : ''})`,
+                          `Beat Sync${(project.beatMarkers?.length || beatMarkers.length) ? ` (${project.beatMarkers?.length || beatMarkers.length})` : ''}`
+                        )}
                   </span>
                 </button>
+
+                {((project.beatMarkers?.length ?? 0) > 0 || beatMarkers.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={handleSplitAtBeats}
+                    className="flex items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-200 transition-colors hover:bg-amber-500/30"
+                  >
+                    <Scissors className="h-3 w-3" />
+                    <span>{tr('Ritimlere Göre Otomatik Böl', 'Auto-Split at Beats')}</span>
+                  </button>
+                )}
               </div>
-              {beatMarkers.length > 0 && (
+
+              {/* [VE-11] Audio Volume Keyframe Envelope + Stereo Pan (-100% L .. +100% R) */}
+              {(() => {
+                const activeExtAudio =
+                  selectedLayerType === 'audio' && selectedAudioId
+                    ? project.audioClips.find((a) => a.id === selectedAudioId && a.kind !== 'original') ?? null
+                    : null;
+                const currentPan = activeExtAudio ? (activeExtAudio.pan ?? 0) : (selectedClip?.audioPan ?? 0);
+                const envKfs = activeExtAudio
+                  ? (activeExtAudio.volumeKeyframes || [])
+                  : (selectedClip?.audioVolumeKeyframes || []);
+                const currentVolVal = activeExtAudio ? activeExtAudio.volume : (selectedClip?.volume ?? 100);
+                return (
+                  <div className="space-y-2 rounded-lg border border-white/[0.08] bg-[#0E0E11] p-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-white/85">
+                        {tr('Stereo Pan & Hacim Keyframe Eğrisi', 'Stereo Pan & Volume Envelope')}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (activeExtAudio) {
+                              const rel = Math.max(0, Number((playhead - activeExtAudio.timelineStart).toFixed(2)));
+                              commitProject((prev) => ({
+                                ...prev,
+                                audioClips: prev.audioClips.map((a) =>
+                                  a.id === activeExtAudio.id
+                                    ? {
+                                        ...a,
+                                        volumeKeyframes: [
+                                          ...(a.volumeKeyframes || []).filter((k) => Math.abs(k.timeOffsetSec - rel) > 0.1),
+                                          {id: `vkf-${Date.now().toString(36)}`, timeOffsetSec: rel, volume: currentVolVal},
+                                        ].sort((x, y) => x.timeOffsetSec - y.timeOffsetSec),
+                                      }
+                                    : a
+                                ),
+                              }));
+                            } else if (selectedClip) {
+                              const rel = Math.max(0, Number((playhead - selectedClip.timelineStart).toFixed(2)));
+                              commitProject((prev) => ({
+                                ...prev,
+                                videoClips: prev.videoClips.map((c) =>
+                                  c.id === selectedClip.id
+                                    ? {
+                                        ...c,
+                                        audioVolumeKeyframes: [
+                                          ...(c.audioVolumeKeyframes || []).filter((k) => Math.abs(k.timeOffsetSec - rel) > 0.1),
+                                          {id: `vkf-${Date.now().toString(36)}`, timeOffsetSec: rel, volume: currentVolVal},
+                                        ].sort((x, y) => x.timeOffsetSec - y.timeOffsetSec),
+                                      }
+                                    : c
+                                ),
+                              }));
+                            }
+                            notifyStatus(tr(`Ses hacim noktası (${currentVolVal}%) eklendi.`, `Added volume keyframe (${currentVolVal}%).`));
+                          }}
+                          className="rounded-md border border-[#34D399]/50 bg-[#34D399]/15 px-2 py-0.5 text-[10px] font-bold text-[#34D399]"
+                        >
+                          + {tr('Hacim Noktası', 'Vol Point')} ({envKfs.length})
+                        </button>
+                        {envKfs.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (activeExtAudio) {
+                                commitProject((prev) => ({
+                                  ...prev,
+                                  audioClips: prev.audioClips.map((a) =>
+                                    a.id === activeExtAudio.id ? {...a, volumeKeyframes: []} : a
+                                  ),
+                                }));
+                              } else if (selectedClip) {
+                                commitProject((prev) => ({
+                                  ...prev,
+                                  videoClips: prev.videoClips.map((c) =>
+                                    c.id === selectedClip.id ? {...c, audioVolumeKeyframes: []} : c
+                                  ),
+                                }));
+                              }
+                            }}
+                            className="rounded-md border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[10px] font-bold text-rose-300"
+                          >
+                            {tr('Temizle', 'Clear')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <NleSlider
+                      label={tr('Stereo Pan (Sol / Sağ)', 'Stereo Pan (L / R)')}
+                      value={Math.round(currentPan * 100)}
+                      min={-100}
+                      max={100}
+                      step={5}
+                      defaultValue={0}
+                      valueText={
+                        Math.abs(currentPan) < 0.03
+                          ? tr('Orta (C)', 'Center')
+                          : currentPan < 0
+                            ? `${Math.abs(Math.round(currentPan * 100))}% L`
+                            : `${Math.round(currentPan * 100)}% R`
+                      }
+                      onChange={(pct) => {
+                        const panVal = Number((pct / 100).toFixed(2));
+                        if (activeExtAudio) {
+                          commitProject((prev) => ({
+                            ...prev,
+                            audioClips: prev.audioClips.map((a) =>
+                              a.id === activeExtAudio.id ? {...a, pan: panVal} : a
+                            ),
+                          }));
+                        } else if (selectedClip) {
+                          commitProject((prev) => ({
+                            ...prev,
+                            videoClips: prev.videoClips.map((c) =>
+                              c.id === selectedClip.id ? {...c, audioPan: panVal} : c
+                            ),
+                          }));
+                        }
+                      }}
+                    />
+                  </div>
+                );
+              })()}
+
+              {(project.beatMarkers?.length || beatMarkers.length) > 0 && (
                 <div className="mt-2 flex flex-wrap items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2">
                   <span className="mr-1 text-[10px] font-extrabold uppercase text-amber-400">
                     {tr('Ritimler:', 'Beats:')}
                   </span>
-                  {beatMarkers.slice(0, 24).map((bt, idx) => (
+                  {(project.beatMarkers?.length ? project.beatMarkers : beatMarkers).slice(0, 24).map((bt, idx) => (
                     <button
                       key={`${bt}_${idx}`}
                       type="button"
@@ -10738,6 +11977,17 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       }`}
                     >
                       {tr('Master Limiter (Patlama Önle)', 'Master Limiter')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateDsp({loudnormLufs14: !dsp.loudnormLufs14})}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                        dsp.loudnormLufs14
+                          ? 'border-[#38BDF8] bg-[#38BDF8]/18 text-[#38BDF8]'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                      }`}
+                    >
+                      {tr('-14 LUFS Yayın Dengele', '-14 LUFS Loudnorm')}
                     </button>
                   </div>
                 </div>
@@ -10860,25 +12110,83 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             </div>
 
             <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-3">
+              {/* [VE-02] Per-clip vs Project Transform scope */}
+              {selectedClip && !selectedClip.isAdjustmentLayer && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0E0E11] px-2.5 py-1.5">
+                  <span className="text-[10.5px] font-bold text-white/75">
+                    {tr('Dönüşüm Kapsamı', 'Transform Scope')}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setTransformEditScope('project')}
+                      className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                        transformEditScope === 'project'
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent)]'
+                          : 'border-white/10 text-white/60'
+                      }`}
+                    >
+                      {tr('Tüm Proje', 'Project')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTransformEditScope('clip')}
+                      className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                        transformEditScope === 'clip'
+                          ? 'border-[#38BDF8] bg-[#38BDF8]/18 text-[#38BDF8]'
+                          : 'border-white/10 text-white/60'
+                      }`}
+                    >
+                      {tr('Seçili Klip', 'Selected Clip')}
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    if (transformEditScope === 'clip' && selectedClip) {
+                      commitProject((prev) => ({
+                        ...prev,
+                        videoClips: prev.videoClips.map((c) =>
+                          c.id === selectedClip.id
+                            ? {...c, rotateDeg: (((c.rotateDeg ?? 0) + 90) % 360) as 0 | 90 | 180 | 270}
+                            : c
+                        ),
+                      }));
+                      return;
+                    }
                     commitProject((prev) => ({
                       ...prev,
                       rotateDeg: ((prev.rotateDeg + 90) % 360) as 0 | 90 | 180 | 270,
-                    }))
-                  }
+                    }));
+                  }}
                   className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--inset)] py-2 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
                 >
                   <RotateCw className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span>{project.rotateDeg}°</span>
+                  <span>
+                    {transformEditScope === 'clip' && selectedClip
+                      ? `${selectedClip.rotateDeg ?? 0}°`
+                      : `${project.rotateDeg}°`}
+                  </span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => commitProject((prev) => ({...prev, flipH: !prev.flipH}))}
+                  onClick={() => {
+                    if (transformEditScope === 'clip' && selectedClip) {
+                      commitProject((prev) => ({
+                        ...prev,
+                        videoClips: prev.videoClips.map((c) =>
+                          c.id === selectedClip.id ? {...c, flipH: !c.flipH} : c
+                        ),
+                      }));
+                      return;
+                    }
+                    commitProject((prev) => ({...prev, flipH: !prev.flipH}));
+                  }}
                   className={`flex items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-bold ${
-                    project.flipH
+                    (transformEditScope === 'clip' && selectedClip ? selectedClip.flipH : project.flipH)
                       ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent)]'
                       : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
                   }`}
@@ -10888,9 +12196,20 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => commitProject((prev) => ({...prev, flipV: !prev.flipV}))}
+                  onClick={() => {
+                    if (transformEditScope === 'clip' && selectedClip) {
+                      commitProject((prev) => ({
+                        ...prev,
+                        videoClips: prev.videoClips.map((c) =>
+                          c.id === selectedClip.id ? {...c, flipV: !c.flipV} : c
+                        ),
+                      }));
+                      return;
+                    }
+                    commitProject((prev) => ({...prev, flipV: !prev.flipV}));
+                  }}
                   className={`flex items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-bold ${
-                    project.flipV
+                    (transformEditScope === 'clip' && selectedClip ? selectedClip.flipV : project.flipV)
                       ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent)]'
                       : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
                   }`}
@@ -11067,6 +12386,74 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     {tr('Sıfırla', 'Reset')}
                   </button>
                 </div>
+                {/* [VE-02 & VE-03] Project vs Selected Clip / Adjustment Layer Color Scope */}
+                {selectedClip && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0E0E11] px-2.5 py-1.5">
+                    <span className="text-[10.5px] font-bold text-white/75">
+                      {selectedClip.isAdjustmentLayer
+                        ? tr('Ayar Katmanı (V2) Derecelendirme', 'Adjustment Layer Grading')
+                        : tr('Renk Kapsamı', 'Color Scope')}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setColorEditScope('project')}
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                          colorEditScope === 'project'
+                            ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent)]'
+                            : 'border-white/10 text-white/60'
+                        }`}
+                      >
+                        {tr('Tüm Proje', 'Project')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setColorEditScope('clip')}
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                          colorEditScope === 'clip'
+                            ? 'border-[#38BDF8] bg-[#38BDF8]/18 text-[#38BDF8]'
+                            : 'border-white/10 text-white/60'
+                        }`}
+                      >
+                        {selectedClip.isAdjustmentLayer
+                          ? tr('Ayar Katmanı', 'Adj. Layer')
+                          : tr('Seçili Klip', 'Selected Clip')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {/* [VE-06] Active 3D .cube LUT badge */}
+                {(colorEditScope === 'clip' ? selectedClip?.customCubeLutName : project.customCubeLutName) && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#45C5D7]/40 bg-[#45C5D7]/10 px-2.5 py-1 text-[10.5px] font-bold text-[#45C5D7]">
+                    <span className="truncate">
+                      3D LUT: {colorEditScope === 'clip' ? selectedClip?.customCubeLutName : project.customCubeLutName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (colorEditScope === 'clip' && selectedClip) {
+                          commitProject((prev) => ({
+                            ...prev,
+                            videoClips: prev.videoClips.map((c) =>
+                              c.id === selectedClip.id
+                                ? {...c, customCubeLutText: undefined, customCubeLutName: undefined}
+                                : c
+                            ),
+                          }));
+                        } else {
+                          commitProject((prev) => ({
+                            ...prev,
+                            customCubeLutText: undefined,
+                            customCubeLutName: undefined,
+                          }));
+                        }
+                      }}
+                      className="rounded px-1.5 py-0.5 text-[10px] text-rose-300 hover:bg-rose-500/15"
+                    >
+                      {tr('Kaldır', 'Clear')}
+                    </button>
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <input
                     ref={cubeLutInputRef}
@@ -11363,7 +12750,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     max: number;
                   }[]
                 ).map((ctrl) => {
-                  const val = project.colorGrading[ctrl.key] ?? 0;
+                  const isClipScope = colorEditScope === 'clip' && Boolean(selectedClip);
+                  const val =
+                    (isClipScope
+                      ? selectedClip?.colorGrading?.[ctrl.key]
+                      : project.colorGrading[ctrl.key]) ?? 0;
                   return (
                     <NleSlider
                       key={ctrl.key}
@@ -11374,7 +12765,27 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       step={2}
                       defaultValue={0}
                       valueText={val > 0 ? `+${val}` : String(val)}
-                      onChange={(nextVal) =>
+                      onChange={(nextVal) => {
+                        if (isClipScope && selectedClip) {
+                          commitProject(
+                            (prev) => ({
+                              ...prev,
+                              videoClips: prev.videoClips.map((c) =>
+                                c.id === selectedClip.id
+                                  ? {
+                                      ...c,
+                                      colorGrading: {
+                                        ...(c.colorGrading || {}),
+                                        [ctrl.key]: nextVal,
+                                      },
+                                    }
+                                  : c
+                              ),
+                            }),
+                            `clip-color:${selectedClip.id}:${ctrl.key}`
+                          );
+                          return;
+                        }
                         commitProject(
                           (prev) => ({
                             ...prev,
@@ -11384,11 +12795,78 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                             },
                           }),
                           `color:${ctrl.key}`
-                        )
-                      }
+                        );
+                      }}
                     />
                   );
                 })}
+              </div>
+
+              {/* [VE-06] Selective HSL & RGB Tone Curves */}
+              <div className="space-y-2.5 border-t border-[var(--line)] pt-3">
+                <span className="text-[11px] font-extrabold text-[var(--ink)]">
+                  {tr('Seçici HSL & RGB Ton Eğrileri', 'Selective HSL & RGB Tone Curves')}
+                </span>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+                  {(
+                    [
+                      {key: 'hslHueShift', label: tr('HSL Renk Özü (Hue)', 'HSL Hue Shift'), min: -180, max: 180, step: 5, suffix: '°'},
+                      {key: 'hslSatBoost', label: tr('HSL Doygunluk', 'HSL Saturation'), min: -100, max: 100, step: 5, suffix: '%'},
+                      {key: 'hslLumShift', label: tr('HSL Parlaklık', 'HSL Luminance'), min: -50, max: 50, step: 2, suffix: ''},
+                      {key: 'curveShadow', label: tr('Eğri: Gölgeler', 'Curve: Shadows'), min: -40, max: 40, step: 2, suffix: ''},
+                      {key: 'curveMid', label: tr('Eğri: Orta Ton', 'Curve: Midtones'), min: -40, max: 40, step: 2, suffix: ''},
+                      {key: 'curveHighlight', label: tr('Eğri: Parlaklar', 'Curve: Highlights'), min: -40, max: 40, step: 2, suffix: ''},
+                    ] as {
+                      key: 'hslHueShift' | 'hslSatBoost' | 'hslLumShift' | 'curveShadow' | 'curveMid' | 'curveHighlight';
+                      label: string;
+                      min: number;
+                      max: number;
+                      step: number;
+                      suffix: string;
+                    }[]
+                  ).map((item) => {
+                    const isClipScope = colorEditScope === 'clip' && Boolean(selectedClip);
+                    const val =
+                      (isClipScope
+                        ? selectedClip?.colorGrading?.[item.key]
+                        : project.colorGrading[item.key]) ?? 0;
+                    return (
+                      <NleSlider
+                        key={item.key}
+                        label={item.label}
+                        value={val}
+                        min={item.min}
+                        max={item.max}
+                        step={item.step}
+                        defaultValue={0}
+                        valueText={`${val > 0 ? '+' : ''}${val}${item.suffix}`}
+                        onChange={(nextVal) => {
+                          if (isClipScope && selectedClip) {
+                            commitProject(
+                              (prev) => ({
+                                ...prev,
+                                videoClips: prev.videoClips.map((c) =>
+                                  c.id === selectedClip.id
+                                    ? {...c, colorGrading: {...(c.colorGrading || {}), [item.key]: nextVal}}
+                                    : c
+                                ),
+                              }),
+                              `clip-curve:${selectedClip.id}:${item.key}`
+                            );
+                            return;
+                          }
+                          commitProject(
+                            (prev) => ({
+                              ...prev,
+                              colorGrading: {...prev.colorGrading, [item.key]: nextVal},
+                            }),
+                            `curve:${item.key}`
+                          );
+                        }}
+                      />
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
@@ -11397,6 +12875,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         {/* TAB 4: TEXT & AUTO-CAPTIONS / .SRT SUBTITLE STUDIO */}
         {activeTab === 'text' && (
           <div className="space-y-3">
+            <input
+              ref={assInputRef}
+              type="file"
+              accept=".ass,.ssa,text/plain"
+              onChange={(e) => void handleImportAssFile(e)}
+              className="hidden"
+            />
             <AutoCaptionPanel
               isTr={isTr}
               captionCount={project.textClips.length}
@@ -11419,6 +12904,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               onApplyStyleAll={handleApplyCaptionStyleToAll}
               onExportSrt={handleExportSrtFile}
               onExportVtt={handleExportVttFile}
+              onExportAss={() => void handleExportAssFile()}
+              onImportAss={() => assInputRef.current?.click()}
+              audioSourceOptions={[
+                {id: 'primary', label: tr('Ana Video Sesi (A1)', 'Primary Video Audio (A1)')},
+                ...project.audioClips
+                  .filter((a) => a.kind !== 'original')
+                  .map((a) => ({
+                    id: a.id,
+                    label: `A${(a.trackRow ?? 1) + 1} · ${a.label}`,
+                  })),
+              ]}
+              selectedAudioSourceId={captionAudioSourceId}
+              onChangeAudioSourceId={setCaptionAudioSourceId}
+              karaokeEnabled={captionKaraokeEnabled}
+              onToggleKaraoke={() => setCaptionKaraokeEnabled((k) => !k)}
               onClearAll={handleClearAllTextClips}
             />
 
@@ -12196,6 +13696,34 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   </button>
                 ))}
               </div>
+              {/* [VE-12] Preserve Audio Pitch on Speed Change */}
+              {selectedClip && !selectedClip.isAdjustmentLayer && (
+                <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0E0E11] px-2.5 py-1.5">
+                  <span className="text-[11px] font-bold text-white/80">
+                    {tr('Hız Değişiminde Ses Perdesini Koru (Pitch)', 'Preserve Audio Pitch on Speed Change')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitProject((prev) => ({
+                        ...prev,
+                        videoClips: prev.videoClips.map((c) =>
+                          c.id === selectedClip.id
+                            ? {...c, preservePitch: c.preservePitch === false}
+                            : c
+                        ),
+                      }))
+                    }
+                    className={`rounded-md border px-2.5 py-1 text-[10px] font-extrabold transition-colors ${
+                      selectedClip.preservePitch !== false
+                        ? 'border-[#34D399]/55 bg-[#10B981]/20 text-[#6EE7B7]'
+                        : 'border-white/15 bg-white/[0.05] text-white/60'
+                    }`}
+                  >
+                    {selectedClip.preservePitch !== false ? tr('Açık', 'ON') : tr('Kapalı', 'OFF')}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2.5">
@@ -12346,126 +13874,179 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 </div>
               )}
 
-              {/* Visual Mask & VFX Preview Cards */}
-              <div className="pt-1">
-                <p className="mb-2 text-[11px] font-bold text-[var(--muted)]">
-                  {tr('Maske & Görsel Efekt Önizlemeleri', 'Mask & Visual FX Previews')}
+              {/* [VE-05] Parametric Soft / Feather / Linear / Radial / Inverted Masks & Chroma Key */}
+              <div className="space-y-2.5 pt-1">
+                <p className="text-[11px] font-bold text-[var(--muted)]">
+                  {tr('Yumuşak (Feather) & Ters Maskeler', 'Parametric Soft & Inverted Masks')}
                 </p>
-                <div className="grid grid-cols-4 gap-2">
-                  {(
-                    [
-                      {id: 'none', label: tr('Maskesiz', 'No Mask'), clip: undefined},
-                      {
-                        id: 'circle',
-                        label: tr('Daire Maske', 'Circle'),
-                        clip: 'circle(42% at 50% 50%)',
-                      },
-                      {
-                        id: 'rect',
-                        label: tr('Çerçeve', 'Frame'),
-                        clip: 'inset(12% 12% 12% 12% round 10px)',
-                      },
-                    ] as const
-                  ).map((mk) => {
-                    const active = project.vfx.maskShape === mk.id;
-                    return (
-                      <button
-                        key={mk.id}
-                        type="button"
-                        onClick={() =>
-                          commitProject((prev) => ({
-                            ...prev,
-                            vfx: {...prev.vfx, maskShape: mk.id},
-                          }))
-                        }
-                        className={`flex flex-col overflow-hidden rounded-xl border transition-all ${
-                          active
-                            ? 'border-[var(--accent)] bg-[var(--accent)]/15 ring-1 ring-[var(--accent)]'
-                            : 'border-[var(--line)] bg-[var(--inset)]'
-                        }`}
-                      >
-                        <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-black/90">
-                          <img
-                            src={previewThumbSrc}
-                            alt={mk.label}
-                            style={{clipPath: mk.clip}}
-                            className="h-full w-full object-cover"
-                            draggable={false}
-                          />
-                          {active && (
-                            <span className="morph-accent-solid absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full">
-                              <Check className="h-2.5 w-2.5" />
-                            </span>
-                          )}
-                        </div>
-                        <span
-                          className={`truncate px-1 py-1 text-center text-[10px] font-bold ${
-                            active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                {(() => {
+                  const activeMaskShape: ClipMaskShape =
+                    selectedClip?.mask?.shape ?? project.vfx.maskShape ?? 'none';
+                  const activeFeather =
+                    selectedClip?.mask?.feather ?? project.vfx.maskFeather ?? 0;
+                  const activeInvert = Boolean(
+                    selectedClip?.mask?.invert ?? project.vfx.maskInvert
+                  );
+                  const activeScale = selectedClip?.mask?.scale ?? 0.7;
+                  const activeAngle = selectedClip?.mask?.angle ?? 0;
+                  const updateMaskPatch = (
+                    patch: Partial<{
+                      shape: ClipMaskShape;
+                      feather: number;
+                      invert: boolean;
+                      scale: number;
+                      angle: number;
+                    }>
+                  ) => {
+                    commitProject((prev) => {
+                      const nextShape = patch.shape ?? activeMaskShape;
+                      const nextFeather = patch.feather ?? activeFeather;
+                      const nextInvert = patch.invert ?? activeInvert;
+                      const nextScale = patch.scale ?? activeScale;
+                      const nextAngle = patch.angle ?? activeAngle;
+                      const isV1 = !selectedClip || getClipTrackIndex(selectedClip) === 0;
+                      return {
+                        ...prev,
+                        vfx: isV1
+                          ? {
+                              ...prev.vfx,
+                              maskShape: nextShape,
+                              maskFeather: nextFeather,
+                              maskInvert: nextInvert,
+                            }
+                          : prev.vfx,
+                        videoClips: selectedClip
+                          ? prev.videoClips.map((c) =>
+                              c.id === selectedClip.id
+                                ? {
+                                    ...c,
+                                    mask: {
+                                      shape: nextShape,
+                                      feather: nextFeather,
+                                      invert: nextInvert,
+                                      posX: c.mask?.posX ?? 0.5,
+                                      posY: c.mask?.posY ?? 0.5,
+                                      scale: nextScale,
+                                      angle: nextAngle,
+                                    },
+                                  }
+                                : c
+                            )
+                          : prev.videoClips,
+                      };
+                    });
+                  };
+                  return (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                        {(
+                          [
+                            {id: 'none', label: tr('Maskesiz', 'None')},
+                            {id: 'circle', label: tr('Daire', 'Circle')},
+                            {id: 'rect', label: tr('Kutu', 'Rect')},
+                            {id: 'linear', label: tr('Doğrusal', 'Linear')},
+                            {id: 'radial', label: tr('Radyal', 'Radial')},
+                          ] as {id: ClipMaskShape; label: string}[]
+                        ).map((mk) => (
+                          <button
+                            key={mk.id}
+                            type="button"
+                            onClick={() => updateMaskPatch({shape: mk.id})}
+                            className={`min-h-[36px] rounded-lg border px-2 py-1 text-[10.5px] font-bold transition-colors ${
+                              activeMaskShape === mk.id
+                                ? 'morph-accent-solid border-transparent'
+                                : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                            }`}
+                          >
+                            {mk.label}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            commitProject((prev) => ({
+                              ...prev,
+                              vfx: {
+                                ...prev.vfx,
+                                chromaKeyEnabled: !prev.vfx.chromaKeyEnabled,
+                              },
+                            }))
+                          }
+                          className={`min-h-[36px] rounded-lg border px-2 py-1 text-[10.5px] font-bold transition-colors ${
+                            project.vfx.chromaKeyEnabled
+                              ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
+                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
                           }`}
                         >
-                          {mk.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-
-                  {/* Chroma Key Visual Card */}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      commitProject((prev) => ({
-                        ...prev,
-                        vfx: {
-                          ...prev.vfx,
-                          chromaKeyEnabled: !prev.vfx.chromaKeyEnabled,
-                        },
-                      }))
-                    }
-                    className={`flex flex-col overflow-hidden rounded-xl border transition-all ${
-                      project.vfx.chromaKeyEnabled
-                        ? 'border-emerald-400 bg-emerald-500/18 ring-1 ring-emerald-400'
-                        : 'border-[var(--line)] bg-[var(--inset)]'
-                    }`}
-                  >
-                    <div
-                      className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden"
-                      style={{
-                        backgroundImage:
-                          'linear-gradient(45deg, #1f2937 25%, transparent 25%), linear-gradient(-45deg, #1f2937 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1f2937 75%), linear-gradient(-45deg, transparent 75%, #1f2937 75%)',
-                        backgroundSize: '10px 10px',
-                        backgroundPosition: '0 0, 0 5px, 5px -5px, -5px 0px',
-                        backgroundColor: '#111827',
-                      }}
-                    >
-                      <img
-                        src={previewThumbSrc}
-                        alt="Chroma Key"
-                        style={{clipPath: 'polygon(15% 15%, 85% 10%, 90% 90%, 10% 85%)'}}
-                        className="h-full w-full object-cover"
-                        draggable={false}
-                      />
-                      <span className="absolute bottom-1 left-1 rounded bg-emerald-500/90 px-1 text-[8px] font-extrabold text-black">
-                        KEY
-                      </span>
+                          Chroma Key
+                        </button>
+                      </div>
+                      {activeMaskShape !== 'none' && (
+                        <div className="space-y-2 rounded-lg border border-white/[0.08] bg-[#0E0E11] p-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10.5px] font-bold text-white/80">
+                              {tr('Maske İnce Ayarı', 'Mask Fine Controls')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateMaskPatch({invert: !activeInvert})}
+                              className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                                activeInvert
+                                  ? 'border-[#38BDF8] bg-[#38BDF8]/18 text-[#38BDF8]'
+                                  : 'border-white/15 text-white/65'
+                              }`}
+                            >
+                              {activeInvert ? tr('Ters Maske: Açık', 'Invert: ON') : tr('Ters Çevir', 'Invert Mask')}
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            <NleSlider
+                              label={tr('Yumuşaklık (Feather)', 'Feather')}
+                              value={activeFeather}
+                              min={0}
+                              max={100}
+                              step={5}
+                              defaultValue={0}
+                              valueText={`${activeFeather}%`}
+                              onChange={(val) => updateMaskPatch({feather: val})}
+                            />
+                            <NleSlider
+                              label={tr('Maske Ölçeği', 'Mask Scale')}
+                              value={Math.round(activeScale * 100)}
+                              min={15}
+                              max={140}
+                              step={5}
+                              defaultValue={70}
+                              valueText={`${Math.round(activeScale * 100)}%`}
+                              onChange={(pct) => updateMaskPatch({scale: Number((pct / 100).toFixed(2))})}
+                            />
+                            {activeMaskShape === 'linear' && (
+                              <NleSlider
+                                label={tr('Doğrusal Açı', 'Linear Angle')}
+                                value={activeAngle}
+                                min={-180}
+                                max={180}
+                                step={15}
+                                defaultValue={0}
+                                valueText={`${activeAngle}°`}
+                                onChange={(deg) => updateMaskPatch({angle: deg})}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <span
-                      className={`truncate px-1 py-1 text-center text-[10px] font-bold ${
-                        project.vfx.chromaKeyEnabled ? 'text-emerald-300' : 'text-[var(--muted)]'
-                      }`}
-                    >
-                      Chroma Key
-                    </span>
-                  </button>
-                </div>
+                  );
+                })()}
               </div>
 
-              {/* 5-Channel Keyframe Animation Studio (Position X/Y, Rotation, Zoom, Opacity + Easing) */}
+              {/* 5-Channel Keyframe Animation Studio (Position X/Y, Rotation, Zoom, Opacity + Cubic Bezier) */}
               <div className="space-y-2.5 border-t border-[var(--line)] pt-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <Bookmark className="h-3.5 w-3.5 text-[#FF8A3D]" />
                     <span className="text-xs font-extrabold text-[var(--ink)]">
-                      {tr('Keyframe Hareket & Animasyon', 'Keyframe Motion & Animation')}
+                      {tr('Keyframe Hareket & Kübik Bezier', 'Keyframe Motion & Cubic Bezier')}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -12479,6 +14060,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                         <option value="linear">Linear</option>
                         <option value="easeIn">Ease In</option>
                         <option value="easeOut">Ease Out</option>
+                        <option value="bezier">{tr('Kübik Bezier', 'Cubic Bezier')}</option>
                       </select>
                       <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
                     </div>
@@ -12487,6 +14069,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       onClick={() => {
                         if (!selectedClip) return;
                         const offset = Math.max(0, playhead - selectedClip.timelineStart);
+                        const bezierPreset =
+                          KEYFRAME_BEZIER_PRESETS[
+                            kfBezierPresetId as keyof typeof KEYFRAME_BEZIER_PRESETS
+                          ] ?? KEYFRAME_BEZIER_PRESETS.smooth;
                         commitProject((prev) => ({
                           ...prev,
                           videoClips: prev.videoClips.map((c) =>
@@ -12506,6 +14092,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                                       posY: kfPosY,
                                       rotation: kfRotation,
                                       easing: kfEasing,
+                                      ...(kfEasing === 'bezier'
+                                        ? {bezierPoints: [...bezierPreset.points] as [number, number, number, number]}
+                                        : {}),
                                     },
                                   ],
                                 }
@@ -12526,6 +14115,36 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     </button>
                   </div>
                 </div>
+                {/* [VE-21] Cubic Bezier Curve Presets */}
+                {kfEasing === 'bezier' && (
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                    {(
+                      Object.entries(KEYFRAME_BEZIER_PRESETS) as Array<
+                        [
+                          keyof typeof KEYFRAME_BEZIER_PRESETS,
+                          {
+                            labelTr: string;
+                            labelEn: string;
+                            points: [number, number, number, number];
+                          },
+                        ]
+                      >
+                    ).map(([bpId, bp]) => (
+                      <button
+                        key={bpId}
+                        type="button"
+                        onClick={() => setKfBezierPresetId(bpId)}
+                        className={`min-h-[32px] rounded-lg border px-2 py-1 text-[10px] font-bold transition-colors ${
+                          kfBezierPresetId === bpId
+                            ? 'border-[#FF8A3D] bg-[#FF8A3D]/20 text-[#FF8A3D]'
+                            : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                        }`}
+                      >
+                        {isTr ? bp.labelTr : bp.labelEn}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <NleSlider
@@ -12839,7 +14458,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               if (project.masterVolume > 100 && !project.masterMuted) {
                 warnings.push(tr('Ana ses %100 üzerinde — kırpılma (clipping) oluşabilir.', 'Master volume > 100% — audio may clip.'));
               }
-              if (project.exportSettings.resolution === '2160' && duration > 90) {
+              if (project.exportSettings.resolution === '2160' && totalTimelineDur > 90) {
                 warnings.push(tr('4K + uzun video mobil belleği zorlayabilir.', '4K + long duration may use high mobile RAM.'));
               }
               return (
@@ -12867,17 +14486,179 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       ))}
                     </ul>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => void handleExportPngSequenceZip()}
-                    className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0E0E11] px-3 text-[11px] font-bold text-white/85 transition-colors hover:border-[var(--accent)]/50 hover:text-white"
-                  >
-                    <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    <span>{tr('PNG Kare Dizisi Olarak İndir (.ZIP)', 'Export PNG Frame Sequence (.ZIP)')}</span>
-                  </button>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleExportPngSequenceZip()}
+                      className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0E0E11] px-2.5 text-[10.5px] font-bold text-white/85 transition-colors hover:border-[var(--accent)]/50 hover:text-white"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span>{tr('PNG Dizisi (.ZIP)', 'PNG Seq (.ZIP)')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const edl = exportProjectToEdl(project);
+                        const base = (project.projectName || 'morph-project').replace(/[^a-zA-Z0-9_-]/g, '_');
+                        await saveOrDownloadBlob(new Blob([edl], {type: 'text/plain;charset=utf-8'}), `${base}.edl`);
+                        notifyStatus(tr('CMX 3600 EDL dosyası indirildi.', 'Exported CMX 3600 EDL file.'));
+                      }}
+                      className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0E0E11] px-2.5 text-[10.5px] font-bold text-white/85 transition-colors hover:border-[#38BDF8]/60 hover:text-[#38BDF8]"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[#38BDF8]" />
+                      <span>{tr('EDL Dışa Aktar (.edl)', 'Export EDL (.edl)')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const otio = exportProjectToOtioJson(project);
+                        const base = (project.projectName || 'morph-project').replace(/[^a-zA-Z0-9_-]/g, '_');
+                        await saveOrDownloadBlob(new Blob([otio], {type: 'application/json;charset=utf-8'}), `${base}.otio.json`);
+                        notifyStatus(tr('OpenTimelineIO (.otio.json) indirildi.', 'Exported OpenTimelineIO (.otio.json).'));
+                      }}
+                      className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0E0E11] px-2.5 text-[10.5px] font-bold text-white/85 transition-colors hover:border-[#34D399]/60 hover:text-[#34D399]"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[#34D399]" />
+                      <span>{tr('OTIO JSON (.otio)', 'OTIO JSON (.otio)')}</span>
+                    </button>
+                  </div>
                 </div>
               );
             })()}
+
+            {/* [VE-17] In/Out Range Export Selector */}
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-[var(--ink)]">
+                  {tr('In / Out Aralık Dışa Aktarma', 'In / Out Range Export')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitProject((prev) => ({
+                      ...prev,
+                      inOutRange: {
+                        inSec: prev.inOutRange?.inSec ?? 0,
+                        outSec: prev.inOutRange?.outSec ?? totalTimelineDur,
+                        enabled: !prev.inOutRange?.enabled,
+                      },
+                    }))
+                  }
+                  className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                    project.inOutRange?.enabled
+                      ? 'border-[#34D399] bg-[#34D399]/18 text-[#34D399]'
+                      : 'border-white/15 text-white/60'
+                  }`}
+                >
+                  {project.inOutRange?.enabled ? tr('Aralık Aktif', 'Range ON') : tr('Tüm Zaman Çizelgesi', 'Full Timeline')}
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitProject((prev) => {
+                      const inSec = snapToFrame(playhead, prev.fps);
+                      const curOut = prev.inOutRange?.outSec ?? totalTimelineDur;
+                      return {
+                        ...prev,
+                        inOutRange: {
+                          inSec,
+                          outSec: curOut > inSec + 0.2 ? curOut : totalTimelineDur,
+                          enabled: true,
+                        },
+                      };
+                    })
+                  }
+                  className="font-mono-num min-h-[34px] rounded-lg border border-[#34D399]/45 bg-[#34D399]/12 px-2.5 text-[10.5px] font-bold text-[#34D399]"
+                >
+                  In: {formatSecondsShort(project.inOutRange?.inSec ?? 0)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitProject((prev) => {
+                      const outSec = Math.max(0.2, snapToFrame(playhead, prev.fps));
+                      const curIn = prev.inOutRange?.inSec ?? 0;
+                      return {
+                        ...prev,
+                        inOutRange: {
+                          inSec: curIn < outSec - 0.2 ? curIn : 0,
+                          outSec,
+                          enabled: true,
+                        },
+                      };
+                    })
+                  }
+                  className="font-mono-num min-h-[34px] rounded-lg border border-[#34D399]/45 bg-[#34D399]/12 px-2.5 text-[10.5px] font-bold text-[#34D399]"
+                >
+                  Out: {formatSecondsShort(project.inOutRange?.outSec ?? totalTimelineDur)}
+                </button>
+                {project.inOutRange?.enabled && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitProject((prev) => ({
+                        ...prev,
+                        inOutRange: {inSec: 0, outSec: totalTimelineDur, enabled: false},
+                      }))
+                    }
+                    className="min-h-[34px] rounded-lg border border-white/15 bg-white/[0.05] px-2.5 text-[10.5px] font-bold text-white/70"
+                  >
+                    {tr('Sıfırla', 'Clear')}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* [VE-20] Saved Export / Style / Watermark Templates */}
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2">
+              <span className="text-[11px] font-extrabold text-[var(--ink)]">
+                {tr('Kayıtlı Export & Stil Şablonları', 'Saved Export & Style Templates')}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={exportTemplateNameInput}
+                  onChange={(e) => setExportTemplateNameInput(e.target.value)}
+                  placeholder={tr('Şablon adı', 'Template name')}
+                  className="min-h-[36px] min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveExportTemplate}
+                  className="min-h-[36px] shrink-0 rounded-lg border border-[#34D399]/45 bg-[#34D399]/15 px-3 text-[11px] font-bold text-[#34D399]"
+                >
+                  {tr('Şablon Kaydet', 'Save Template')}
+                </button>
+              </div>
+              {savedExportTemplates.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {savedExportTemplates.map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      className="flex items-center gap-1 rounded-lg border border-white/12 bg-[#0E0E11] px-2 py-1"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleApplyExportTemplate(tpl.id)}
+                        className="text-[10.5px] font-bold text-white/90 hover:text-[var(--accent)]"
+                      >
+                        {tpl.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteExportTemplate(tpl.id)}
+                        aria-label={tr('Şablonu sil', 'Delete template')}
+                        className="text-white/45 hover:text-rose-400"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             {/* 1-Tap Platform Export Presets */}
             <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2">
@@ -13260,6 +15041,122 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                       ))}
                     </div>
                   )}
+                </div>
+              </div>
+
+              {/* [VE-12 & VE-19] Pro Encoding: Bitrate (Mbps), Encoder Speed Profile, -14 LUFS, Lossless Copy, HW Codec */}
+              <div className="space-y-3 border-t border-[var(--line)] pt-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <NleSlider
+                    label={tr('Özel Video Bitrate (Mbps)', 'Explicit Video Bitrate (Mbps)')}
+                    value={project.exportSettings.bitrateMbps ?? 0}
+                    min={0}
+                    max={40}
+                    step={2}
+                    defaultValue={0}
+                    valueText={
+                      (project.exportSettings.bitrateMbps ?? 0) > 0
+                        ? `${project.exportSettings.bitrateMbps} Mbps`
+                        : tr('Otomatik (CRF)', 'Auto (CRF)')
+                    }
+                    onChange={(mbps) =>
+                      commitProject((prev) => ({
+                        ...prev,
+                        exportSettings: {...prev.exportSettings, bitrateMbps: mbps},
+                      }))
+                    }
+                  />
+                  <div>
+                    <p className="mb-1.5 text-[11px] font-bold text-[var(--muted)]">
+                      {tr('Kodlayıcı Hız Profili', 'Encoder Speed Profile')}
+                    </p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          {id: 'ultrafast', label: tr('Çok Hızlı', 'Ultrafast')},
+                          {id: 'veryfast', label: tr('Dengeli', 'Veryfast')},
+                          {id: 'fast', label: tr('Yüksek Kalite', 'Fast HQ')},
+                        ] as const
+                      ).map((pr) => (
+                        <button
+                          key={pr.id}
+                          type="button"
+                          onClick={() =>
+                            commitProject((prev) => ({
+                              ...prev,
+                              exportSettings: {...prev.exportSettings, encoderPreset: pr.id},
+                            }))
+                          }
+                          className={`min-h-[34px] rounded-lg border px-1.5 text-[10.5px] font-bold ${
+                            (project.exportSettings.encoderPreset ?? 'ultrafast') === pr.id
+                              ? 'morph-accent-solid border-transparent'
+                              : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                          }`}
+                        >
+                          {pr.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitProject((prev) => ({
+                        ...prev,
+                        audioDsp: {
+                          ...(prev.audioDsp ?? DEFAULT_AUDIO_DSP),
+                          loudnormLufs14: !prev.audioDsp?.loudnormLufs14,
+                        },
+                      }))
+                    }
+                    className={`min-h-[34px] rounded-lg border px-2.5 text-[10.5px] font-bold ${
+                      project.audioDsp?.loudnormLufs14
+                        ? 'border-[#38BDF8] bg-[#38BDF8]/18 text-[#38BDF8]'
+                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                    }`}
+                  >
+                    {tr('-14 LUFS Loudnorm', '-14 LUFS Loudnorm')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitProject((prev) => ({
+                        ...prev,
+                        exportSettings: {
+                          ...prev.exportSettings,
+                          losslessFastCut: !prev.exportSettings.losslessFastCut,
+                        },
+                      }))
+                    }
+                    className={`min-h-[34px] rounded-lg border px-2.5 text-[10.5px] font-bold ${
+                      project.exportSettings.losslessFastCut
+                        ? 'border-[#34D399] bg-[#34D399]/18 text-[#34D399]'
+                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                    }`}
+                  >
+                    {tr('Kayıpsız Hızlı Kesim (-c copy)', 'Lossless Smart Cut (-c copy)')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitProject((prev) => ({
+                        ...prev,
+                        exportSettings: {
+                          ...prev.exportSettings,
+                          useHwCodec: prev.exportSettings.useHwCodec === false,
+                        },
+                      }))
+                    }
+                    className={`min-h-[34px] rounded-lg border px-2.5 text-[10.5px] font-bold ${
+                      project.exportSettings.useHwCodec !== false
+                        ? 'border-amber-400 bg-amber-500/18 text-amber-300'
+                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                    }`}
+                  >
+                    {tr('Android Donanım H.264 (MediaCodec)', 'Android HW H.264 (MediaCodec)')}
+                  </button>
                 </div>
               </div>
 
@@ -13670,6 +15567,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       onQuickToggleKeyframe={handleQuickToggleKeyframe}
       onToggleMute={() => commitProject((prev) => ({...prev, masterMuted: !prev.masterMuted}))}
       onCaptureSnapshot={() => void executeExport('snapshot')}
+      selectedShapeId={selectedShapeId}
+      onSelectShape={setSelectedShapeId}
+      onStartShapeDrag={startShapeDrag}
     />
   );
 
@@ -13901,7 +15801,38 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         })
       }
       onResetZoom={() => setTimelineZoom(1)}
+      onZoomToFit={handleZoomToFit}
       onLocatePlayhead={() => locatePlayheadInTimeline(true)}
+      selectedClipIds={selectedClipIds}
+      multiSelectMode={multiSelectMode}
+      onToggleMultiSelectMode={() => {
+        setMultiSelectMode((prev) => {
+          const next = !prev;
+          if (!next) setSelectedClipIds([]);
+          else if (selectedClip) setSelectedClipIds([selectedClip.id]);
+          return next;
+        });
+      }}
+      onToggleClipMultiSelect={handleToggleClipMultiSelect}
+      onToggleTrackLock={handleToggleTrackLock}
+      onToggleTrackSolo={handleToggleTrackSolo}
+      onMoveKeyframe={handleMoveKeyframe}
+      onJumpKeyframe={(dir) => handleJumpKeyframe(dir < 0 ? 'prev' : 'next')}
+      onSeekToTime={seekTimelineTo}
+      onAddMarkerAtPlayhead={handleAddMarkerAtPlayhead}
+      selectedShapeId={selectedShapeId}
+      onSelectShape={setSelectedShapeId}
+      onMoveShapeClip={handleMoveShapeClip}
+      onDeleteShapeClip={handleDeleteShapeClip}
+      inOutRange={
+        project.inOutRange
+          ? {
+              enabled: project.inOutRange.enabled,
+              startSec: project.inOutRange.inSec,
+              endSec: project.inOutRange.outSec,
+            }
+          : undefined
+      }
       detachPromptClipId={detachPromptClipId}
       onDetachPromptAudio={(clipId) => {
         setDetachPromptClipId(null);
@@ -14704,8 +16635,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  // [VE-01] Guard unmount flushNleDraft so discarded draft is NEVER rewritten
+                  discardedOnExitRef.current = true;
                   setShowUnsavedExitDialog(false);
                   setHasUnsavedChanges(false);
+                  try {
+                    window.localStorage.removeItem(syncDraftStorageKey);
+                  } catch {
+                    // Ignore storage removal errors
+                  }
                   void clearActiveNleDraft();
                   onBack();
                 }}
@@ -14718,6 +16656,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 onClick={() => {
                   void handleSaveProject()
                     .then(() => {
+                      discardedOnExitRef.current = true;
+                      try {
+                        window.localStorage.removeItem(syncDraftStorageKey);
+                      } catch {
+                        // Ignore storage removal errors
+                      }
                       void clearActiveNleDraft();
                       setShowUnsavedExitDialog(false);
                       onBack();
@@ -14733,6 +16677,69 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 className="min-h-[40px] rounded-lg bg-[#F43F5E] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#FB7185]"
               >
                 {tr('Kaydet & Çık', 'Save & Exit')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* [VE-20] Timestamped Crash / Session Recovery Dialog */}
+      {pendingRecoveryDraft && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ve-recovery-title"
+          className="fixed inset-0 z-[135] flex items-center justify-center overflow-hidden overscroll-contain bg-black/75 p-4 pb-[calc(var(--morph-safe-bottom)+1rem)] backdrop-blur-sm"
+        >
+          <div className="max-h-[90%] w-full max-w-sm overflow-y-auto overscroll-contain rounded-2xl border border-white/[0.12] bg-[#141418] p-4 shadow-2xl">
+            <h3 id="ve-recovery-title" className="text-sm font-extrabold text-white">
+              {tr('Önceki Oturum Bulundu', 'Previous Session Found')}
+            </h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-white/70">
+              {tr(
+                `${new Date(pendingRecoveryDraft.savedAt).toLocaleString('tr-TR')} tarihli taslak kaydı bulundu (${pendingRecoveryDraft.state.videoClips.length} klip). Kaldığınız yerden devam etmek ister misiniz?`,
+                `Found a saved draft from ${new Date(pendingRecoveryDraft.savedAt).toLocaleString('en-US')} (${pendingRecoveryDraft.state.videoClips.length} clip(s)). Restore where you left off?`
+              )}
+            </p>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingRecoveryDraft(null);
+                  try {
+                    window.localStorage.removeItem(syncDraftStorageKey);
+                  } catch {
+                    // Ignore storage removal errors
+                  }
+                  void clearActiveNleDraft();
+                  notifyStatus(tr('Sıfırdan yeni oturum başlatıldı.', 'Started a fresh session.'));
+                }}
+                className="min-h-[40px] rounded-lg border border-white/[0.14] bg-white/[0.06] px-3.5 py-2 text-xs font-bold text-white/80 hover:bg-white/[0.12]"
+              >
+                {tr('Sıfırdan Başla', 'Start Fresh')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const migratedDraft = pendingRecoveryDraft.state;
+                  setPendingRecoveryDraft(null);
+                  draftRestoredRef.current = true;
+                  projectRef.current = migratedDraft;
+                  setProject(migratedDraft);
+                  setExtraTrackRows(migratedDraft.extraTrackRows ?? {audio: 0, text: 0, pip: 0});
+                  resetHistoryState(migratedDraft);
+                  setSelectedClipId(migratedDraft.videoClips[0]?.id || 'clip-main-1');
+                  setHasUnsavedChanges(false);
+                  notifyStatus(
+                    tr(
+                      'Önceki zaman çizelgesi oturumu kurtarıldı.',
+                      'Previous timeline session recovered.'
+                    )
+                  );
+                }}
+                className="min-h-[40px] rounded-lg bg-[#F43F5E] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#FB7185]"
+              >
+                {tr('Önceki Oturumu Kurtar', 'Restore Previous Session')}
               </button>
             </div>
           </div>
