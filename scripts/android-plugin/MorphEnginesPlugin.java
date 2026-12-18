@@ -109,6 +109,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -680,7 +681,13 @@ public class MorphEnginesPlugin extends Plugin {
                     count++;
                 }
             }
-            boolean finished = p.waitFor(4, TimeUnit.SECONDS);
+            boolean finished;
+            try {
+                finished = p.waitFor(4, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                finished = false;
+            }
             if (!finished) {
                 p.destroyForcibly();
                 return "Native ffmpeg -version probe timed out";
