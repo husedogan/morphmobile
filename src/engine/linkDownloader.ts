@@ -3028,7 +3028,7 @@ export async function downloadBuiltInLink(
       : undefined;
   const effectivePrefs: Prefs = prefs ?? {
     theme: 'dark',
-    preset: 'midnight',
+    preset: 'crimson',
     lang: 'tr',
     serverUrl: '',
     serverToken: '',

@@ -38,7 +38,7 @@ function notifyLibraryChanged(): void {
 
 export const DEFAULT_PREFS: Prefs = {
   theme: 'system',
-  preset: 'midnight',
+  preset: 'crimson',
   lang: 'tr',
   screenOrientationLock: 'auto',
   serverUrl: '',
@@ -160,10 +160,18 @@ export function loadPrefs(): Prefs {
       jobFloatingDefaultOffV1?: boolean;
       veHardwareEncodeDefaultOffV1?: boolean;
       dlRecommendedGlowDefaultOnV1?: boolean;
+      themeDefaultCrimsonV1?: boolean;
     };
     const veHardwareEncodeEnabled = parsed.veHardwareEncodeDefaultOffV1
       ? Boolean(parsed.veHardwareEncodeEnabled)
       : false;
+    // Tek seferlik varsayılan tema geçişi: eski varsayılan 'midnight' → 'crimson'.
+    // Başka tema seçmiş kullanıcıların seçimi korunur.
+    const presetMigrated = Boolean(parsed.themeDefaultCrimsonV1);
+    const preset =
+      !presetMigrated && (!parsed.preset || parsed.preset === 'midnight')
+        ? 'crimson'
+        : parsed.preset || 'crimson';
     const studioMigrated = Boolean(parsed.studioLayoutDefaultOffV1);
     const proShowStudioSuitesBar = studioMigrated ? Boolean(parsed.proShowStudioSuitesBar) : false;
     const proShowPinnedRecentStrip = studioMigrated
@@ -257,6 +265,7 @@ export function loadPrefs(): Prefs {
       proShowClipboardBanner,
       veUtilityDockAlign,
       veHardwareEncodeEnabled,
+      preset,
       jobFloatingDefault,
       jobDetailedMetrics,
       jobDetailLevel,
@@ -306,6 +315,7 @@ export function savePrefs(prefs: Prefs): void {
         jobFloatingDefaultOffV1: true,
         veHardwareEncodeDefaultOffV1: true,
         dlRecommendedGlowDefaultOnV1: true,
+        themeDefaultCrimsonV1: true,
       })
     );
   } catch {

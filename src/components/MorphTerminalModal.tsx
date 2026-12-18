@@ -267,7 +267,7 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
       case 'status': {
         const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
         const themeObj = THEME_PRESETS.find((th) => th.id === prefs.preset);
-        const themeName = (isTr ? themeObj?.nameTr : themeObj?.nameEn) ?? prefs.preset ?? 'midnight';
+        const themeName = (isTr ? themeObj?.nameTr : themeObj?.nameEn) ?? prefs.preset ?? 'crimson';
         pushLines([
           {kind: 'accent', text: '   __  ___                 __    '},
           {kind: 'accent', text: '  /  |/  /___  _________  / /_   ' + `Morph v${APP_VERSION}`},
@@ -736,7 +736,7 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
         const sub = (args[0] || 'list').toLowerCase();
         if (sub === 'list') {
           pushLines([
-            {kind: 'accent', text: `Active: ${prefs.preset || 'midnight'} (${isDark ? 'dark' : 'light'})`},
+            {kind: 'accent', text: `Active: ${prefs.preset || 'crimson'} (${isDark ? 'dark' : 'light'})`},
             {kind: 'out', text: '  ' + THEME_PRESETS.map((th) => th.id).join('  ')},
             {kind: 'muted', text: 'Usage: theme dark | theme light | theme <id>'},
           ]);
@@ -790,7 +790,7 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
           .map(([k]) => k);
         pushLines([
           {kind: 'accent', text: 'Morph Preferences:'},
-          {kind: 'out', text: `  lang=${prefs.lang}  theme=${prefs.theme}  preset=${prefs.preset || 'midnight'}`},
+          {kind: 'out', text: `  lang=${prefs.lang}  theme=${prefs.theme}  preset=${prefs.preset || 'crimson'}`},
           {kind: 'out', text: `  wheelSide=${prefs.wheelSide || 'right'}  icon=${prefs.expWheelShape || prefs.wheelIconStyle || 'wheel'}`},
           {kind: 'out', text: `  expActive=[${expFlags.join(', ') || 'none'}]`},
         ]);
