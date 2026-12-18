@@ -210,9 +210,16 @@ async function startServer() {
     res.json({ok: true, authRequired: Boolean(configuredApiToken)});
   });
 
+  const ffmpegPublicDir = path.resolve(__dirname, 'public/ffmpeg');
   const ffmpegCoreDir = path.resolve(__dirname, 'node_modules/@ffmpeg/core/dist/esm');
-  if (fs.existsSync(ffmpegCoreDir)) {
+  const ffmpegMtDir = path.resolve(__dirname, 'node_modules/@ffmpeg/core-mt/dist/esm');
+  if (fs.existsSync(ffmpegPublicDir)) {
+    app.use('/ffmpeg', express.static(ffmpegPublicDir, {maxAge: '7d'}));
+  } else if (fs.existsSync(ffmpegCoreDir)) {
     app.use('/ffmpeg', express.static(ffmpegCoreDir, {maxAge: '7d'}));
+  }
+  if (!fs.existsSync(ffmpegPublicDir) && fs.existsSync(ffmpegMtDir)) {
+    app.use('/ffmpeg', express.static(ffmpegMtDir, {maxAge: '7d'}));
   }
 
   const isPrivateIp = (ip: string): boolean => {

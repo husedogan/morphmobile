@@ -7,6 +7,9 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "prepare:ffmpeg": "node scripts/prepare-ffmpeg.mjs",
+    "prebuild": "node scripts/prepare-ffmpeg.mjs",
+    "predev": "node scripts/prepare-ffmpeg.mjs",
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "vite build",
@@ -29,6 +32,7 @@
     "@capacitor/filesystem": "^8.1.5",
     "@capacitor/share": "^8.0.3",
     "@ffmpeg/core": "^0.12.10",
+    "@ffmpeg/core-mt": "^0.12.10",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
     "@google/genai": "^2.4.0",

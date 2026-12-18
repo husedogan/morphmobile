@@ -1,7 +1,14 @@
 import {FFmpeg} from '@ffmpeg/ffmpeg';
-import {fetchFile, toBlobURL} from '@ffmpeg/util';
+import {fetchFile} from '@ffmpeg/util';
 import type {AudioEffectModelId} from '../data/models';
-import {transcodeAudioBlob} from './ffmpegOps';
+import {
+  acquireCoreUrls,
+  ffmpegCanUseMt,
+  loadInto,
+  revokeCoreUrls,
+  transcodeAudioBlob,
+  type CoreUrls,
+} from './ffmpegOps';
 import {hasNativeFfmpeg, runNativeFfmpeg} from './nativeBridge';
 
 export type {AudioEffectModelId};
@@ -1337,32 +1344,29 @@ async function runAudioFfmpegWasmWithArgs(
   outMime: string,
   onStatus?: (msg: string) => void
 ): Promise<Blob> {
-  const ffmpeg = new FFmpeg();
-  const localBase = typeof window !== 'undefined' ? `${window.location.origin}/ffmpeg` : '/ffmpeg';
-  const cdnBase = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
-  const fetchLocalBlobUrl = async (url: string, mime: string): Promise<string> => {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const ct = (res.headers.get('content-type') || '').toLowerCase();
-    if (ct.includes('text/html')) throw new Error('HTML fallback');
-    const ab = await res.arrayBuffer();
-    if (ab.byteLength < 1024) throw new Error('Small payload');
-    return URL.createObjectURL(new Blob([ab], {type: mime}));
-  };
-  let coreURL = '';
-  let wasmURL = '';
+  let ffmpeg = new FFmpeg();
+  let coreUrls: CoreUrls | null = null;
   try {
     onStatus?.('FFmpeg...');
-    [coreURL, wasmURL] = await Promise.all([
-      fetchLocalBlobUrl(`${localBase}/ffmpeg-core.js`, 'text/javascript'),
-      fetchLocalBlobUrl(`${localBase}/ffmpeg-core.wasm`, 'application/wasm'),
-    ]).catch(async () =>
-      Promise.all([
-        toBlobURL(`${cdnBase}/ffmpeg-core.js`, 'text/javascript'),
-        toBlobURL(`${cdnBase}/ffmpeg-core.wasm`, 'application/wasm'),
-      ])
-    );
-    await ffmpeg.load({coreURL, wasmURL});
+    if (ffmpegCanUseMt()) {
+      try {
+        coreUrls = await acquireCoreUrls(true);
+        await loadInto(ffmpeg, coreUrls);
+      } catch {
+        revokeCoreUrls(coreUrls ?? {});
+        coreUrls = null;
+        try {
+          ffmpeg.terminate();
+        } catch {
+          /* ignore */
+        }
+        ffmpeg = new FFmpeg();
+      }
+    }
+    if (!coreUrls) {
+      coreUrls = await acquireCoreUrls(false);
+      await loadInto(ffmpeg, coreUrls);
+    }
     await ffmpeg.writeFile(inName, await fetchFile(wavBlob));
     const rc = await ffmpeg.exec(args);
     if (rc !== 0) throw new Error(`FFmpeg rc=${rc}`);
@@ -1378,8 +1382,7 @@ async function runAudioFfmpegWasmWithArgs(
     } catch {
       // ignore
     }
-    if (coreURL.startsWith('blob:')) URL.revokeObjectURL(coreURL);
-    if (wasmURL.startsWith('blob:')) URL.revokeObjectURL(wasmURL);
+    if (coreUrls) revokeCoreUrls(coreUrls);
   }
 }
 

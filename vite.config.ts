@@ -157,14 +157,33 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
-          const ffmpegCoreDir = path.resolve(import.meta.dirname, 'node_modules/@ffmpeg/core/dist/esm');
           const distFfmpegDir = path.resolve(distDir, 'ffmpeg');
-          if (fs.existsSync(distDir) && fs.existsSync(ffmpegCoreDir)) {
+          const ffmpegBundles: Array<{dir: string; files: Array<[string, string]>}> = [
+            {
+              dir: path.resolve(import.meta.dirname, 'node_modules/@ffmpeg/core/dist/esm'),
+              files: [
+                ['ffmpeg-core.js', 'ffmpeg-core.js'],
+                ['ffmpeg-core.wasm', 'ffmpeg-core.wasm'],
+              ],
+            },
+            {
+              dir: path.resolve(import.meta.dirname, 'node_modules/@ffmpeg/core-mt/dist/esm'),
+              files: [
+                ['ffmpeg-core.js', 'mt-ffmpeg-core.js'],
+                ['ffmpeg-core.wasm', 'mt-ffmpeg-core.wasm'],
+                ['ffmpeg-core.worker.js', 'mt-ffmpeg-core.worker.js'],
+              ],
+            },
+          ];
+          if (fs.existsSync(distDir)) {
             fs.mkdirSync(distFfmpegDir, {recursive: true});
-            for (const f of ['ffmpeg-core.js', 'ffmpeg-core.wasm']) {
-              const src = path.join(ffmpegCoreDir, f);
-              if (fs.existsSync(src)) {
-                fs.copyFileSync(src, path.join(distFfmpegDir, f));
+            for (const bundle of ffmpegBundles) {
+              if (!fs.existsSync(bundle.dir)) continue;
+              for (const [srcName, outName] of bundle.files) {
+                const src = path.join(bundle.dir, srcName);
+                if (fs.existsSync(src)) {
+                  fs.copyFileSync(src, path.join(distFfmpegDir, outName));
+                }
               }
             }
           }

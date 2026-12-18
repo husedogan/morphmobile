@@ -761,86 +761,122 @@ function describeFfmpegFailure(logs: string[], fallback: string, rc?: number): s
   return rc && rc !== 0 ? `${fallback} (${tag})` : fallback;
 }
 
+const FFMPEG_LOCAL_BASE = typeof window !== 'undefined' ? `${window.location.origin}/ffmpeg` : '/ffmpeg';
+const FFMPEG_CDN_SINGLE = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
+const FFMPEG_CDN_MT = 'https://unpkg.com/@ffmpeg/core-mt@0.12.10/dist/esm';
+
+export function ffmpegCanUseMt(): boolean {
+  return (
+    typeof SharedArrayBuffer !== 'undefined' &&
+    typeof self !== 'undefined' &&
+    Boolean((self as unknown as {crossOriginIsolated?: boolean}).crossOriginIsolated)
+  );
+}
+
+export interface CoreUrls {
+  coreURL: string;
+  wasmURL: string;
+  workerURL?: string;
+  isMt: boolean;
+}
+
+export function revokeCoreUrls(urls: Partial<CoreUrls>): void {
+  for (const key of ['coreURL', 'wasmURL', 'workerURL'] as const) {
+    const value = urls[key];
+    if (typeof value === 'string' && value.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(value);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+export async function acquireCoreUrls(mt: boolean): Promise<CoreUrls> {
+  const localNames = mt
+    ? ['mt-ffmpeg-core.js', 'mt-ffmpeg-core.wasm', 'mt-ffmpeg-core.worker.js']
+    : ['ffmpeg-core.js', 'ffmpeg-core.wasm'];
+  const mimes = ['text/javascript', 'application/wasm', 'text/javascript'];
+  try {
+    const urls = await Promise.all(
+      localNames.map((name, i) => fetchLocalAssetAsBlobUrl(`${FFMPEG_LOCAL_BASE}/${name}`, mimes[i]))
+    );
+    return {
+      coreURL: urls[0],
+      wasmURL: urls[1],
+      ...(mt ? {workerURL: urls[2]} : {}),
+      isMt: mt,
+    };
+  } catch {
+    /* fall through to CDN */
+  }
+  const base = mt ? FFMPEG_CDN_MT : FFMPEG_CDN_SINGLE;
+  const cdnNames = mt
+    ? ['ffmpeg-core.js', 'ffmpeg-core.wasm', 'ffmpeg-core.worker.js']
+    : ['ffmpeg-core.js', 'ffmpeg-core.wasm'];
+  const urls = await Promise.all(
+    cdnNames.map((name, i) => toBlobURL(`${base}/${name}`, mimes[i]))
+  );
+  return {
+    coreURL: urls[0],
+    wasmURL: urls[1],
+    ...(mt ? {workerURL: urls[2]} : {}),
+    isMt: mt,
+  };
+}
+
+export async function loadInto(ffmpeg: FFmpeg, urls: CoreUrls): Promise<void> {
+  await ffmpeg.load({
+    coreURL: urls.coreURL,
+    wasmURL: urls.wasmURL,
+    ...(urls.workerURL ? {workerURL: urls.workerURL} : {}),
+  });
+}
+
 async function getFFmpeg(onStatus?: (msg: string) => void): Promise<FFmpeg> {
   if (ffmpegInstance && ffmpegInstance.loaded) return ffmpegInstance;
   if (ffmpegLoading) return ffmpegLoading;
 
   ffmpegLoading = (async () => {
-    const ffmpeg = new FFmpeg();
+    let ffmpeg = new FFmpeg();
     onStatus?.(ffMsg('FFmpeg motoru yükleniyor…', 'Loading FFmpeg engine…'));
 
-    const localBase = `${window.location.origin}/ffmpeg`;
-    const cdnBase = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
-    const cdnMtBase = 'https://unpkg.com/@ffmpeg/core-mt@0.12.10/dist/esm';
-    const canUseMt =
-      typeof SharedArrayBuffer !== 'undefined' &&
-      typeof self !== 'undefined' &&
-      Boolean((self as unknown as {crossOriginIsolated?: boolean}).crossOriginIsolated);
-
-    let coreURL = '';
-    let wasmURL = '';
-    let workerURL = '';
-    try {
-      // Prefer multi-threaded @ffmpeg/core-mt when Cross-Origin Isolation + SharedArrayBuffer are available (3-5x faster)
-      if (canUseMt) {
-        try {
-          [coreURL, wasmURL, workerURL] = await Promise.all([
-            fetchLocalAssetAsBlobUrl(`${localBase}/ffmpeg-core-mt.js`, 'text/javascript'),
-            fetchLocalAssetAsBlobUrl(`${localBase}/ffmpeg-core-mt.wasm`, 'application/wasm'),
-            fetchLocalAssetAsBlobUrl(`${localBase}/ffmpeg-core-mt.worker.js`, 'text/javascript'),
-          ]).catch(async () => {
-            const [c, w, wk] = await Promise.all([
-              toBlobURL(`${cdnMtBase}/ffmpeg-core.js`, 'text/javascript'),
-              toBlobURL(`${cdnMtBase}/ffmpeg-core.wasm`, 'application/wasm'),
-              toBlobURL(`${cdnMtBase}/ffmpeg-core.worker.js`, 'text/javascript'),
-            ]);
-            return [c, w, wk];
-          });
-          await ffmpeg.load({coreURL, wasmURL, workerURL});
-          if (import.meta.env.DEV) console.info('[QA-DIAG] ffmpeg-mt loaded (crossOriginIsolated=true)');
-          ffmpegInstance = ffmpeg;
-          return ffmpeg;
-        } catch {
-          if (coreURL) {
-            URL.revokeObjectURL(coreURL);
-            coreURL = '';
-          }
-          if (wasmURL) {
-            URL.revokeObjectURL(wasmURL);
-            wasmURL = '';
-          }
-          if (workerURL) {
-            URL.revokeObjectURL(workerURL);
-            workerURL = '';
-          }
-        }
-      }
-
+    if (ffmpegCanUseMt()) {
+      let mtUrls: CoreUrls | null = null;
       try {
-        [coreURL, wasmURL] = await Promise.all([
-          fetchLocalAssetAsBlobUrl(`${localBase}/ffmpeg-core.js`, 'text/javascript'),
-          fetchLocalAssetAsBlobUrl(`${localBase}/ffmpeg-core.wasm`, 'application/wasm'),
-        ]);
-      } catch {
-        if (coreURL) {
-          URL.revokeObjectURL(coreURL);
-          coreURL = '';
+        mtUrls = await acquireCoreUrls(true);
+        await loadInto(ffmpeg, mtUrls);
+        ffmpegInstance = ffmpeg;
+        if (import.meta.env.DEV) console.info('[QA-DIAG] ffmpeg-mt loaded (crossOriginIsolated=true)');
+        return ffmpeg;
+      } catch (err) {
+        if (mtUrls) revokeCoreUrls(mtUrls);
+        try {
+          ffmpeg.terminate();
+        } catch {
+          /* ignore */
         }
-        if (wasmURL) {
-          URL.revokeObjectURL(wasmURL);
-          wasmURL = '';
-        }
-        coreURL = await toBlobURL(`${cdnBase}/ffmpeg-core.js`, 'text/javascript');
-        wasmURL = await toBlobURL(`${cdnBase}/ffmpeg-core.wasm`, 'application/wasm');
+        ffmpeg = new FFmpeg();
+        if (import.meta.env.DEV) console.warn('[QA-DIAG] ffmpeg-mt load failed, using single-thread:', err);
       }
+    }
 
-      await ffmpeg.load({coreURL, wasmURL});
+    let stUrls: CoreUrls | null = null;
+    try {
+      stUrls = await acquireCoreUrls(false);
+      await loadInto(ffmpeg, stUrls);
       ffmpegInstance = ffmpeg;
       return ffmpeg;
-    } finally {
-      if (coreURL) URL.revokeObjectURL(coreURL);
-      if (wasmURL) URL.revokeObjectURL(wasmURL);
-      if (workerURL) URL.revokeObjectURL(workerURL);
+    } catch (err) {
+      if (stUrls) revokeCoreUrls(stUrls);
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        ffMsg(
+          `FFmpeg çekirdeği yüklenemedi (eksik codec / ağ engeli): ${detail}. Uygulamayı yeniden kurun veya internet bağlantısını kontrol edin.`,
+          `Failed to load FFmpeg core (missing codec / network blocked): ${detail}. Reinstall the app or check your connection.`
+        )
+      );
     }
   })();
 
