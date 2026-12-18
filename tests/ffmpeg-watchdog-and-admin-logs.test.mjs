@@ -342,5 +342,28 @@ test('Native FFmpeg libexpat.so.1 linker fix, FFMPEG_NATIVE_LINK_ERR classificat
     adminSrc.includes('confirmClearErrors') && adminSrc.includes("'Evet, Sil'"),
     'AdminPanel must render in-card inline clear confirmation directly inside Error Logs card'
   );
+
+  // 4. Native FFmpeg hardware encoder (h264_mediacodec) automatic software fallback to libx264
+  assert.ok(
+    javaSrc.includes('usesHardwareVideoEncoderOrAccel') &&
+      javaSrc.includes('buildSoftwareFallbackFfmpegArgs') &&
+      javaSrc.includes('resolveFfmpegOutputFileInWorkDir'),
+    'MorphEnginesPlugin must provide HW->SW fallback arg rewriting and output file size verification'
+  );
+  const swStart = javaSrc.indexOf('private static List<String> buildSoftwareFallbackFfmpegArgs');
+  const swSlice = javaSrc.slice(swStart, swStart + 2000);
+  assert.ok(
+    swSlice.includes('"libx264"') &&
+      swSlice.includes('"veryfast"') &&
+      swSlice.includes('"23"') &&
+      swSlice.includes('"yuv420p"') &&
+      swSlice.includes('"-hwaccel"'),
+    'buildSoftwareFallbackFfmpegArgs must replace h264_mediacodec with libx264 -preset veryfast -crf 23 -pix_fmt yuv420p and strip -hwaccel'
+  );
+  assert.ok(
+    javaSrc.includes('runInternalNativeFfmpegWithProgressOnce') &&
+      javaSrc.includes('retrying with libx264 software encoder'),
+    'Both runInternalNativeFfmpegWithProgress and ffmpegRun must automatically retry with swArgs when HW encoder fails'
+  );
 });
 

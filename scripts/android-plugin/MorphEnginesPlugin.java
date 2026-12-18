@@ -849,6 +849,87 @@ public class MorphEnginesPlugin extends Plugin {
         }
     }
 
+    private static boolean usesHardwareVideoEncoderOrAccel(List<String> args) {
+        if (args == null) return false;
+        for (String a : args) {
+            if ("h264_mediacodec".equals(a) || "hevc_mediacodec".equals(a) || "-hwaccel".equals(a)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> buildSoftwareFallbackFfmpegArgs(List<String> args) {
+        List<String> out = new ArrayList<>(args.size() + 8);
+        boolean hasPixFmt = false;
+        boolean hasMaxrate = false;
+        boolean hasOverwrite = false;
+        for (String a : args) {
+            if ("-pix_fmt".equals(a)) hasPixFmt = true;
+            else if ("-maxrate".equals(a)) hasMaxrate = true;
+            else if ("-y".equals(a)) hasOverwrite = true;
+        }
+        if (!hasOverwrite) {
+            out.add("-y");
+        }
+        boolean replacedCodec = false;
+        for (int i = 0; i < args.size(); i++) {
+            String cur = args.get(i);
+            if ("-hwaccel".equals(cur) || "-hwaccel_output_format".equals(cur) || "-bf".equals(cur)
+                || "-preset".equals(cur) || "-crf".equals(cur)) {
+                if (i + 1 < args.size()) i++;
+                continue;
+            }
+            if (!hasMaxrate && "-b:v".equals(cur)) {
+                if (i + 1 < args.size()) i++;
+                continue;
+            }
+            if ("h264_mediacodec".equals(cur) || "hevc_mediacodec".equals(cur)) {
+                out.add("libx264");
+                out.add("-preset");
+                out.add("veryfast");
+                out.add("-crf");
+                out.add("23");
+                if (!hasPixFmt) {
+                    out.add("-pix_fmt");
+                    out.add("yuv420p");
+                    hasPixFmt = true;
+                }
+                replacedCodec = true;
+                continue;
+            }
+            out.add(cur);
+        }
+        if (!replacedCodec && !out.isEmpty()) {
+            int insertAt = Math.max(0, out.size() - 1);
+            out.add(insertAt, "-preset");
+            out.add(insertAt + 1, "veryfast");
+            out.add(insertAt + 2, "-crf");
+            out.add(insertAt + 3, "23");
+            if (!hasPixFmt) {
+                out.add(insertAt + 4, "-pix_fmt");
+                out.add(insertAt + 5, "yuv420p");
+            }
+        }
+        return out;
+    }
+
+    private static File resolveFfmpegOutputFileInWorkDir(File workDir, List<String> args) {
+        if (workDir == null || args == null || args.size() < 2) return null;
+        if (args.size() == 2 && "-i".equals(args.get(0))) return null;
+        String last = args.get(args.size() - 1);
+        if (last == null || last.isEmpty() || "-".equals(last) || last.startsWith("-")) return null;
+        if ("null".equals(args.get(args.size() - 2)) || "-i".equals(args.get(args.size() - 2))) return null;
+        try {
+            File canonicalWork = workDir.getCanonicalFile();
+            File candidate = new File(canonicalWork, last).getCanonicalFile();
+            if (candidate.getPath().startsWith(canonicalWork.getPath() + File.separator)) {
+                return candidate;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
     private boolean runInternalNativeFfmpeg(
         Context appCtx,
         File workDir,
@@ -859,6 +940,32 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private boolean runInternalNativeFfmpegWithProgress(
+        Context appCtx,
+        File workDir,
+        List<String> args,
+        double expectedDurSec,
+        File outputFile,
+        AtomicBoolean cancelFlag,
+        FfmpegProgressListener progressListener
+    ) throws InterruptedException {
+        boolean ok = runInternalNativeFfmpegWithProgressOnce(
+            appCtx, workDir, args, expectedDurSec, outputFile, cancelFlag, progressListener
+        );
+        if (!ok && (cancelFlag == null || !cancelFlag.get()) && usesHardwareVideoEncoderOrAccel(args)) {
+            if (outputFile != null && outputFile.exists()) {
+                try {
+                    outputFile.delete();
+                } catch (Throwable ignored) {}
+            }
+            List<String> swArgs = buildSoftwareFallbackFfmpegArgs(args);
+            ok = runInternalNativeFfmpegWithProgressOnce(
+                appCtx, workDir, swArgs, expectedDurSec, outputFile, cancelFlag, progressListener
+            );
+        }
+        return ok;
+    }
+
+    private boolean runInternalNativeFfmpegWithProgressOnce(
         Context appCtx,
         File workDir,
         List<String> args,
@@ -10850,90 +10957,108 @@ public class MorphEnginesPlugin extends Plugin {
                 }
                 if (!workDir.exists()) workDir.mkdirs();
 
-                List<String> cmd = new ArrayList<>(argList.size() + 2);
-                cmd.add(bin.getAbsolutePath());
-                if (!argList.contains("-nostdin")) {
-                    cmd.add("-nostdin");
-                }
-                cmd.addAll(argList);
+                List<String> currentArgs = argList;
+                int finalRc = 1;
+                String finalTail = "";
+                File expectedOutFile = resolveFfmpegOutputFileInWorkDir(workDir, argList);
 
-                ProcessBuilder pb = new ProcessBuilder(cmd);
-                pb.directory(workDir);
-                pb.redirectErrorStream(true);
-
-                Map<String, String> env = pb.environment();
-                String ldPath = buildNativeFfmpegLdLibraryPath(appCtx, env.get("LD_LIBRARY_PATH"));
-                if (!ldPath.isEmpty()) {
-                    env.put("LD_LIBRARY_PATH", ldPath);
-                }
-
-                if (cancelledFfmpegIds.contains(jobId)) {
-                    call.reject("Cancelled");
-                    return;
-                }
-                proc = pb.start();
-                activeFfmpegProcs.put(jobId, proc);
-                if (cancelledFfmpegIds.contains(jobId)) {
-                    try {
-                        proc.destroyForcibly();
-                    } catch (Throwable ignored) {
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    if (cancelledFfmpegIds.contains(jobId)) {
+                        call.reject("Cancelled");
+                        return;
                     }
-                    call.reject("Cancelled");
-                    return;
-                }
+                    List<String> cmd = new ArrayList<>(currentArgs.size() + 2);
+                    cmd.add(bin.getAbsolutePath());
+                    if (!currentArgs.contains("-nostdin")) {
+                        cmd.add("-nostdin");
+                    }
+                    cmd.addAll(currentArgs);
 
-                List<String> logTail = new ArrayList<>();
-                StringBuilder lineBuf = new StringBuilder();
-                double totalDurationSec = 0.0;
-                Pattern durPat = Pattern.compile("Duration:\\s*(\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)");
-                Pattern timePat = Pattern.compile("time=(\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)");
-                try (java.io.InputStreamReader isr = new java.io.InputStreamReader(
-                    proc.getInputStream(), StandardCharsets.UTF_8
-                )) {
-                    int ch;
-                    while ((ch = isr.read()) != -1) {
-                        if (ch == '\r' || ch == '\n') {
-                            if (lineBuf.length() > 0) {
-                                String line = lineBuf.toString();
-                                lineBuf.setLength(0);
-                                if (!line.trim().isEmpty()) {
+                    ProcessBuilder pb = new ProcessBuilder(cmd);
+                    pb.directory(workDir);
+                    pb.redirectErrorStream(true);
+
+                    Map<String, String> env = pb.environment();
+                    String ldPath = buildNativeFfmpegLdLibraryPath(appCtx, env.get("LD_LIBRARY_PATH"));
+                    if (!ldPath.isEmpty()) {
+                        env.put("LD_LIBRARY_PATH", ldPath);
+                    }
+
+                    proc = pb.start();
+                    activeFfmpegProcs.put(jobId, proc);
+                    if (cancelledFfmpegIds.contains(jobId)) {
+                        try {
+                            proc.destroyForcibly();
+                        } catch (Throwable ignored) {
+                        }
+                        call.reject("Cancelled");
+                        return;
+                    }
+
+                    List<String> logTail = new ArrayList<>();
+                    StringBuilder lineBuf = new StringBuilder();
+                    double totalDurationSec = 0.0;
+                    Pattern durPat = Pattern.compile("Duration:\\s*(\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)");
+                    Pattern timePat = Pattern.compile("time=(\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)");
+                    try (java.io.InputStreamReader isr = new java.io.InputStreamReader(
+                        proc.getInputStream(), StandardCharsets.UTF_8
+                    )) {
+                        int ch;
+                        while ((ch = isr.read()) != -1) {
+                            if (ch == '\r' || ch == '\n') {
+                                if (lineBuf.length() > 0) {
+                                    String line = lineBuf.toString();
+                                    lineBuf.setLength(0);
+                                    if (!line.trim().isEmpty()) {
+                                        if (logTail.size() >= 60) logTail.remove(0);
+                                        logTail.add(line);
+                                        JSObject ev = new JSObject();
+                                        ev.put("jobId", jobId);
+                                        ev.put("line", line);
+                                        notifyListeners("ffmpegProgress", ev);
+                                        if (manageFgNotifHere) {
+                                            Matcher dm = durPat.matcher(line);
+                                            if (dm.find()) {
+                                                double d = parseFfmpegClockSec(dm.group(1));
+                                                if (d > totalDurationSec) totalDurationSec = d;
+                                            }
+                                            Matcher tm = timePat.matcher(line);
+                                            if (tm.find()) {
+                                                double curSec = parseFfmpegClockSec(tm.group(1));
+                                                int pct = totalDurationSec > 0.1
+                                                    ? Math.max(1, Math.min(99, (int) Math.round((curSec / totalDurationSec) * 100.0)))
+                                                    : -1;
+                                                updateDownloadServiceProgressSafe(
+                                                    appCtx,
+                                                    "Video kodlanıyor…",
+                                                    pct,
+                                                    0L,
+                                                    0,
+                                                    "Morph Video İşleniyor",
+                                                    null,
+                                                    null
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                lineBuf.append((char) ch);
+                                if (lineBuf.length() >= 2048) {
+                                    String line = lineBuf.toString();
+                                    lineBuf.setLength(0);
                                     if (logTail.size() >= 60) logTail.remove(0);
                                     logTail.add(line);
                                     JSObject ev = new JSObject();
                                     ev.put("jobId", jobId);
                                     ev.put("line", line);
                                     notifyListeners("ffmpegProgress", ev);
-                                    if (manageFgNotifHere) {
-                                        Matcher dm = durPat.matcher(line);
-                                        if (dm.find()) {
-                                            double d = parseFfmpegClockSec(dm.group(1));
-                                            if (d > totalDurationSec) totalDurationSec = d;
-                                        }
-                                        Matcher tm = timePat.matcher(line);
-                                        if (tm.find()) {
-                                            double curSec = parseFfmpegClockSec(tm.group(1));
-                                            int pct = totalDurationSec > 0.1
-                                                ? Math.max(1, Math.min(99, (int) Math.round((curSec / totalDurationSec) * 100.0)))
-                                                : -1;
-                                            updateDownloadServiceProgressSafe(
-                                                appCtx,
-                                                "Video kodlanıyor…",
-                                                pct,
-                                                0L,
-                                                0,
-                                                "Morph Video İşleniyor",
-                                                null,
-                                                null
-                                            );
-                                        }
-                                    }
                                 }
                             }
-                        } else {
-                            lineBuf.append((char) ch);
-                            if (lineBuf.length() >= 2048) {
-                                String line = lineBuf.toString();
-                                lineBuf.setLength(0);
+                        }
+                        if (lineBuf.length() > 0) {
+                            String line = lineBuf.toString();
+                            if (!line.trim().isEmpty()) {
                                 if (logTail.size() >= 60) logTail.remove(0);
                                 logTail.add(line);
                                 JSObject ev = new JSObject();
@@ -10943,30 +11068,52 @@ public class MorphEnginesPlugin extends Plugin {
                             }
                         }
                     }
-                    if (lineBuf.length() > 0) {
-                        String line = lineBuf.toString();
-                        if (!line.trim().isEmpty()) {
-                            if (logTail.size() >= 60) logTail.remove(0);
-                            logTail.add(line);
-                            JSObject ev = new JSObject();
-                            ev.put("jobId", jobId);
-                            ev.put("line", line);
-                            notifyListeners("ffmpegProgress", ev);
+                    int rc = proc.waitFor();
+                    try {
+                        proc.destroy();
+                    } catch (Throwable ignored) {}
+                    proc = null;
+
+                    if (cancelledFfmpegIds.contains(jobId)) {
+                        call.reject("Cancelled");
+                        return;
+                    }
+                    String joinedTail = TextUtils.join("\n", logTail);
+                    if (rc != 0 && isNativeLinkerFailureText(joinedTail)) {
+                        verifiedNativeFfmpegPath = null;
+                    }
+                    boolean emptyOut = rc == 0 && expectedOutFile != null && (!expectedOutFile.exists() || expectedOutFile.length() == 0L);
+                    if (emptyOut) {
+                        rc = 1;
+                        if (joinedTail.isEmpty()) {
+                            joinedTail = "Native FFmpeg produced empty 0-byte output file";
                         }
                     }
+                    finalRc = rc;
+                    finalTail = joinedTail;
+
+                    if (rc == 0) {
+                        break;
+                    }
+                    if (attempt == 0 && !isNativeLinkerFailureText(joinedTail) && usesHardwareVideoEncoderOrAccel(currentArgs)) {
+                        if (expectedOutFile != null && expectedOutFile.exists()) {
+                            try {
+                                expectedOutFile.delete();
+                            } catch (Throwable ignored) {}
+                        }
+                        currentArgs = buildSoftwareFallbackFfmpegArgs(currentArgs);
+                        JSObject retryEv = new JSObject();
+                        retryEv.put("jobId", jobId);
+                        retryEv.put("line", "[Morph] Hardware encoder failed (rc=" + rc + "), retrying with libx264 software encoder...");
+                        notifyListeners("ffmpegProgress", retryEv);
+                        continue;
+                    }
+                    break;
                 }
-                int rc = proc.waitFor();
-                if (cancelledFfmpegIds.contains(jobId)) {
-                    call.reject("Cancelled");
-                    return;
-                }
-                String joinedTail = TextUtils.join("\n", logTail);
-                if (rc != 0 && isNativeLinkerFailureText(joinedTail)) {
-                    verifiedNativeFfmpegPath = null;
-                }
+
                 JSObject ret = new JSObject();
-                ret.put("rc", rc);
-                ret.put("logTail", joinedTail);
+                ret.put("rc", finalRc);
+                ret.put("logTail", finalTail);
                 call.resolve(ret);
             } catch (InterruptedException ie) {
                 call.reject("Cancelled", ie);
