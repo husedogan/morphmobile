@@ -467,7 +467,18 @@ export function hasNativeFfmpeg(): boolean {
   return Boolean(getNativeFfmpegPlugin());
 }
 
-export async function probeNativeFfmpegAvailable(): Promise<{available: boolean; binaryPath: string}> {
+export function isNativeFfmpegLinkerErrorText(text?: string | null): boolean {
+  if (!text) return false;
+  return /cannot link executable|dlopen failed|cannot locate symbol|library\s+["']?[^"'\s]+\.so(?:\.\d+)*["']?\s+not found|libexpat\.so|undefined symbol/i.test(
+    text
+  );
+}
+
+export async function probeNativeFfmpegAvailable(): Promise<{
+  available: boolean;
+  binaryPath: string;
+  error?: string;
+}> {
   const plugin = getNativeFfmpegPlugin();
   if (!plugin || typeof plugin.getNativeFfmpegStatus !== 'function') {
     cachedNativeFfmpegProbe = false;
@@ -477,10 +488,19 @@ export async function probeNativeFfmpegAvailable(): Promise<{available: boolean;
     const res = await plugin.getNativeFfmpegStatus();
     const ok = Boolean(res?.available);
     cachedNativeFfmpegProbe = ok;
-    return {available: ok, binaryPath: res?.binaryPath || ''};
-  } catch {
+    const errText =
+      res && typeof (res as {error?: unknown}).error === 'string'
+        ? ((res as {error?: string}).error || '').trim()
+        : '';
+    return {
+      available: ok,
+      binaryPath: res?.binaryPath || '',
+      ...(errText ? {error: errText} : {}),
+    };
+  } catch (err) {
     cachedNativeFfmpegProbe = false;
-    return {available: false, binaryPath: ''};
+    const errText = err instanceof Error ? err.message : String(err ?? '');
+    return {available: false, binaryPath: '', ...(errText ? {error: errText} : {})};
   }
 }
 
@@ -491,6 +511,7 @@ export class NativeFfmpegError extends Error {
   command: string;
   engine: 'native' = 'native';
   isBinaryMissing: boolean;
+  isLinkerError: boolean;
 
   constructor(
     message: string,
@@ -500,6 +521,7 @@ export class NativeFfmpegError extends Error {
       logTail?: string[];
       command?: string;
       isBinaryMissing?: boolean;
+      isLinkerError?: boolean;
     }
   ) {
     super(message);
@@ -509,6 +531,7 @@ export class NativeFfmpegError extends Error {
     this.logTail = opts.logTail ?? [];
     this.command = opts.command ?? '';
     this.isBinaryMissing = Boolean(opts.isBinaryMissing);
+    this.isLinkerError = Boolean(opts.isLinkerError);
   }
 }
 
@@ -596,7 +619,9 @@ export async function runNativeFfmpeg(options: {
       if (options.signal?.aborted || msg === 'Cancelled') {
         throw new Error('Cancelled');
       }
+      const isLinkerError = isNativeFfmpegLinkerErrorText(msg);
       const missing =
+        isLinkerError ||
         /enoent|not found|no such file|cannot run program|binary|unavailable|permission denied/i.test(
           msg
         );
@@ -604,10 +629,15 @@ export async function runNativeFfmpeg(options: {
         cachedNativeFfmpegProbe = false;
       }
       throw new NativeFfmpegError(msg || 'Native FFmpeg execution error', {
-        code: missing ? 'NATIVE_FFMPEG_UNAVAILABLE' : 'NATIVE_FFMPEG_EXEC_ERR',
+        code: isLinkerError
+          ? 'FFMPEG_NATIVE_LINK_ERR'
+          : missing
+            ? 'NATIVE_FFMPEG_UNAVAILABLE'
+            : 'NATIVE_FFMPEG_EXEC_ERR',
         logTail: collectedLines,
         command: cmdSummary,
         isBinaryMissing: missing,
+        isLinkerError,
       });
     }
     if (options.signal?.aborted) throw new Error('Cancelled');
@@ -618,7 +648,9 @@ export async function runNativeFfmpeg(options: {
         .map((s) => s.trim())
         .filter(Boolean)
         .slice(-40);
+      const isLinkerError = isNativeFfmpegLinkerErrorText(tail);
       const isBinaryMissing =
+        isLinkerError ||
         res?.rc === 127 ||
         res?.rc === 126 ||
         /enoent|not found|no such file|cannot run program|binary.*missing|ffmpeg.*missing/i.test(
@@ -632,11 +664,16 @@ export async function runNativeFfmpeg(options: {
           ? `Native FFmpeg rc=${res?.rc}: ${tail.slice(-300)}`
           : `Native FFmpeg failed (rc=${res?.rc})`,
         {
-          code: isBinaryMissing ? 'NATIVE_FFMPEG_UNAVAILABLE' : `NATIVE_FFMPEG_RC_${res?.rc ?? 'ERR'}`,
+          code: isLinkerError
+            ? 'FFMPEG_NATIVE_LINK_ERR'
+            : isBinaryMissing
+              ? 'NATIVE_FFMPEG_UNAVAILABLE'
+              : `NATIVE_FFMPEG_RC_${res?.rc ?? 'ERR'}`,
           rc: res?.rc,
           logTail: tailLines,
           command: cmdSummary,
           isBinaryMissing,
+          isLinkerError,
         }
       );
     }

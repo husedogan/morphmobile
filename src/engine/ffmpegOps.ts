@@ -3,7 +3,14 @@ import {fetchFile, toBlobURL} from '@ffmpeg/util';
 import {PickedFile, mimeFromExt} from '../data/models';
 import {getAudioClipBlob} from './audioEngine';
 import {PRIMARY_MEDIA_ID, getMediaAssetBlob} from './mediaLibraryEngine';
-import {NativeFfmpegError, hasNativeFfmpeg, isNativeApp, runNativeFfmpeg} from './nativeBridge';
+import {
+  NativeFfmpegError,
+  hasNativeFfmpeg,
+  isNativeApp,
+  isNativeFfmpegLinkerErrorText,
+  probeNativeFfmpegAvailable,
+  runNativeFfmpeg,
+} from './nativeBridge';
 import {extractErrorDiagnostics, recordAdminError} from './adminErrorLog';
 import {
   ClipAnimComboPreset,
@@ -145,6 +152,7 @@ export function classifyFfmpegFailureCode(
   const combined = `${logs.slice(-30).join('\n')}\n${message || ''}`;
   if (/stall.*timeout|timed out.*stall|etimedout/i.test(combined)) return 'FFMPEG_STALL_TIMEOUT';
   if (/zaman aşımına|timed out/i.test(combined)) return 'FFMPEG_TIMEOUT';
+  if (isNativeFfmpegLinkerErrorText(combined)) return 'FFMPEG_NATIVE_LINK_ERR';
   if (/out of memory|cannot allocate memory|memory access out of bounds|abort\(/i.test(combined)) {
     return 'FFMPEG_OOM';
   }
@@ -203,6 +211,8 @@ function createNativeStudioFfmpegAdapter(
       }
     });
   };
+
+  let nativeUnavailableForSession = false;
 
   return {
     loaded: true,
@@ -349,6 +359,13 @@ function createNativeStudioFfmpegAdapter(
                 stagedWasmFiles.push(outName);
                 return 0;
               }
+              lastExecError = {
+                code: 'FFMPEG_EMPTY_OUTPUT',
+                rc: 1,
+                message: `WASM fallback produced empty output: ${outName}`,
+                logTail: wasmLogs.slice(-24),
+                command: cmdSummary,
+              };
               return 1;
             }
             if (rcWasm !== 0) {
@@ -384,9 +401,30 @@ function createNativeStudioFfmpegAdapter(
           }
           const wMsg = wasmErr instanceof Error ? wasmErr.message : String(wasmErr ?? '');
           if (wMsg) emitLog(`[WASM Fallback Error] ${wMsg}`);
+          lastExecError = {
+            code: classifyFfmpegFailureCode(wMsg ? [wMsg] : [], wMsg, 1),
+            rc: 1,
+            message: wMsg || 'WASM fallback failed',
+            command: cmdSummary,
+          };
           return 1;
         }
       };
+
+      if (nativeUnavailableForSession || !hasNativeFfmpeg()) {
+        if (!isProbeOnly && !args.includes('h264_mediacodec')) {
+          return await runWasmFallback();
+        }
+        if (args.includes('h264_mediacodec')) {
+          lastExecError = {
+            code: 'FFMPEG_NATIVE_LINK_ERR',
+            rc: 1,
+            message: 'Native FFmpeg unavailable — routing encode to local WASM engine',
+            command: cmdSummary,
+          };
+          return 1;
+        }
+      }
 
       const linkedCtrl = new AbortController();
       const onParentAbort = () => linkedCtrl.abort();
@@ -449,13 +487,41 @@ function createNativeStudioFfmpegAdapter(
         } else if (msg) {
           emitLog(msg);
         }
-        // Probe-only `-i file` exits non-zero by design after printing stream info to stderr
-        if (isProbeOnly) return 0;
 
         const tailLines = nativeErr?.logTail ?? (msg ? [msg] : []);
-        const classifiedCode = nativeErr?.isBinaryMissing
-          ? 'NATIVE_FFMPEG_UNAVAILABLE'
-          : classifyFfmpegFailureCode(tailLines, msg, nativeErr?.rc);
+        const tailJoined = tailLines.join('\n');
+        const isLinkerError =
+          Boolean(nativeErr?.isLinkerError) ||
+          isNativeFfmpegLinkerErrorText(`${msg}\n${tailJoined}`);
+
+        if (isLinkerError || nativeErr?.isBinaryMissing) {
+          nativeUnavailableForSession = true;
+        }
+
+        // Probe-only `-i file` exits non-zero by design after printing stream info to stderr
+        // (unless the binary itself failed to link/launch, in which case probe has no stream info)
+        if (isProbeOnly) {
+          if (isLinkerError) {
+            recordAdminError({
+              level: 'warn',
+              source: 'native',
+              code: 'FFMPEG_NATIVE_LINK_ERR',
+              engine: 'native',
+              stage: 'probe',
+              rc: nativeErr?.rc ?? 1,
+              message: msg || 'Native FFmpeg dynamic linker error during probe',
+              command: cmdSummary,
+              logTail: tailLines.slice(-16),
+            });
+          }
+          return 0;
+        }
+
+        const classifiedCode = isLinkerError
+          ? 'FFMPEG_NATIVE_LINK_ERR'
+          : nativeErr?.isBinaryMissing
+            ? 'NATIVE_FFMPEG_UNAVAILABLE'
+            : classifyFfmpegFailureCode(tailLines, msg, nativeErr?.rc);
         lastExecError = {
           code: classifiedCode,
           rc: nativeErr?.rc ?? 1,
@@ -464,18 +530,31 @@ function createNativeStudioFfmpegAdapter(
           command: cmdSummary,
         };
 
-        // Never drop into WebView WASM when h264_mediacodec failed (let caller try native libx264),
-        // or when failure is deterministic (OOM, disk full, invalid filter syntax, corrupt media).
+        // Never drop into WebView WASM when h264_mediacodec failed (let caller try libx264,
+        // or skip directly to WASM if classifiedCode is FFMPEG_NATIVE_LINK_ERR / NATIVE_FFMPEG_UNAVAILABLE).
         if (args.includes('h264_mediacodec')) {
           return nativeErr?.rc || 1;
         }
-        const tailJoined = tailLines.join('\n');
         const canRecoverViaWasm =
+          isLinkerError ||
           Boolean(nativeErr?.isBinaryMissing) ||
           /unknown encoder|unknown decoder|decoder .* not found|encoder .* not found|no such filter|protocol not found/i.test(
             `${msg}\n${tailJoined}`
           );
         if (canRecoverViaWasm) {
+          if (isLinkerError) {
+            recordAdminError({
+              level: 'warn',
+              source: 'native',
+              code: 'FFMPEG_NATIVE_LINK_ERR',
+              engine: 'native',
+              stage: 'native_to_wasm_fallback',
+              rc: nativeErr?.rc ?? 1,
+              message: msg || 'Native FFmpeg dynamic linker error — falling back to WASM',
+              command: cmdSummary,
+              logTail: tailLines.slice(-16),
+            });
+          }
           return await runWasmFallback();
         }
         return nativeErr?.rc || 1;
@@ -992,7 +1071,11 @@ async function execSingle(
       const nErr = nativeErr instanceof NativeFfmpegError ? nativeErr : null;
       const combinedTail = nErr?.logTail?.length ? nErr.logTail : nativeLines;
       const errMsg = nativeErr instanceof Error ? nativeErr.message : String(nativeErr ?? '');
+      const isLinkerErr =
+        Boolean(nErr?.isLinkerError) ||
+        isNativeFfmpegLinkerErrorText(`${errMsg}\n${combinedTail.join('\n')}`);
       const canFallbackWasm =
+        isLinkerErr ||
         Boolean(nErr?.isBinaryMissing) ||
         /unknown encoder|unknown decoder|decoder .* not found|encoder .* not found|no such filter|protocol not found/i.test(
           `${errMsg}\n${combinedTail.join('\n')}`
@@ -1019,6 +1102,19 @@ async function execSingle(
           command: cmdSummary,
           logTail: combinedTail.slice(-24),
           recordedInAdminLog: true,
+        });
+      }
+      if (isLinkerErr) {
+        recordAdminError({
+          level: 'warn',
+          source: 'native',
+          code: 'FFMPEG_NATIVE_LINK_ERR',
+          engine: 'native',
+          stage: 'execSingle:native_to_wasm_fallback',
+          rc: nErr?.rc ?? 1,
+          message: errMsg || 'Native FFmpeg dynamic linker error — falling back to WASM',
+          command: cmdSummary,
+          logTail: combinedTail.slice(-16),
         });
       }
       if (import.meta.env.DEV) console.warn('[QA-DIAG] native ffmpeg fallback to WASM:', nativeErr);
@@ -3158,8 +3254,27 @@ async function runLocalFfmpegToolInternal(
     }
 
     // [Roadmap Stage 1 #1] Prefer native multi-core Android FFmpeg when running inside Capacitor Android;
-    // removes the artificial 350 MB WASM ceiling on Android while falling back seamlessly to WASM on Web.
-    const useNativeStudio = isNativeApp() && hasNativeFfmpeg();
+    // verify binary link health via probeNativeFfmpegAvailable so linker issues (e.g. missing libexpat.so.1)
+    // immediately route to local multi-threaded WASM instead of failing mid-export.
+    let useNativeStudio = isNativeApp() && hasNativeFfmpeg();
+    if (useNativeStudio) {
+      const probe = await probeNativeFfmpegAvailable();
+      if (!probe.available) {
+        useNativeStudio = false;
+        if (probe.error) {
+          recordAdminError({
+            level: 'warn',
+            source: 'native',
+            code: isNativeFfmpegLinkerErrorText(probe.error)
+              ? 'FFMPEG_NATIVE_LINK_ERR'
+              : 'NATIVE_FFMPEG_UNAVAILABLE',
+            engine: 'native',
+            stage: 'video_studio:probe',
+            message: probe.error,
+          });
+        }
+      }
+    }
     const ffmpeg: StudioFfmpegLike = useNativeStudio
       ? createNativeStudioFfmpegAdapter(signal, ensureWasmFfmpeg)
       : await ensureWasmFfmpeg();
@@ -3254,14 +3369,28 @@ async function runLocalFfmpegToolInternal(
             if (signal?.aborted) throw new Error('Cancelled');
             if (rcHw === 0) return 0;
             const hwMeta = ffmpeg.getLastExecError?.();
+            const isNativeLinkFailure =
+              hwMeta?.code === 'FFMPEG_NATIVE_LINK_ERR' ||
+              hwMeta?.code === 'NATIVE_FFMPEG_UNAVAILABLE' ||
+              isNativeFfmpegLinkerErrorText(
+                `${hwMeta?.message || ''}\n${(hwMeta?.logTail || studioStageLogs.slice(-16)).join('\n')}`
+              );
             recordAdminError({
               level: 'warn',
-              source: 'video_studio',
-              code: 'HW_CODEC_FALLBACK',
+              source: isNativeLinkFailure ? 'native' : 'video_studio',
+              code: isNativeLinkFailure
+                ? hwMeta?.code === 'NATIVE_FFMPEG_UNAVAILABLE'
+                  ? 'NATIVE_FFMPEG_UNAVAILABLE'
+                  : 'FFMPEG_NATIVE_LINK_ERR'
+                : 'HW_CODEC_FALLBACK',
               engine: 'native',
               stage: `${stage}:hw_mediacodec`,
               rc: rcHw,
-              message: hwMeta?.message || `h264_mediacodec failed (rc=${rcHw}), falling back to libx264`,
+              message:
+                hwMeta?.message ||
+                (isNativeLinkFailure
+                  ? `Native FFmpeg dynamic linker error (rc=${rcHw}), falling back to WASM`
+                  : `h264_mediacodec failed (rc=${rcHw}), falling back to libx264`),
               command: lastStudioCommand,
               logTail: hwMeta?.logTail || studioStageLogs.slice(-16),
             });
@@ -3270,13 +3399,18 @@ async function runLocalFfmpegToolInternal(
               throw new Error('Cancelled');
             }
             const hwMsg = hwErr instanceof Error ? hwErr.message : String(hwErr ?? 'HW codec stall');
+            const isNativeLinkFailure = isNativeFfmpegLinkerErrorText(
+              `${hwMsg}\n${studioStageLogs.slice(-16).join('\n')}`
+            );
             recordAdminError({
               level: 'warn',
-              source: 'video_studio',
-              code: 'HW_CODEC_FALLBACK',
+              source: isNativeLinkFailure ? 'native' : 'video_studio',
+              code: isNativeLinkFailure ? 'FFMPEG_NATIVE_LINK_ERR' : 'HW_CODEC_FALLBACK',
               engine: 'native',
               stage: `${stage}:hw_mediacodec`,
-              message: `h264_mediacodec fallback to libx264: ${hwMsg}`,
+              message: isNativeLinkFailure
+                ? `Native FFmpeg dynamic linker error: ${hwMsg}`
+                : `h264_mediacodec fallback to libx264: ${hwMsg}`,
               command: lastStudioCommand,
               logTail: studioStageLogs.slice(-16),
             });

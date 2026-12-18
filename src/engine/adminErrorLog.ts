@@ -126,6 +126,7 @@ export function clearAdminErrorLogs(): void {
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem('morph.logs');
     } catch {
       // Ignore storage error
     }
@@ -209,7 +210,13 @@ export function extractErrorDiagnostics(err: unknown): {
 
     let derivedCode = rawCode;
     if (!derivedCode) {
-      if (/zaman aşımına|timed out/i.test(rawMsg)) derivedCode = 'FFMPEG_TIMEOUT';
+      if (
+        /cannot link executable|dlopen failed|cannot locate symbol|library\s+["']?[^"'\s]+\.so(?:\.\d+)*["']?\s+not found|libexpat\.so/i.test(
+          rawMsg
+        )
+      ) {
+        derivedCode = 'FFMPEG_NATIVE_LINK_ERR';
+      } else if (/zaman aşımına|timed out/i.test(rawMsg)) derivedCode = 'FFMPEG_TIMEOUT';
       else if (/out of memory|bellek sınır/i.test(rawMsg)) derivedCode = 'FFMPEG_OOM';
       else if (/boş \(0 bayt\)|empty output/i.test(rawMsg)) derivedCode = 'FFMPEG_EMPTY_OUTPUT';
       else if (typeof rc === 'number') derivedCode = `ERR_RC_${rc}`;
@@ -220,7 +227,11 @@ export function extractErrorDiagnostics(err: unknown): {
   }
   const msg = typeof err === 'string' && err.trim() ? err : 'Unknown error';
   return {
-    code: /zaman aşımına|timed out/i.test(msg) ? 'FFMPEG_TIMEOUT' : 'ERR_PROCESS',
+    code: /cannot link executable|dlopen failed|libexpat\.so/i.test(msg)
+      ? 'FFMPEG_NATIVE_LINK_ERR'
+      : /zaman aşımına|timed out/i.test(msg)
+        ? 'FFMPEG_TIMEOUT'
+        : 'ERR_PROCESS',
     message: msg,
   };
 }
@@ -248,6 +259,151 @@ export function formatAdminErrorLogsReport(entries?: AdminErrorLogEntry[]): stri
   const list = entries ?? getAdminErrorLogs();
   if (list.length === 0) return 'Morph Admin Error Log: 0 entries';
   return list.map((entry) => formatAdminErrorEntryText(entry)).join('\n----------------------------------------\n');
+}
+
+export function buildAdminErrorLogsFilename(ext: 'txt' | 'json', now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = [
+    now.getFullYear(),
+    pad(now.getMonth() + 1),
+    pad(now.getDate()),
+    pad(now.getHours()),
+    pad(now.getMinutes()),
+    pad(now.getSeconds()),
+  ].join('-');
+  return `morph-logs-${stamp}.${ext}`;
+}
+
+export function formatAdminErrorLogsJson(entries?: AdminErrorLogEntry[]): string {
+  const list = entries ?? getAdminErrorLogs();
+  return JSON.stringify(
+    {
+      app: 'MorphMobile',
+      exportedAt: new Date().toISOString(),
+      count: list.length,
+      entries: list,
+    },
+    null,
+    2
+  );
+}
+
+function triggerWebTextDownload(content: string, filename: string, mimeType: string): boolean {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof Blob === 'undefined') {
+    return false;
+  }
+  try {
+    const blob = new Blob([content], {type: mimeType});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore revoke failure
+      }
+    }, 1500);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function downloadAdminErrorLogsFile(
+  format: 'txt' | 'json',
+  entries?: AdminErrorLogEntry[]
+): Promise<{ok: boolean; filename: string; method: 'native_save' | 'web_download' | 'failed'}> {
+  const list = entries ?? getAdminErrorLogs();
+  const filename = buildAdminErrorLogsFilename(format);
+  const content = format === 'json' ? formatAdminErrorLogsJson(list) : formatAdminErrorLogsReport(list);
+  const mimeType = format === 'json' ? 'application/json;charset=utf-8' : 'text/plain;charset=utf-8';
+
+  try {
+    const {Capacitor} = await import('@capacitor/core');
+    if (Capacitor.isNativePlatform()) {
+      const {saveOrDownloadBlob} = await import('./nativeBridge');
+      const blob = new Blob([content], {type: mimeType});
+      await saveOrDownloadBlob(blob, filename);
+      return {ok: true, filename, method: 'native_save'};
+    }
+  } catch {
+    // Fall through to web download
+  }
+
+  const ok = triggerWebTextDownload(content, filename, mimeType);
+  return {ok, filename, method: ok ? 'web_download' : 'failed'};
+}
+
+export async function shareAdminErrorLogsFile(
+  format: 'txt' | 'json' = 'txt',
+  entries?: AdminErrorLogEntry[]
+): Promise<{ok: boolean; filename: string; method: 'capacitor_share' | 'web_share' | 'download' | 'cancelled' | 'failed'}> {
+  const list = entries ?? getAdminErrorLogs();
+  const filename = buildAdminErrorLogsFilename(format);
+  const content = format === 'json' ? formatAdminErrorLogsJson(list) : formatAdminErrorLogsReport(list);
+  const mimeType = format === 'json' ? 'application/json;charset=utf-8' : 'text/plain;charset=utf-8';
+
+  try {
+    const {Capacitor} = await import('@capacitor/core');
+    if (Capacitor.isNativePlatform()) {
+      const [{Filesystem, Directory, Encoding}, {Share}] = await Promise.all([
+        import('@capacitor/filesystem'),
+        import('@capacitor/share'),
+      ]);
+      await Filesystem.writeFile({
+        path: filename,
+        data: content,
+        directory: Directory.Cache,
+        encoding: Encoding.UTF8,
+      });
+      const uriRes = await Filesystem.getUri({
+        path: filename,
+        directory: Directory.Cache,
+      });
+      await Share.share({
+        title: 'Morph Hata Kayıtları',
+        text: `Morph Hata Kayıtları (${list.length})`,
+        url: uriRes.uri,
+        files: [uriRes.uri],
+        dialogTitle: 'Hata Kayıtlarını Paylaş',
+      });
+      return {ok: true, filename, method: 'capacitor_share'};
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err ?? '');
+    if (/cancel|abort/i.test(msg)) {
+      return {ok: false, filename, method: 'cancelled'};
+    }
+    // Fall through to web share / download
+  }
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File !== 'undefined') {
+    try {
+      const file = new File([content], filename, {type: mimeType});
+      if (!navigator.canShare || navigator.canShare({files: [file]})) {
+        await navigator.share({
+          title: 'Morph Hata Kayıtları',
+          text: `Morph Hata Kayıtları (${list.length})`,
+          files: [file],
+        });
+        return {ok: true, filename, method: 'web_share'};
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if (/cancel|abort/i.test(msg)) {
+        return {ok: false, filename, method: 'cancelled'};
+      }
+    }
+  }
+
+  const dl = await downloadAdminErrorLogsFile(format, list);
+  return {ok: dl.ok, filename: dl.filename, method: dl.ok ? 'download' : 'failed'};
 }
 
 export function installGlobalAdminErrorListeners(): void {

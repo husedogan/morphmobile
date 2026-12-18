@@ -19,6 +19,8 @@ const {
   extractErrorDiagnostics,
   formatAdminErrorEntryText,
   formatAdminErrorLogsReport,
+  buildAdminErrorLogsFilename,
+  formatAdminErrorLogsJson,
 } = await tsImport('../src/engine/adminErrorLog.ts', import.meta.url);
 
 function withMockWindow(fn) {
@@ -274,3 +276,71 @@ test('Video Editor layout sizing (6px default padding, 0-24px range, equal Play 
   assert.ok(ffSrc.includes("'-bf', '0'") && ffSrc.includes('stallTimeoutMs: 45_000'), 'MediaCodec HW encode must include -bf 0 and 45s warmup probe');
   assert.ok(editorSrc.includes('renderCroppedTextClipPng') && editorSrc.includes('NATIVE_FFMPEG_OUT_ANIMS'), 'VideoEditor must use tight cropped text PNGs and native out/loop expressions');
 });
+
+test('Native FFmpeg libexpat.so.1 linker fix, FFMPEG_NATIVE_LINK_ERR classification, and AdminPanel clear/export UX', async () => {
+  const javaSrc = read('scripts/android-plugin/MorphEnginesPlugin.java');
+  const bridgeSrc = read('src/engine/nativeBridge.ts');
+  const ffSrc = read('src/engine/ffmpegOps.ts');
+  const adminSrc = read('src/components/AdminPanel.tsx');
+
+  // 1. Android native plugin initializes both YoutubeDL (python/usr/lib -> libexpat.so.1) & FFmpeg and probes linking
+  assert.ok(javaSrc.includes('buildNativeFfmpegLdLibraryPath'), 'MorphEnginesPlugin must use unified LD_LIBRARY_PATH builder');
+  assert.ok(javaSrc.includes('probeNativeFfmpegBinaryError'), 'MorphEnginesPlugin must verify native FFmpeg with -version probe');
+  const ensureStart = javaSrc.indexOf('private synchronized File ensureNativeFfmpegReady');
+  const ensureSlice = javaSrc.slice(ensureStart, ensureStart + 2500);
+  assert.ok(
+    ensureSlice.includes('YoutubeDL.getInstance().init(appCtx)') &&
+      ensureSlice.includes('FFmpeg.getInstance().init(appCtx)'),
+    'ensureNativeFfmpegReady must initialize both YoutubeDL and FFmpeg packages so libexpat.so.1 is unpacked'
+  );
+
+  // 2. Linker error classification across nativeBridge, ffmpegOps, and adminErrorLog
+  const {isNativeFfmpegLinkerErrorText} = await tsImport('../src/engine/nativeBridge.ts', import.meta.url);
+  const sampleLinkerErr =
+    'CANNOT LINK EXECUTABLE "/data/app/lib/arm64/libffmpeg.so": library "libexpat.so.1" not found';
+  assert.equal(isNativeFfmpegLinkerErrorText(sampleLinkerErr), true);
+  assert.equal(isNativeFfmpegLinkerErrorText('ffmpeg normal progress frame=10'), false);
+
+  const diagLink = extractErrorDiagnostics(new Error(sampleLinkerErr));
+  assert.equal(diagLink.code, 'FFMPEG_NATIVE_LINK_ERR');
+
+  assert.ok(bridgeSrc.includes('isLinkerError: boolean') && bridgeSrc.includes('FFMPEG_NATIVE_LINK_ERR'));
+  assert.ok(ffSrc.includes('probeNativeFfmpegAvailable()') && ffSrc.includes('nativeUnavailableForSession'));
+  assert.ok(ffSrc.includes('isNativeLinkFailure'), 'Studio HW fallback must classify linker crashes as FFMPEG_NATIVE_LINK_ERR instead of HW_CODEC_FALLBACK');
+
+  // 3. Admin error log TXT/JSON filename, JSON formatter, multi-key clear, and AdminPanel inline clear + export UI
+  const fixedDate = new Date(2026, 11, 18, 9, 5, 7);
+  assert.equal(buildAdminErrorLogsFilename('txt', fixedDate), 'morph-logs-2026-12-18-09-05-07.txt');
+  assert.equal(buildAdminErrorLogsFilename('json', fixedDate), 'morph-logs-2026-12-18-09-05-07.json');
+
+  await withMockWindow((store) => {
+    store.set('morph.logs', '[{"legacy":true}]');
+    recordAdminError({
+      source: 'native',
+      code: 'FFMPEG_NATIVE_LINK_ERR',
+      engine: 'native',
+      rc: 1,
+      message: sampleLinkerErr,
+    });
+    const jsonText = formatAdminErrorLogsJson();
+    const parsed = JSON.parse(jsonText);
+    assert.equal(parsed.app, 'MorphMobile');
+    assert.equal(parsed.count, 1);
+    assert.equal(parsed.entries[0].code, 'FFMPEG_NATIVE_LINK_ERR');
+
+    clearAdminErrorLogs();
+    assert.equal(getAdminErrorLogs().length, 0);
+    assert.equal(store.has('morph_admin_error_logs_v1'), false);
+    assert.equal(store.has('morph.logs'), false);
+  });
+
+  assert.ok(
+    adminSrc.includes('downloadAdminErrorLogsFile') && adminSrc.includes('shareAdminErrorLogsFile'),
+    'AdminPanel must wire TXT/JSON download and Share actions'
+  );
+  assert.ok(
+    adminSrc.includes('confirmClearErrors') && adminSrc.includes("'Evet, Sil'"),
+    'AdminPanel must render in-card inline clear confirmation directly inside Error Logs card'
+  );
+});
+

@@ -604,9 +604,103 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private volatile boolean nativeFfmpegInitialized = false;
+    private volatile boolean nativeFfmpegPythonLibsInitialized = false;
+    private volatile String verifiedNativeFfmpegPath = null;
     private final java.util.concurrent.ConcurrentHashMap<String, Process> activeFfmpegProcs =
         new java.util.concurrent.ConcurrentHashMap<>();
     private final Set<String> cancelledFfmpegIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
+
+    private String buildNativeFfmpegLdLibraryPath(Context appCtx, String existingLd) {
+        java.util.LinkedHashSet<String> dirs = new java.util.LinkedHashSet<>();
+        File noBackupDir = appCtx.getNoBackupFilesDir();
+        if (noBackupDir != null) {
+            File ffLib = new File(noBackupDir, "youtubedl-android/packages/ffmpeg/usr/lib");
+            if (ffLib.isDirectory()) dirs.add(ffLib.getAbsolutePath());
+            File pyLib = new File(noBackupDir, "youtubedl-android/packages/python/usr/lib");
+            if (pyLib.isDirectory()) dirs.add(pyLib.getAbsolutePath());
+            File pkgsRoot = new File(noBackupDir, "youtubedl-android/packages");
+            File[] pkgDirs = pkgsRoot.isDirectory() ? pkgsRoot.listFiles() : null;
+            if (pkgDirs != null) {
+                for (File pkg : pkgDirs) {
+                    if (pkg == null || !pkg.isDirectory()) continue;
+                    File usrLib = new File(pkg, "usr/lib");
+                    if (usrLib.isDirectory()) dirs.add(usrLib.getAbsolutePath());
+                    File usrLib64 = new File(pkg, "usr/lib64");
+                    if (usrLib64.isDirectory()) dirs.add(usrLib64.getAbsolutePath());
+                }
+            }
+        }
+        String nativeLibDir = appCtx.getApplicationInfo() != null ? appCtx.getApplicationInfo().nativeLibraryDir : null;
+        if (nativeLibDir != null && !nativeLibDir.isEmpty()) {
+            dirs.add(nativeLibDir);
+        }
+        if (existingLd != null && !existingLd.isEmpty()) {
+            for (String part : existingLd.split(":")) {
+                if (part != null && !part.trim().isEmpty()) {
+                    dirs.add(part.trim());
+                }
+            }
+        }
+        return TextUtils.join(":", dirs);
+    }
+
+    private static boolean isNativeLinkerFailureText(String text) {
+        if (text == null || text.isEmpty()) return false;
+        String lower = text.toLowerCase(Locale.US);
+        return lower.contains("cannot link executable")
+            || lower.contains("dlopen failed")
+            || lower.contains("cannot locate symbol")
+            || (lower.contains("library") && lower.contains("not found"))
+            || lower.contains("libexpat.so");
+    }
+
+    private String probeNativeFfmpegBinaryError(Context appCtx, File bin) {
+        if (bin == null || !bin.exists() || !bin.canExecute()) {
+            return "Native ffmpeg binary missing or not executable";
+        }
+        Process p = null;
+        try {
+            ProcessBuilder pb = new ProcessBuilder(bin.getAbsolutePath(), "-version");
+            pb.redirectErrorStream(true);
+            Map<String, String> env = pb.environment();
+            String ld = buildNativeFfmpegLdLibraryPath(appCtx, env.get("LD_LIBRARY_PATH"));
+            if (!ld.isEmpty()) {
+                env.put("LD_LIBRARY_PATH", ld);
+            }
+            p = pb.start();
+            StringBuilder out = new StringBuilder();
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                new java.io.InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8)
+            )) {
+                String line;
+                int count = 0;
+                while ((line = br.readLine()) != null && count < 20) {
+                    if (out.length() > 0) out.append('\n');
+                    out.append(line);
+                    count++;
+                }
+            }
+            boolean finished = p.waitFor(4, TimeUnit.SECONDS);
+            if (!finished) {
+                p.destroyForcibly();
+                return "Native ffmpeg -version probe timed out";
+            }
+            int rc = p.exitValue();
+            if (rc == 0) {
+                return null;
+            }
+            String snippet = out.toString().trim();
+            return snippet.isEmpty() ? ("Native ffmpeg -version failed (rc=" + rc + ")") : snippet;
+        } catch (Throwable t) {
+            return t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+        } finally {
+            if (p != null) {
+                try {
+                    p.destroy();
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
 
     private synchronized List<File> resolveNativeFfmpegCandidates(Context appCtx) {
         List<File> out = new ArrayList<>(2);
@@ -628,12 +722,26 @@ public class MorphEnginesPlugin extends Plugin {
     }
 
     private synchronized File ensureNativeFfmpegReady(Context appCtx) throws Exception {
+        // YoutubeDL.init unpacks python/usr/lib (which bundles shared deps such as libexpat.so.1
+        // required by libfontconfig/libffmpeg.so). Always ensure both packages are unpacked even when
+        // Video Editor runs before any link download has happened.
+        File pyLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/python/usr/lib");
+        if (!nativeFfmpegPythonLibsInitialized || !pyLib.isDirectory()) {
+            try {
+                YoutubeDL.getInstance().init(appCtx);
+                nativeFfmpegPythonLibsInitialized = true;
+                verifiedNativeFfmpegPath = null;
+            } catch (Throwable ignored) {
+                // Non-fatal: continue with FFmpeg.init and LD_LIBRARY_PATH probing
+            }
+        }
         if (!nativeFfmpegInitialized) {
             try {
                 FFmpeg.getInstance().init(appCtx);
                 nativeFfmpegInitialized = true;
+                verifiedNativeFfmpegPath = null;
             } catch (Throwable initErr) {
-                // If libffmpeg.so is already bundled in nativeLibraryDir we can still execute it
+                // If libffmpeg.so is already bundled in nativeLibraryDir we can still attempt it
                 List<File> existing = resolveNativeFfmpegCandidates(appCtx);
                 if (existing.isEmpty()) {
                     throw initErr instanceof Exception ? (Exception) initErr : new IOException(String.valueOf(initErr));
@@ -642,10 +750,27 @@ public class MorphEnginesPlugin extends Plugin {
             }
         }
         List<File> candidates = resolveNativeFfmpegCandidates(appCtx);
-        if (!candidates.isEmpty()) {
-            return candidates.get(0);
+        if (candidates.isEmpty()) {
+            throw new IOException("Native ffmpeg binary not found after init");
         }
-        throw new IOException("Native ffmpeg binary not found after init");
+        if (verifiedNativeFfmpegPath != null) {
+            for (File cand : candidates) {
+                if (verifiedNativeFfmpegPath.equals(cand.getAbsolutePath()) && cand.exists() && cand.canExecute()) {
+                    return cand;
+                }
+            }
+            verifiedNativeFfmpegPath = null;
+        }
+        String lastProbeErr = null;
+        for (File cand : candidates) {
+            String err = probeNativeFfmpegBinaryError(appCtx, cand);
+            if (err == null) {
+                verifiedNativeFfmpegPath = cand.getAbsolutePath();
+                return cand;
+            }
+            lastProbeErr = err;
+        }
+        throw new IOException(lastProbeErr != null ? lastProbeErr : "Native ffmpeg binary failed link check");
     }
 
     private static double parseTrimSeconds(String raw) {
@@ -761,28 +886,9 @@ public class MorphEnginesPlugin extends Plugin {
                     pb.redirectErrorStream(true);
 
                     Map<String, String> env = pb.environment();
-                    StringBuilder ldPath = new StringBuilder();
-                    String nativeLibDir = appCtx.getApplicationInfo() != null ? appCtx.getApplicationInfo().nativeLibraryDir : null;
-                    if (nativeLibDir != null && !nativeLibDir.isEmpty()) {
-                        ldPath.append(nativeLibDir);
-                    }
-                    File ffLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/ffmpeg/usr/lib");
-                    if (ffLib.exists()) {
-                        if (ldPath.length() > 0) ldPath.append(':');
-                        ldPath.append(ffLib.getAbsolutePath());
-                    }
-                    File pyLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/python/usr/lib");
-                    if (pyLib.exists()) {
-                        if (ldPath.length() > 0) ldPath.append(':');
-                        ldPath.append(pyLib.getAbsolutePath());
-                    }
-                    String existingLd = env.get("LD_LIBRARY_PATH");
-                    if (existingLd != null && !existingLd.isEmpty()) {
-                        if (ldPath.length() > 0) ldPath.append(':');
-                        ldPath.append(existingLd);
-                    }
-                    if (ldPath.length() > 0) {
-                        env.put("LD_LIBRARY_PATH", ldPath.toString());
+                    String ldPath = buildNativeFfmpegLdLibraryPath(appCtx, env.get("LD_LIBRARY_PATH"));
+                    if (!ldPath.isEmpty()) {
+                        env.put("LD_LIBRARY_PATH", ldPath);
                     }
 
                     final long startedAtMs = android.os.SystemClock.uptimeMillis();
@@ -10749,26 +10855,9 @@ public class MorphEnginesPlugin extends Plugin {
                 pb.redirectErrorStream(true);
 
                 Map<String, String> env = pb.environment();
-                StringBuilder ldPath = new StringBuilder();
-                File ffLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/ffmpeg/usr/lib");
-                if (ffLib.exists()) ldPath.append(ffLib.getAbsolutePath());
-                File pyLib = new File(appCtx.getNoBackupFilesDir(), "youtubedl-android/packages/python/usr/lib");
-                if (pyLib.exists()) {
-                    if (ldPath.length() > 0) ldPath.append(':');
-                    ldPath.append(pyLib.getAbsolutePath());
-                }
-                String nativeLibDir = appCtx.getApplicationInfo() != null ? appCtx.getApplicationInfo().nativeLibraryDir : null;
-                if (nativeLibDir != null && !nativeLibDir.isEmpty()) {
-                    if (ldPath.length() > 0) ldPath.append(':');
-                    ldPath.append(nativeLibDir);
-                }
-                String existingLd = env.get("LD_LIBRARY_PATH");
-                if (existingLd != null && !existingLd.isEmpty()) {
-                    if (ldPath.length() > 0) ldPath.append(':');
-                    ldPath.append(existingLd);
-                }
-                if (ldPath.length() > 0) {
-                    env.put("LD_LIBRARY_PATH", ldPath.toString());
+                String ldPath = buildNativeFfmpegLdLibraryPath(appCtx, env.get("LD_LIBRARY_PATH"));
+                if (!ldPath.isEmpty()) {
+                    env.put("LD_LIBRARY_PATH", ldPath);
                 }
 
                 if (cancelledFfmpegIds.contains(jobId)) {
@@ -10864,9 +10953,13 @@ public class MorphEnginesPlugin extends Plugin {
                     call.reject("Cancelled");
                     return;
                 }
+                String joinedTail = TextUtils.join("\n", logTail);
+                if (rc != 0 && isNativeLinkerFailureText(joinedTail)) {
+                    verifiedNativeFfmpegPath = null;
+                }
                 JSObject ret = new JSObject();
                 ret.put("rc", rc);
-                ret.put("logTail", TextUtils.join("\n", logTail));
+                ret.put("logTail", joinedTail);
                 call.resolve(ret);
             } catch (InterruptedException ie) {
                 call.reject("Cancelled", ie);
