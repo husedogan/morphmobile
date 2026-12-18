@@ -87,7 +87,7 @@ import {MorphTabBar, MorphTabItem} from './MorphTabBar';
 import {isNativeApp, saveOrDownloadBlob} from '../engine/nativeBridge';
 import {CAPTION_FONTS, resolveCaptionFont} from '../engine/textFonts';
 import {applyScreenOrientationPref} from '../engine/morphEnginesBridge';
-import {loadPrefs} from '../engine/libraryDb';
+import {loadPrefs, savePrefs} from '../engine/libraryDb';
 import {
   AspectRatioPreset,
   ClipAnimComboPreset,
@@ -10288,7 +10288,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       bitrateMbps: String(exp.bitrateMbps ?? 0),
       encoderPreset: exp.encoderPreset ?? 'ultrafast',
       losslessFastCut: exp.losslessFastCut ? '1' : '0',
-      useHwCodec: exp.useHwCodec === false ? '0' : '1',
+      useHwCodec: loadPrefs().veHardwareEncodeEnabled ? '1' : '0',
       audioDucking: project.audioDucking ? '1' : '0',
       allowVideoLayerOverlap: project.allowVideoLayerOverlap ? '1' : '0',
       clipsJson: JSON.stringify(effectiveVideoClips),
@@ -15389,22 +15389,24 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const nextEnabled = !Boolean(loadPrefs().veHardwareEncodeEnabled);
+                      savePrefs({...loadPrefs(), veHardwareEncodeEnabled: nextEnabled});
                       commitProject((prev) => ({
                         ...prev,
                         exportSettings: {
                           ...prev.exportSettings,
-                          useHwCodec: prev.exportSettings.useHwCodec === false,
+                          useHwCodec: nextEnabled,
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     className={`min-h-[34px] rounded-lg border px-2.5 text-[10.5px] font-bold ${
-                      project.exportSettings.useHwCodec !== false
+                      loadPrefs().veHardwareEncodeEnabled
                         ? 'border-amber-400 bg-amber-500/18 text-amber-300'
                         : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
                     }`}
                   >
-                    {tr('Android Donanım H.264 (MediaCodec)', 'Android HW H.264 (MediaCodec)')}
+                    {tr('Donanım Hızlandırma (MediaCodec)', 'Hardware Acceleration (MediaCodec)')}
                   </button>
                 </div>
               </div>

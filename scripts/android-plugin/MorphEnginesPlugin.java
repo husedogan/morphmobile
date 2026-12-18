@@ -859,6 +859,10 @@ public class MorphEnginesPlugin extends Plugin {
         return false;
     }
 
+    private List<String> withSoftwareEncoderFallback(List<String> args) {
+        return buildSoftwareFallbackFfmpegArgs(args);
+    }
+
     private static List<String> buildSoftwareFallbackFfmpegArgs(List<String> args) {
         List<String> out = new ArrayList<>(args.size() + 8);
         boolean hasPixFmt = false;
@@ -957,7 +961,7 @@ public class MorphEnginesPlugin extends Plugin {
                     outputFile.delete();
                 } catch (Throwable ignored) {}
             }
-            List<String> swArgs = buildSoftwareFallbackFfmpegArgs(args);
+            List<String> swArgs = withSoftwareEncoderFallback(args);
             ok = runInternalNativeFfmpegWithProgressOnce(
                 appCtx, workDir, swArgs, expectedDurSec, outputFile, cancelFlag, progressListener
             );
@@ -11101,10 +11105,10 @@ public class MorphEnginesPlugin extends Plugin {
                                 expectedOutFile.delete();
                             } catch (Throwable ignored) {}
                         }
-                        currentArgs = buildSoftwareFallbackFfmpegArgs(currentArgs);
+                        currentArgs = withSoftwareEncoderFallback(currentArgs);
                         JSObject retryEv = new JSObject();
                         retryEv.put("jobId", jobId);
-                        retryEv.put("line", "[Morph] Hardware encoder failed (rc=" + rc + "), retrying with libx264 software encoder...");
+                        retryEv.put("line", "[Morph] Video kodlama başarısız (codec/donanım). Yazılım kodlayıcıya geçiliyor... (rc=" + rc + ", retrying with libx264 software encoder)");
                         notifyListeners("ffmpegProgress", retryEv);
                         continue;
                     }

@@ -3214,7 +3214,7 @@ async function runLocalFfmpegToolInternal(
           ? 'veryfast'
           : 'ultrafast';
     const losslessFastCutRequested = options.losslessFastCut === '1';
-    const useHwCodec = options.useHwCodec !== '0';
+    const useHwCodec = options.useHwCodec === '1';
     const inOutEnabled = options.inOutEnabled === '1';
     const inOutStartSec = Math.max(0, Number(options.inOutStartSec) || 0);
     const inOutEndSec = Math.max(0, Number(options.inOutEndSec) || 0);
@@ -3394,6 +3394,13 @@ async function runLocalFfmpegToolInternal(
               command: lastStudioCommand,
               logTail: hwMeta?.logTail || studioStageLogs.slice(-16),
             });
+            onProgress(
+              0.12,
+              ffMsg(
+                'Video kodlama başarısız (codec/donanım). Yazılım kodlayıcıya geçiliyor...',
+                'Video encoding failed (codec/hardware). Switching to software encoder...'
+              )
+            );
           } catch (hwErr) {
             if (signal?.aborted || (hwErr instanceof Error && hwErr.message === 'Cancelled')) {
               throw new Error('Cancelled');
@@ -3414,6 +3421,13 @@ async function runLocalFfmpegToolInternal(
               command: lastStudioCommand,
               logTail: studioStageLogs.slice(-16),
             });
+            onProgress(
+              0.12,
+              ffMsg(
+                'Video kodlama başarısız (codec/donanım). Yazılım kodlayıcıya geçiliyor...',
+                'Video encoding failed (codec/hardware). Switching to software encoder...'
+              )
+            );
           }
         }
       }

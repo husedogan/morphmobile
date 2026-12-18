@@ -19,6 +19,8 @@ import {
   Download,
   Eraser,
   Eye,
+  FileJson,
+  FileText,
   Film,
   Flame,
   Gauge,
@@ -3882,17 +3884,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
 
             <div className="mt-3 rounded-xl p-2.5 sm:p-3" style={insetStyle}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-nowrap items-center justify-between gap-1.5">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <AlertTriangle
                     className="h-3.5 w-3.5 shrink-0"
                     style={{color: errorLogs.length > 0 ? '#FB7185' : activeTheme.accent}}
                   />
-                  <span className="break-normal text-xs font-bold">
+                  <span className="truncate text-xs font-bold">
                     {tr('Hata Kayıtları', 'Error Logs')}
                   </span>
                   <span
-                    className="font-mono-num rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                    className="font-mono-num shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold"
                     style={{
                       backgroundColor: errorLogs.length > 0 ? 'rgba(244, 63, 94, 0.22)' : activeTheme.accentSoft,
                       color: errorLogs.length > 0 ? '#FECDD3' : activeTheme.accentText,
@@ -3902,7 +3904,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </span>
                 </div>
                 {errorLogs.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex shrink-0 flex-nowrap items-center gap-1">
                     <button
                       type="button"
                       onClick={() => {
@@ -3915,12 +3917,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           );
                         })();
                       }}
+                      title={tr('Kopyala', 'Copy')}
                       aria-label={tr('Tüm hataları kopyala', 'Copy all errors')}
-                      className="flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition active:scale-95"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
                       style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                     >
-                      <Copy className="h-3.5 w-3.5 shrink-0" />
-                      <span>{tr('Kopyala', 'Copy')}</span>
+                      <Copy className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
@@ -3940,12 +3942,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           }
                         })();
                       }}
+                      title={tr('TXT olarak indir', 'Download TXT')}
                       aria-label={tr('Hata kayıtlarını TXT olarak indir', 'Download error logs as TXT')}
-                      className="flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition active:scale-95 disabled:opacity-60"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95 disabled:opacity-60"
                       style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                     >
-                      <Download className="h-3.5 w-3.5 shrink-0" />
-                      <span>TXT</span>
+                      <FileText className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
@@ -3965,12 +3967,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           }
                         })();
                       }}
+                      title={tr('JSON olarak indir', 'Download JSON')}
                       aria-label={tr('Hata kayıtlarını JSON olarak indir', 'Download error logs as JSON')}
-                      className="flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition active:scale-95 disabled:opacity-60"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95 disabled:opacity-60"
                       style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                     >
-                      <Download className="h-3.5 w-3.5 shrink-0" />
-                      <span>JSON</span>
+                      <FileJson className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
@@ -3993,27 +3995,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           }
                         })();
                       }}
+                      title={tr('Paylaş', 'Share')}
                       aria-label={tr('Hata kayıtlarını paylaş', 'Share error logs')}
-                      className="flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition active:scale-95 disabled:opacity-60"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95 disabled:opacity-60"
                       style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
                     >
-                      <Share2 className="h-3.5 w-3.5 shrink-0" />
-                      <span>{tr('Paylaş', 'Share')}</span>
+                      <Share2 className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmClearErrors((prev) => !prev)}
+                      title={tr('Temizle', 'Clear')}
                       aria-label={tr('Hata kayıtlarını temizle', 'Clear error logs')}
                       aria-expanded={confirmClearErrors}
-                      className="flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition active:scale-95"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
                       style={{
                         backgroundColor: 'rgba(244, 63, 94, 0.14)',
                         border: '1px solid rgba(244, 63, 94, 0.3)',
                         color: '#FECDD3',
                       }}
                     >
-                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                      <span>{tr('Temizle', 'Clear')}</span>
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 )}

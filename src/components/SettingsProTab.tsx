@@ -1807,6 +1807,36 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
             <button
               type="button"
               role="switch"
+              aria-checked={Boolean(prefs.veHardwareEncodeEnabled)}
+              data-active={prefs.veHardwareEncodeEnabled ? 'true' : 'false'}
+              onClick={() =>
+                onChangePrefs((prev) => ({
+                  ...prev,
+                  veHardwareEncodeEnabled: !prev.veHardwareEncodeEnabled,
+                }))
+              }
+              className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                  {isTr ? 'Donanım hızlandırma' : 'Hardware acceleration'}
+                </p>
+                <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
+                  {isTr
+                    ? 'Kapalıyken dışa aktarma doğrudan kararlı libx264 yazılım kodlayıcı ile yapılır. Açıldığında önce donanım (MediaCodec) denenir, hata olursa otomatik libx264 yedeğine geçilir.'
+                    : 'When off, exports use the reliable libx264 software encoder directly. When on, Android MediaCodec hardware encoding is tried first with automatic libx264 fallback.'}
+                </p>
+              </div>
+              <span
+                className="morph-switch shrink-0"
+                data-checked={prefs.veHardwareEncodeEnabled ? 'true' : 'false'}
+              >
+                <span className="morph-switch-thumb" />
+              </span>
+            </button>
+            <button
+              type="button"
+              role="switch"
               aria-checked={Boolean(prefs.expVeSmartInspectorPreview)}
               data-active={prefs.expVeSmartInspectorPreview ? 'true' : 'false'}
               onClick={() =>

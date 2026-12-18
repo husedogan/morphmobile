@@ -1124,7 +1124,7 @@ export function createInitialNleProject(
       bitrateMbps: 0,
       encoderPreset: 'ultrafast',
       losslessFastCut: false,
-      useHwCodec: true,
+      useHwCodec: false,
     },
   };
 }

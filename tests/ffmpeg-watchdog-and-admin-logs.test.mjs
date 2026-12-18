@@ -361,9 +361,35 @@ test('Native FFmpeg libexpat.so.1 linker fix, FFMPEG_NATIVE_LINK_ERR classificat
     'buildSoftwareFallbackFfmpegArgs must replace h264_mediacodec with libx264 -preset veryfast -crf 23 -pix_fmt yuv420p and strip -hwaccel'
   );
   assert.ok(
-    javaSrc.includes('runInternalNativeFfmpegWithProgressOnce') &&
-      javaSrc.includes('retrying with libx264 software encoder'),
-    'Both runInternalNativeFfmpegWithProgress and ffmpegRun must automatically retry with swArgs when HW encoder fails'
+    javaSrc.includes('withSoftwareEncoderFallback') &&
+      javaSrc.includes('runInternalNativeFfmpegWithProgressOnce') &&
+      javaSrc.includes('Yazılım kodlayıcıya geçiliyor'),
+    'Both runInternalNativeFfmpegWithProgress and ffmpegRun must automatically retry with withSoftwareEncoderFallback when HW encoder fails'
+  );
+
+  // 5. Hardware acceleration setting defaults to OFF (libx264 first) and is exposed in Settings
+  const libDbSrc = read('src/engine/libraryDb.ts');
+  const proTabSrc = read('src/components/SettingsProTab.tsx');
+  assert.ok(
+    libDbSrc.includes('veHardwareEncodeEnabled: false') &&
+      libDbSrc.includes('veHardwareEncodeDefaultOffV1'),
+    'veHardwareEncodeEnabled must default to false with one-time migration'
+  );
+  assert.ok(
+    ffSrc.includes("const useHwCodec = options.useHwCodec === '1';"),
+    'ffmpegOps must default useHwCodec to false unless explicitly enabled'
+  );
+  assert.ok(
+    proTabSrc.includes("'Donanım hızlandırma'") && proTabSrc.includes("'Hardware acceleration'"),
+    'Settings must expose Hardware acceleration toggle'
+  );
+
+  // 6. Error Logs card actions stay icon-only on a single non-wrapping row
+  assert.ok(
+    adminSrc.includes('<FileText className="h-3.5 w-3.5" />') &&
+      adminSrc.includes('<FileJson className="h-3.5 w-3.5" />') &&
+      adminSrc.includes('flex shrink-0 flex-nowrap items-center gap-1'),
+    'Error Logs header actions must render as single-row icon-only buttons'
   );
 });
 

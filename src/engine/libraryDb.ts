@@ -111,7 +111,7 @@ export const DEFAULT_PREFS: Prefs = {
   veDefaultBitrateMbps: 0,
   veEncoderPreset: 'ultrafast',
   veLoudnormEnabled: false,
-  veHardwareEncodeEnabled: true,
+  veHardwareEncodeEnabled: false,
   studioDiscoveryDismissed: false,
   proShowStudioSuitesBar: false,
   proShowPinnedRecentStrip: false,
@@ -158,7 +158,11 @@ export function loadPrefs(): Prefs {
       studioLayoutDefaultOffV1?: boolean;
       resultChainDefaultOffV1?: boolean;
       jobFloatingDefaultOffV1?: boolean;
+      veHardwareEncodeDefaultOffV1?: boolean;
     };
+    const veHardwareEncodeEnabled = parsed.veHardwareEncodeDefaultOffV1
+      ? Boolean(parsed.veHardwareEncodeEnabled)
+      : false;
     const studioMigrated = Boolean(parsed.studioLayoutDefaultOffV1);
     const proShowStudioSuitesBar = studioMigrated ? Boolean(parsed.proShowStudioSuitesBar) : false;
     const proShowPinnedRecentStrip = studioMigrated
@@ -250,6 +254,7 @@ export function loadPrefs(): Prefs {
       proShowResultChainBar,
       proShowClipboardBanner,
       veUtilityDockAlign,
+      veHardwareEncodeEnabled,
       jobFloatingDefault,
       jobDetailedMetrics,
       jobDetailLevel,
@@ -297,6 +302,7 @@ export function savePrefs(prefs: Prefs): void {
         studioLayoutDefaultOffV1: true,
         resultChainDefaultOffV1: true,
         jobFloatingDefaultOffV1: true,
+        veHardwareEncodeDefaultOffV1: true,
       })
     );
   } catch {

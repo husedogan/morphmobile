@@ -2034,8 +2034,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             tabLabelEn: 'Studio',
             titleTr: 'Video Düzenleyici & Akıllı Önizleme',
             titleEn: 'Video Editor & Smart Preview',
-            keywordsTr: 'stüdyo video düzenleyici sinema çarkı armadillo oynatma boyut akıllı panel önizleme yüksekliği',
-            keywordsEn: 'studio video editor cinema wheel armadillo controls smart panel preview height',
+            keywordsTr: 'stüdyo video düzenleyici sinema çarkı armadillo oynatma boyut akıllı panel önizleme yüksekliği donanım hızlandırma mediacodec libx264 kodlayıcı',
+            keywordsEn: 'studio video editor cinema wheel armadillo controls smart panel preview height hardware acceleration mediacodec libx264 encoder',
             accordionKey: 'studio-video',
           },
           {
