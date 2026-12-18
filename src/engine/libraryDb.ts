@@ -93,7 +93,7 @@ export const DEFAULT_PREFS: Prefs = {
   jobFloatingDefault: false,
   jobDetailedMetrics: false,
   jobDetailLevel: 'standard',
-  dlRecommendedEngineGlow: false,
+  dlRecommendedEngineGlow: true,
   dlRateLimitKbps: 0,
   ytDlpUpdateChannel: 'stable',
   dlAutoSubFolder: false,
@@ -159,6 +159,7 @@ export function loadPrefs(): Prefs {
       resultChainDefaultOffV1?: boolean;
       jobFloatingDefaultOffV1?: boolean;
       veHardwareEncodeDefaultOffV1?: boolean;
+      dlRecommendedGlowDefaultOnV1?: boolean;
     };
     const veHardwareEncodeEnabled = parsed.veHardwareEncodeDefaultOffV1
       ? Boolean(parsed.veHardwareEncodeEnabled)
@@ -206,10 +207,11 @@ export function loadPrefs(): Prefs {
         : Boolean(parsed.expTimelineWaveformStyleEnabled);
     const timelineWaveformStyle =
       parsed.timelineWaveformStyle ?? parsed.expTimelineWaveformStyle ?? 'bars';
-    const dlRecommendedEngineGlow =
-      typeof parsed.dlRecommendedEngineGlow === 'boolean'
+    const dlRecommendedEngineGlow = parsed.dlRecommendedGlowDefaultOnV1
+      ? typeof parsed.dlRecommendedEngineGlow === 'boolean'
         ? parsed.dlRecommendedEngineGlow
-        : Boolean(parsed.expDlRecommendedEngineGlow);
+        : Boolean(parsed.expDlRecommendedEngineGlow)
+      : true;
     const expJobFloatingDefault = jobFloatingDefault;
     const expSettingsSearch = parsed.expSettingsSearch !== false;
     const isAccidental8 =
@@ -303,6 +305,7 @@ export function savePrefs(prefs: Prefs): void {
         resultChainDefaultOffV1: true,
         jobFloatingDefaultOffV1: true,
         veHardwareEncodeDefaultOffV1: true,
+        dlRecommendedGlowDefaultOnV1: true,
       })
     );
   } catch {

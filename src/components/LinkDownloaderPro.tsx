@@ -805,7 +805,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     () => (smartDetectEnabled ? analyzeSmartLink(url) : null),
     [url, smartDetectEnabled]
   );
-  const recommendedEngineGlowOn = Boolean(prefs?.expDlRecommendedEngineGlow);
+  const recommendedEngineGlowOn =
+    typeof prefs?.dlRecommendedEngineGlow === 'boolean'
+      ? prefs.dlRecommendedEngineGlow
+      : typeof prefs?.expDlRecommendedEngineGlow === 'boolean'
+        ? prefs.expDlRecommendedEngineGlow
+        : true;
   const recommendedEngineId = useMemo<DownloadEngineId | null>(() => {
     if (!recommendedEngineGlowOn) return null;
     const analysis = smartAnalysis ?? analyzeSmartLink(url);

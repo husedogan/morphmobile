@@ -339,8 +339,10 @@ test('Native FFmpeg libexpat.so.1 linker fix, FFMPEG_NATIVE_LINK_ERR classificat
     'AdminPanel must wire TXT/JSON download and Share actions'
   );
   assert.ok(
-    adminSrc.includes('confirmClearErrors') && adminSrc.includes("'Evet, Sil'"),
-    'AdminPanel must render in-card inline clear confirmation directly inside Error Logs card'
+    adminSrc.includes('confirmClearErrors') &&
+      adminSrc.includes('<Check className="h-3.5 w-3.5" />') &&
+      adminSrc.includes('<X className="h-3.5 w-3.5" />'),
+    'AdminPanel must render inline Check/X icon-only confirmation next to clear button'
   );
 
   // 4. Native FFmpeg hardware encoder (h264_mediacodec) automatic software fallback to libx264
@@ -384,12 +386,18 @@ test('Native FFmpeg libexpat.so.1 linker fix, FFMPEG_NATIVE_LINK_ERR classificat
     'Settings must expose Hardware acceleration toggle'
   );
 
-  // 6. Error Logs card actions stay icon-only on a single non-wrapping row
+  assert.ok(
+    libDbSrc.includes('dlRecommendedEngineGlow: true') &&
+      libDbSrc.includes('dlRecommendedGlowDefaultOnV1'),
+    'dlRecommendedEngineGlow must default to true with one-time migration'
+  );
+
+  // 6. Error Logs card actions stay icon-only on a single non-wrapping row below the heading
   assert.ok(
     adminSrc.includes('<FileText className="h-3.5 w-3.5" />') &&
       adminSrc.includes('<FileJson className="h-3.5 w-3.5" />') &&
-      adminSrc.includes('flex shrink-0 flex-nowrap items-center gap-1'),
-    'Error Logs header actions must render as single-row icon-only buttons'
+      adminSrc.includes('mt-2 flex flex-nowrap items-center gap-1.5'),
+    'Error Logs header actions must render below the heading as single-row icon-only buttons'
   );
 });
 

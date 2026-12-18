@@ -3884,7 +3884,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
 
             <div className="mt-3 rounded-xl p-2.5 sm:p-3" style={insetStyle}>
-              <div className="flex flex-nowrap items-center justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <AlertTriangle
                     className="h-3.5 w-3.5 shrink-0"
@@ -3903,167 +3903,155 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     {errorLogs.length}
                   </span>
                 </div>
-                {errorLogs.length > 0 && (
-                  <div className="flex shrink-0 flex-nowrap items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void (async () => {
-                          const ok = await copyTextSafely(formatAdminErrorLogsReport(errorLogs));
-                          onShowToast?.(
-                            ok
-                              ? tr('Hata raporu kopyalandı.', 'Error report copied.')
-                              : tr('Kopyalama başarısız.', 'Copy failed.')
-                          );
-                        })();
-                      }}
-                      title={tr('Kopyala', 'Copy')}
-                      aria-label={tr('Tüm hataları kopyala', 'Copy all errors')}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
-                      style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={exportingErrorLogs !== null}
-                      onClick={() => {
-                        void (async () => {
-                          setExportingErrorLogs('txt');
-                          try {
-                            const res = await downloadAdminErrorLogsFile('txt', errorLogs);
-                            onShowToast?.(
-                              res.ok
-                                ? tr(`TXT kaydedildi: ${res.filename}`, `Saved TXT: ${res.filename}`)
-                                : tr('TXT dışa aktarma başarısız.', 'TXT export failed.')
-                            );
-                          } finally {
-                            setExportingErrorLogs(null);
-                          }
-                        })();
-                      }}
-                      title={tr('TXT olarak indir', 'Download TXT')}
-                      aria-label={tr('Hata kayıtlarını TXT olarak indir', 'Download error logs as TXT')}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95 disabled:opacity-60"
-                      style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
-                    >
-                      <FileText className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={exportingErrorLogs !== null}
-                      onClick={() => {
-                        void (async () => {
-                          setExportingErrorLogs('json');
-                          try {
-                            const res = await downloadAdminErrorLogsFile('json', errorLogs);
-                            onShowToast?.(
-                              res.ok
-                                ? tr(`JSON kaydedildi: ${res.filename}`, `Saved JSON: ${res.filename}`)
-                                : tr('JSON dışa aktarma başarısız.', 'JSON export failed.')
-                            );
-                          } finally {
-                            setExportingErrorLogs(null);
-                          }
-                        })();
-                      }}
-                      title={tr('JSON olarak indir', 'Download JSON')}
-                      aria-label={tr('Hata kayıtlarını JSON olarak indir', 'Download error logs as JSON')}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95 disabled:opacity-60"
-                      style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
-                    >
-                      <FileJson className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={exportingErrorLogs !== null}
-                      onClick={() => {
-                        void (async () => {
-                          setExportingErrorLogs('share');
-                          try {
-                            const res = await shareAdminErrorLogsFile('txt', errorLogs);
-                            if (res.method === 'cancelled') return;
-                            onShowToast?.(
-                              res.ok
-                                ? res.method === 'download'
-                                  ? tr(`Kaydedildi: ${res.filename}`, `Saved: ${res.filename}`)
-                                  : tr('Hata kayıtları paylaşıldı.', 'Error logs shared.')
-                                : tr('Paylaşım başarısız.', 'Share failed.')
-                            );
-                          } finally {
-                            setExportingErrorLogs(null);
-                          }
-                        })();
-                      }}
-                      title={tr('Paylaş', 'Share')}
-                      aria-label={tr('Hata kayıtlarını paylaş', 'Share error logs')}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95 disabled:opacity-60"
-                      style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
-                    >
-                      <Share2 className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClearErrors((prev) => !prev)}
-                      title={tr('Temizle', 'Clear')}
-                      aria-label={tr('Hata kayıtlarını temizle', 'Clear error logs')}
-                      aria-expanded={confirmClearErrors}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
-                      style={{
-                        backgroundColor: 'rgba(244, 63, 94, 0.14)',
-                        border: '1px solid rgba(244, 63, 94, 0.3)',
-                        color: '#FECDD3',
-                      }}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
               </div>
 
-              {confirmClearErrors && errorLogs.length > 0 && (
-                <div
-                  role="alertdialog"
-                  aria-label={tr('Hata kayıtlarını temizleme onayı', 'Confirm clearing error logs')}
-                  className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2.5"
-                  style={{
-                    backgroundColor: 'rgba(244, 63, 94, 0.12)',
-                    border: '1px solid rgba(244, 63, 94, 0.35)',
-                  }}
-                >
-                  <span className="text-[11px] font-semibold" style={{color: '#FECDD3'}}>
-                    {tr(
-                      `${errorLogs.length} hata kaydı kalıcı olarak silinsin mi?`,
-                      `Permanently delete ${errorLogs.length} error log(s)?`
-                    )}
-                  </span>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearAdminErrorLogs();
-                        setErrorLogs([]);
-                        setExpandedErrorIds({});
-                        setConfirmClearErrors(false);
-                        onShowToast?.(tr('Hata kayıtları temizlendi.', 'Error logs cleared.'));
-                      }}
-                      className="min-h-[34px] rounded-lg px-2.5 text-[11px] font-bold transition active:scale-95"
-                      style={{
-                        backgroundColor: '#E11D48',
-                        color: '#FFFFFF',
-                      }}
-                    >
-                      {tr('Evet, Sil', 'Yes, Delete')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClearErrors(false)}
-                      className="min-h-[34px] rounded-lg px-2.5 text-[11px] font-semibold transition active:scale-95"
-                      style={{backgroundColor: activeTheme.card, color: activeTheme.muted}}
-                    >
-                      {tr('Vazgeç', 'Cancel')}
-                    </button>
-                  </div>
+              {errorLogs.length > 0 && (
+                <div className="mt-2 flex flex-nowrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void (async () => {
+                        const ok = await copyTextSafely(formatAdminErrorLogsReport(errorLogs));
+                        onShowToast?.(
+                          ok
+                            ? tr('Hata raporu kopyalandı.', 'Error report copied.')
+                            : tr('Kopyalama başarısız.', 'Copy failed.')
+                        );
+                      })();
+                    }}
+                    title={tr('Kopyala', 'Copy')}
+                    aria-label={tr('Tüm hataları kopyala', 'Copy all errors')}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
+                    style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingErrorLogs !== null}
+                    onClick={() => {
+                      void (async () => {
+                        setExportingErrorLogs('txt');
+                        try {
+                          const res = await downloadAdminErrorLogsFile('txt', errorLogs);
+                          onShowToast?.(
+                            res.ok
+                              ? tr(`TXT kaydedildi: ${res.filename}`, `Saved TXT: ${res.filename}`)
+                              : tr('TXT dışa aktarma başarısız.', 'TXT export failed.')
+                          );
+                        } finally {
+                          setExportingErrorLogs(null);
+                        }
+                      })();
+                    }}
+                    title={tr('TXT olarak indir', 'Download TXT')}
+                    aria-label={tr('Hata kayıtlarını TXT olarak indir', 'Download error logs as TXT')}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95 disabled:opacity-60"
+                    style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingErrorLogs !== null}
+                    onClick={() => {
+                      void (async () => {
+                        setExportingErrorLogs('json');
+                        try {
+                          const res = await downloadAdminErrorLogsFile('json', errorLogs);
+                          onShowToast?.(
+                            res.ok
+                              ? tr(`JSON kaydedildi: ${res.filename}`, `Saved JSON: ${res.filename}`)
+                              : tr('JSON dışa aktarma başarısız.', 'JSON export failed.')
+                          );
+                        } finally {
+                          setExportingErrorLogs(null);
+                        }
+                      })();
+                    }}
+                    title={tr('JSON olarak indir', 'Download JSON')}
+                    aria-label={tr('Hata kayıtlarını JSON olarak indir', 'Download error logs as JSON')}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95 disabled:opacity-60"
+                    style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                  >
+                    <FileJson className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingErrorLogs !== null}
+                    onClick={() => {
+                      void (async () => {
+                        setExportingErrorLogs('share');
+                        try {
+                          const res = await shareAdminErrorLogsFile('txt', errorLogs);
+                          if (res.method === 'cancelled') return;
+                          onShowToast?.(
+                            res.ok
+                              ? res.method === 'download'
+                                ? tr(`Kaydedildi: ${res.filename}`, `Saved: ${res.filename}`)
+                                : tr('Hata kayıtları paylaşıldı.', 'Error logs shared.')
+                              : tr('Paylaşım başarısız.', 'Share failed.')
+                          );
+                        } finally {
+                          setExportingErrorLogs(null);
+                        }
+                      })();
+                    }}
+                    title={tr('Paylaş', 'Share')}
+                    aria-label={tr('Hata kayıtlarını paylaş', 'Share error logs')}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95 disabled:opacity-60"
+                    style={{backgroundColor: activeTheme.accentSoft, color: activeTheme.accentText}}
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearErrors((prev) => !prev)}
+                    title={tr('Temizle', 'Clear')}
+                    aria-label={tr('Hata kayıtlarını temizle', 'Clear error logs')}
+                    aria-expanded={confirmClearErrors}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
+                    style={{
+                      backgroundColor: 'rgba(244, 63, 94, 0.14)',
+                      border: '1px solid rgba(244, 63, 94, 0.3)',
+                      color: '#FECDD3',
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                  {confirmClearErrors && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearAdminErrorLogs();
+                          setErrorLogs([]);
+                          setExpandedErrorIds({});
+                          setConfirmClearErrors(false);
+                          onShowToast?.(tr('Hata kayıtları temizlendi.', 'Error logs cleared.'));
+                        }}
+                        title={tr('Evet, Sil', 'Yes, Delete')}
+                        aria-label={tr('Evet, hata kayıtlarını sil', 'Yes, delete error logs')}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
+                        style={{
+                          backgroundColor: '#E11D48',
+                          color: '#FFFFFF',
+                        }}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearErrors(false)}
+                        title={tr('Vazgeç', 'Cancel')}
+                        aria-label={tr('Silme işleminden vazgeç', 'Cancel delete error logs')}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95"
+                        style={{backgroundColor: activeTheme.card, color: activeTheme.muted}}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
 

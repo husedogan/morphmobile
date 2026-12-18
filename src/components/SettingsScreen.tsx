@@ -4022,51 +4022,71 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               })}
             </div>
 
-            <div className="mt-3.5 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={Boolean(prefs.expDlRecommendedEngineGlow)}
-                data-active={prefs.expDlRecommendedEngineGlow ? 'true' : 'false'}
-                onClick={() =>
-                  onChangePrefs((p) => ({
-                    ...p,
-                    expDlRecommendedEngineGlow: !Boolean(p.expDlRecommendedEngineGlow),
-                  }))
-                }
-                className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <span
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                      prefs.expDlRecommendedEngineGlow
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'bg-[var(--surface)] text-[var(--muted)]'
-                    }`}
+            {(() => {
+              const recommendedGlowOn =
+                typeof prefs.dlRecommendedEngineGlow === 'boolean'
+                  ? prefs.dlRecommendedEngineGlow
+                  : typeof prefs.expDlRecommendedEngineGlow === 'boolean'
+                    ? prefs.expDlRecommendedEngineGlow
+                    : true;
+              return (
+                <div className="mt-3.5 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={recommendedGlowOn}
+                    data-active={recommendedGlowOn ? 'true' : 'false'}
+                    onClick={() =>
+                      onChangePrefs((p) => {
+                        const cur =
+                          typeof p.dlRecommendedEngineGlow === 'boolean'
+                            ? p.dlRecommendedEngineGlow
+                            : typeof p.expDlRecommendedEngineGlow === 'boolean'
+                              ? p.expDlRecommendedEngineGlow
+                              : true;
+                        const next = !cur;
+                        return {
+                          ...p,
+                          dlRecommendedEngineGlow: next,
+                          expDlRecommendedEngineGlow: next,
+                        };
+                      })
+                    }
+                    className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
-                      {lang === 'tr'
-                        ? 'Önerilen Motor Gradyan Vurgusu'
-                        : 'Recommended Engine Gradient Glow'}
-                    </p>
-                    <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
-                      {lang === 'tr'
-                        ? 'Bağlantı İndiricide linke uygun indirme motorunun çevresinde dönen tema çizgisi ve seçiliyken yumuşak iç gradyan gösterir.'
-                        : 'Highlights the link-matched download engine with an orbiting theme border and soft inner gradient when selected.'}
-                    </p>
-                  </div>
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                          recommendedGlowOn
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'bg-[var(--surface)] text-[var(--muted)]'
+                        }`}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="break-normal text-xs font-bold leading-snug text-[var(--ink)]">
+                          {lang === 'tr'
+                            ? 'Önerilen Motor Gradyan Vurgusu'
+                            : 'Recommended Engine Gradient Glow'}
+                        </p>
+                        <p className="mt-0.5 break-normal text-[11px] leading-snug text-[var(--muted)]">
+                          {lang === 'tr'
+                            ? 'Bağlantı İndiricide linke uygun indirme motorunun çevresinde dönen tema çizgisi ve seçiliyken yumuşak iç gradyan gösterir.'
+                            : 'Highlights the link-matched download engine with an orbiting theme border and soft inner gradient when selected.'}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className="morph-switch shrink-0"
+                      data-checked={recommendedGlowOn ? 'true' : 'false'}
+                    >
+                      <span className="morph-switch-thumb" />
+                    </span>
+                  </button>
                 </div>
-                <span
-                  className="morph-switch shrink-0"
-                  data-checked={prefs.expDlRecommendedEngineGlow ? 'true' : 'false'}
-                >
-                  <span className="morph-switch-thumb" />
-                </span>
-              </button>
-            </div>
+              );
+            })()}
           </section>
 
           {/* 2. Smart Download Preferences (Quality, Speed & Data Controls) */}
