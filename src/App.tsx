@@ -4253,6 +4253,7 @@ export default function App() {
             onRenameItem={handleRenameLibraryItem}
             onSendToStudio={handleSendLibraryItemsToStudio}
             onClearAll={handleClearLibrary}
+            onGoStudio={() => setTab('studio')}
             onShowToast={showToast}
             onOpenArchivePreview={(item) => {
               void (async () => {
@@ -5264,8 +5265,27 @@ export default function App() {
       <QrStudioModal
         open={qrStudioOpen}
         lang={lang}
+        defaultEcc={prefs.qrDefaultEcc ?? 'M'}
         studioImages={files.filter((f) => f.kind === 'image')}
         onClose={() => setQrStudioOpen(false)}
+        onExportBlob={async (blob, name, mime, tool) => {
+          const item: ExportItem = {
+            id: `qr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            name,
+            mime,
+            size: blob.size,
+            createdAt: Date.now(),
+            tool,
+            blob,
+          };
+          try {
+            await saveExportItems([item]);
+            setLibrary((prev) => [item, ...prev]);
+          } catch {
+            // Best-effort library save
+          }
+          await saveOrDownloadBlob(blob, name, true);
+        }}
         onAddFileToStudio={(file) => {
           addFiles([file]);
           setQrStudioOpen(false);

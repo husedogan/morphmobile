@@ -97,10 +97,12 @@ import {
   WheelSpinModePref,
   WheelSpinTriggerPref,
   detectFileKind,
+  PREF_BOOL_KEYS,
   computeDeviceOptimalUiScale,
   formatBytes,
   getWheelModeForKind,
 } from '../data/models';
+import {DEFAULT_PREFS} from '../engine/libraryDb';
 import {previewUiTouchSound} from './ExperimentalFxLayer';
 import {MorphTabBar} from './MorphTabBar';
 import {
@@ -442,9 +444,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const handleExportSettingsBackup = async () => {
     try {
+      const secretKeys = new Set(['serverToken', 'cobaltApiKey', 'proDlDebridApiKey']);
       const safePrefs: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(prefs)) {
-        if (k.startsWith('dev') || k.startsWith('exp')) continue;
+        if (k.startsWith('dev') || k.startsWith('exp') || secretKeys.has(k)) continue;
         safePrefs[k] = v;
       }
       const payload = {
@@ -483,12 +486,57 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         );
         return;
       }
-      if (parsed.prefs && typeof parsed.prefs === 'object') {
+      if (parsed.prefs && typeof parsed.prefs === 'object' && !Array.isArray(parsed.prefs)) {
+        const secretKeys = new Set(['serverToken', 'cobaltApiKey', 'proDlDebridApiKey']);
+        const boolKeySet = new Set<string>(PREF_BOOL_KEYS as readonly string[]);
+        const allowedNonBoolKeys = new Set<string>([
+          'theme',
+          'preset',
+          'lang',
+          'screenOrientationLock',
+          'serverUrl',
+          'uiScale',
+          'cornerStyle',
+          'wheelSide',
+          'wheelIconStyle',
+          'wheelInnerStyle',
+          'wheelMenuStyle',
+          'mainWheelItems',
+          'downloadEngine',
+          'cellularLimitMb',
+          'preferredVideoQuality',
+          'concurrentFragments',
+          'cobaltUrl',
+          'wheelConfig',
+          'videoEditorSizing',
+          'timelineAudioLayoutMode',
+          'timelineWaveformStyle',
+          'jobDetailLevel',
+          'dlRateLimitKbps',
+          'ytDlpUpdateChannel',
+          'dlFilenameTemplate',
+          'dlPoToken',
+          'dlProxyUrl',
+          'defaultFilenameTemplate',
+          'libraryAutoCleanDays',
+          'defaultOcrLang',
+          'qrDefaultEcc',
+          'veDefaultBitrateMbps',
+          'veEncoderPreset',
+        ]);
         const incoming = parsed.prefs as Record<string, unknown>;
         const sanitized: Partial<Prefs> = {};
         for (const [k, v] of Object.entries(incoming)) {
-          if (k.startsWith('dev') || k.startsWith('exp')) continue;
-          (sanitized as Record<string, unknown>)[k] = v;
+          if (k.startsWith('dev') || k.startsWith('exp') || secretKeys.has(k)) continue;
+          if (boolKeySet.has(k)) {
+            if (typeof v === 'boolean') {
+              (sanitized as Record<string, unknown>)[k] = v;
+            }
+          } else if (allowedNonBoolKeys.has(k)) {
+            if (v !== undefined && typeof v !== 'function') {
+              (sanitized as Record<string, unknown>)[k] = v;
+            }
+          }
         }
         onChangePrefs((prev) => ({...prev, ...sanitized}));
       }
@@ -1833,6 +1881,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
+                        const ok = window.confirm(
+                          lang === 'tr'
+                            ? `${bucket.labelTr} kategorisindeki ${bucket.count} dosya (${formatBytes(bucket.bytes)}) silinsin mi?`
+                            : `Delete ${bucket.count} files (${formatBytes(bucket.bytes)}) in ${bucket.labelEn}?`
+                        );
+                        if (!ok) return;
                         await onDeleteLibraryItems(bucket.ids);
                         onShowToast?.(
                           lang === 'tr'
@@ -2247,20 +2301,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 },
               ]
             : []),
-          ...(dedicatedStorageTab
-            ? [
-                {
-                  id: 'system-storage',
-                  tab: 'storage' as const,
-                  tabLabelTr: 'Depolama',
-                  tabLabelEn: 'Storage',
-                  titleTr: 'Depolama Özeti, Kitaplık & Video Projeleri',
-                  titleEn: 'Storage Overview, Library & Video Projects',
-                  keywordsTr: 'depolama kitaplık temizle tümünü sil video projeleri alan kota önbellek',
-                  keywordsEn: 'storage library clear all video projects quota cache breakdown',
-                },
-              ]
-            : []),
+          {
+            id: 'system-storage',
+            tab: (dedicatedStorageTab ? 'storage' : 'system') as 'storage' | 'system',
+            tabLabelTr: dedicatedStorageTab ? 'Depolama' : 'Sistem',
+            tabLabelEn: dedicatedStorageTab ? 'Storage' : 'System',
+            titleTr: 'Depolama Özeti, Kitaplık & Video Projeleri',
+            titleEn: 'Storage Overview, Library & Video Projects',
+            keywordsTr: 'depolama kitaplık temizle tümünü sil video projeleri alan kota önbellek',
+            keywordsEn: 'storage library clear all video projects quota cache breakdown',
+          },
           {
             id: 'system-updates',
             tab: 'system',
@@ -3224,7 +3274,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         {allReplaced && (
                           <div className="absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-[var(--surface)]/45 p-3 backdrop-blur-[2px]">
                             <div className="flex max-w-[290px] flex-col items-center gap-1.5 rounded-2xl border border-amber-500/35 bg-[var(--surface)]/92 px-3.5 py-2.5 text-center shadow-lg">
-                              <Info className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" />
+                              <Info className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
                               <p className="text-[11px] font-semibold leading-snug break-normal text-[var(--ink)]">
                                 {lang === 'tr'
                                   ? 'Kademeli Başlatıcı tüm menülerde aktif; bu tasarım yalnızca klasik çarkta görünür.'
@@ -3849,9 +3899,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 {testBanner.tone === 'success' ? (
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500 dark:text-emerald-300" />
                 ) : testBanner.tone === 'warning' ? (
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-300" />
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
                 ) : (
-                  <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-500 dark:text-rose-300" />
+                  <XCircle className="h-3.5 w-3.5 shrink-0 text-[var(--danger)]" />
                 )}
                 <span className="font-mono-num min-w-0 flex-1 truncate whitespace-nowrap">
                   {testBanner.text}
@@ -4260,6 +4310,109 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </div>
                 );
               })()}
+
+              {/* [Roadmap SET-10] Rate Limit, Channel, Auto-Subfolder & Duplicate Guard */}
+              <div className="space-y-3 bg-[var(--inset)] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="break-normal text-xs font-semibold text-[var(--ink)]">
+                    {lang === 'tr' ? 'İndirme Hız Limiti' : 'Download Speed Limit'}
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {([0, 512, 1024, 2048, 5120] as const).map((kbps) => {
+                      const active = (prefs.dlRateLimitKbps ?? 0) === kbps;
+                      const label =
+                        kbps === 0
+                          ? t('Unlimited', lang)
+                          : kbps >= 1024
+                            ? `${kbps / 1024} MB/s`
+                            : `${kbps} KB/s`;
+                      return (
+                        <button
+                          key={kbps}
+                          type="button"
+                          onClick={() => onChangePrefs((p) => ({...p, dlRateLimitKbps: kbps}))}
+                          className={`min-h-[32px] rounded-lg border px-2 font-mono-num text-[10.5px] font-bold transition-colors ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                              : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="break-normal text-xs font-semibold text-[var(--ink)]">
+                    {lang === 'tr' ? 'yt-dlp Güncelleme Kanalı' : 'yt-dlp Update Channel'}
+                  </span>
+                  <div className="inline-flex overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--surface)] p-0.5">
+                    {(['stable', 'nightly'] as const).map((ch) => {
+                      const active = (prefs.ytDlpUpdateChannel ?? 'stable') === ch;
+                      return (
+                        <button
+                          key={ch}
+                          type="button"
+                          onClick={() => onChangePrefs((p) => ({...p, ytDlpUpdateChannel: ch}))}
+                          className={`min-h-[30px] rounded-md px-2.5 text-[11px] font-bold transition-colors ${
+                            active
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                              : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {ch === 'stable' ? (lang === 'tr' ? 'Kararlı' : 'Stable') : 'Nightly'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(prefs.dlAutoSubFolder)}
+                    onClick={() => onChangePrefs((p) => ({...p, dlAutoSubFolder: !p.dlAutoSubFolder}))}
+                    className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-left"
+                  >
+                    <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
+                      {lang === 'tr' ? 'Disk Alt Klasörü (Video/Müzik)' : 'Disk Subfolders (Video/Music)'}
+                    </span>
+                    <span className="morph-switch shrink-0" data-checked={prefs.dlAutoSubFolder ? 'true' : 'false'}>
+                      <span className="morph-switch-thumb" />
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={prefs.dlSkipDuplicates !== false}
+                    onClick={() => onChangePrefs((p) => ({...p, dlSkipDuplicates: p.dlSkipDuplicates === false}))}
+                    className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-left"
+                  >
+                    <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
+                      {lang === 'tr' ? 'Tekrar İndirmeyi Atla' : 'Skip Duplicates'}
+                    </span>
+                    <span className="morph-switch shrink-0" data-checked={prefs.dlSkipDuplicates !== false ? 'true' : 'false'}>
+                      <span className="morph-switch-thumb" />
+                    </span>
+                  </button>
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-semibold text-[var(--muted)]">
+                    {lang === 'tr' ? 'Dosya Adı Şablonu' : 'Filename Template'}
+                  </label>
+                  <input
+                    type="text"
+                    value={prefs.dlFilenameTemplate ?? '%(title).80B.%(ext)s'}
+                    onChange={(e) => onChangePrefs((p) => ({...p, dlFilenameTemplate: e.target.value}))}
+                    placeholder="%(title).80B.%(ext)s"
+                    className="mt-1 min-h-[38px] w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 font-mono text-[11px] text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
 
               {/* Multi-Fragment Acceleration Slider */}
               {(() => {
@@ -8335,6 +8488,109 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <Upload className="h-4 w-4 shrink-0" />
                 </button>
               </div>
+            </div>
+
+            <div className="mt-3.5 space-y-2.5 border-t border-[var(--line)]/60 pt-3">
+              {/* [Roadmap SET-07..09] Privacy, OCR, QR & Auto-Clean Defaults */}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(prefs.autoStripExifOnExport)}
+                  onClick={() => onChangePrefs((p) => ({...p, autoStripExifOnExport: !p.autoStripExifOnExport}))}
+                  className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-left"
+                >
+                  <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
+                    {lang === 'tr' ? 'Çıktıda EXIF/GPS Temizle' : 'Auto-Strip EXIF/GPS'}
+                  </span>
+                  <span className="morph-switch shrink-0" data-checked={prefs.autoStripExifOnExport ? 'true' : 'false'}>
+                    <span className="morph-switch-thumb" />
+                  </span>
+                </button>
+                <div className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3">
+                  <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
+                    {lang === 'tr' ? 'Kitaplık Oto Temizle' : 'Library Auto-Clean'}
+                  </span>
+                  <select
+                    value={prefs.libraryAutoCleanDays ?? 0}
+                    onChange={(e) => onChangePrefs((p) => ({...p, libraryAutoCleanDays: Number(e.target.value)}))}
+                    className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-[11px] font-bold text-[var(--ink)]"
+                  >
+                    <option value={0}>{lang === 'tr' ? 'Kapalı' : 'Off'}</option>
+                    <option value={7}>{lang === 'tr' ? '7 gün' : '7 days'}</option>
+                    <option value={14}>{lang === 'tr' ? '14 gün' : '14 days'}</option>
+                    <option value={30}>{lang === 'tr' ? '30 gün' : '30 days'}</option>
+                  </select>
+                </div>
+                <div className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3">
+                  <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
+                    {lang === 'tr' ? 'Varsayılan OCR Dili' : 'Default OCR Lang'}
+                  </span>
+                  <select
+                    value={prefs.defaultOcrLang ?? 'tur+eng'}
+                    onChange={(e) => onChangePrefs((p) => ({...p, defaultOcrLang: e.target.value as Prefs['defaultOcrLang']}))}
+                    className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-[11px] font-bold text-[var(--ink)]"
+                  >
+                    <option value="tur+eng">TR + EN</option>
+                    <option value="tur">TR</option>
+                    <option value="eng">EN</option>
+                    <option value="deu">DE</option>
+                    <option value="fra">FR</option>
+                    <option value="spa">ES</option>
+                    <option value="ara">AR</option>
+                    <option value="rus">RU</option>
+                  </select>
+                </div>
+                <div className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3">
+                  <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
+                    {lang === 'tr' ? 'QR Hata Düzeltme' : 'QR Error Correction'}
+                  </span>
+                  <div className="inline-flex gap-0.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-0.5">
+                    {(['L', 'M', 'Q', 'H'] as const).map((ecc) => (
+                      <button
+                        key={ecc}
+                        type="button"
+                        onClick={() => onChangePrefs((p) => ({...p, qrDefaultEcc: ecc}))}
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                          (prefs.qrDefaultEcc ?? 'M') === ecc
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                            : 'text-[var(--muted)]'
+                        }`}
+                      >
+                        {ecc}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const ok = window.confirm(
+                    lang === 'tr'
+                      ? 'Tüm uygulama ayarları varsayılan değerlere sıfırlansın mı? (Kitaplık dosyalarınız ve video projeleriniz silinmez.)'
+                      : 'Reset all app settings to defaults? (Your library files and video projects will not be deleted.)'
+                  );
+                  if (!ok) return;
+                  onChangePrefs((prev) => ({
+                    ...DEFAULT_PREFS,
+                    lang: prev.lang,
+                    devCloudEasterEggEnabled: prev.devCloudEasterEggEnabled,
+                  }));
+                  onShowToast?.(
+                    lang === 'tr'
+                      ? 'Ayarlar varsayılanlara sıfırlandı.'
+                      : 'Settings reset to defaults.'
+                  );
+                }}
+                className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-[0.98]"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span className="break-normal">
+                  {lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
+                </span>
+              </button>
             </div>
           </section>
 

@@ -667,11 +667,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     return () => {
       sniffAbortRef.current?.abort();
       probeAbortRef.current?.abort();
-      queueStoppedRef.current = true;
-      queuePausedRef.current = false;
-      if (queueRunningRef.current) {
-        onCancelQueueRef.current?.();
-      }
+      // [Roadmap DL-01] Keep active background queue running when leaving LinkDownloaderPro
     };
   }, []);
 
@@ -2918,7 +2914,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     onClick={() => triggerSingleDownload('audio_studio')}
                     className="flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2 text-center text-[11.5px] font-bold leading-tight break-normal text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
                   >
-                    <Music className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    <Music className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
                     <span>{isTr ? 'Ses Stüdyosuna' : 'To Audio Studio'}</span>
                   </button>
                 </div>
@@ -3332,7 +3328,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 )}
                               </div>
                               {trimAnalysis.invalid && (
-                                <p className="break-normal text-[10.5px] font-semibold text-rose-500">
+                                <p className="break-normal text-[10.5px] font-semibold text-[var(--danger)]">
                                   {isTr ? 'Bitiş, başlangıçtan büyük olmalı' : 'End must be after start'}
                                 </p>
                               )}
@@ -3913,10 +3909,10 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 </div>
 
                 <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
-                  {queue.map((item) => (
+                  {queue.map((item, qIdx) => (
                     <div
                       key={item.id}
-                      className="flex items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2"
+                      className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2"
                     >
                       <button
                         type="button"
@@ -3947,9 +3943,47 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         />
                         <p className="truncate font-mono text-[10px] text-[var(--muted)]">{item.url}</p>
                         {item.status === 'error' && item.error && (
-                          <p className="mt-0.5 truncate text-[10px] text-red-700 dark:text-red-400">{item.error}</p>
+                          <p className="mt-0.5 break-normal text-[10px] leading-snug text-[var(--danger)]">{item.error}</p>
                         )}
                       </div>
+                      {!queueRunning && queue.length > 1 && (
+                        <div className="flex shrink-0 flex-col gap-0.5">
+                          <button
+                            type="button"
+                            disabled={qIdx === 0}
+                            onClick={() => {
+                              setQueue((prev) => {
+                                if (qIdx <= 0) return prev;
+                                const next = prev.slice();
+                                [next[qIdx - 1], next[qIdx]] = [next[qIdx], next[qIdx - 1]];
+                                saveDownloadQueue(next);
+                                return next;
+                              });
+                            }}
+                            aria-label={isTr ? 'Yukarı taşı' : 'Move up'}
+                            className="flex h-5 w-5 items-center justify-center rounded border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-30"
+                          >
+                            <ChevronUp className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={qIdx === queue.length - 1}
+                            onClick={() => {
+                              setQueue((prev) => {
+                                if (qIdx >= prev.length - 1) return prev;
+                                const next = prev.slice();
+                                [next[qIdx + 1], next[qIdx]] = [next[qIdx], next[qIdx + 1]];
+                                saveDownloadQueue(next);
+                                return next;
+                              });
+                            }}
+                            aria-label={isTr ? 'Aşağı taşı' : 'Move down'}
+                            className="flex h-5 w-5 items-center justify-center rounded border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-30"
+                          >
+                            <ChevronDown className="h-3 w-3" />
+                          </button>
+                        </div>
+                      )}
                       <span
                         className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
                           item.status === 'done'
@@ -4694,7 +4728,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     <X className="h-4 w-4" />
                   </button>
                 </div>
-                <div className="max-h-48 overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 font-mono text-[11px] leading-relaxed text-[var(--ink)] select-all break-all">
+                <div className="max-h-48 overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 font-mono text-[11px] leading-relaxed text-[var(--ink)] select-all break-words">
                   {fullUrlModalItem.url}
                 </div>
                 {fullUrlModalItem.referer && (

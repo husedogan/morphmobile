@@ -137,7 +137,8 @@ test('P1-4 & safety contracts: audio_fade/reverse/bleep preserve audio ext witho
   const snapBlock = ffSrc.slice(snapIdx, snapIdx + 1600);
   assert.ok(snapBlock.includes('frame_%03d.') && snapBlock.includes("ffmpeg.listDir('/')"));
   // P1-7: libvpx (VP8) keeps safe -b:v 1M (must not break VP8 with -b:v 0)
-  assert.ok(ffSrc.includes("'libvpx',\n            '-b:v',\n            '1M',"));
+  const ffNorm = ffSrc.replace(/\r\n/g, '\n');
+  assert.ok(ffNorm.includes("'libvpx',\n            '-b:v',\n            '1M',"));
   // P1-8: default convert/compress video preset stays ultrafast
   assert.ok(ffSrc.includes("const preset = options.preset || 'ultrafast';"));
 });
