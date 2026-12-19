@@ -2591,8 +2591,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
         const fullPlayheadTc = formatSmpteTimecode(playhead, project.fps);
         const fullTotalTc = formatSmpteTimecode(safeTotalDur, project.fps);
         const transportBtnSizeClass = isCompactLandscape
-          ? 'h-7 w-[min(28px,var(--ve-tr-btn-w,28px))]'
-          : "relative h-9 w-[var(--ve-tr-btn-w,26px)] sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)] sm:rounded-xl after:absolute after:-inset-x-1 after:inset-y-0 after:content-['']";
+          ? 'aspect-square h-[min(28px,var(--ve-tr-btn-w,28px))] w-[min(28px,var(--ve-tr-btn-w,28px))]'
+          : "relative aspect-square h-[var(--ve-tr-btn-w,30px)] w-[var(--ve-tr-btn-w,30px)] sm:h-[var(--ve-btn-size,36px)] sm:w-[var(--ve-btn-size,36px)] sm:rounded-xl after:absolute after:-inset-1 after:content-['']";
         const transportIconSizeClass = isCompactLandscape
           ? 'h-3.5 w-3.5'
           : 'h-3.5 w-3.5 min-[390px]:h-4 min-[390px]:w-4';
@@ -2601,12 +2601,12 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           <div
             className={`no-scrollbar relative z-30 flex w-full min-w-0 max-w-full shrink-0 flex-nowrap items-center justify-between gap-[2px] overflow-hidden bg-[#09090B] sm:overflow-visible ${
               isCompactLandscape
-                ? 'h-8 border-y border-white/[0.08] px-1'
+                ? 'border-y border-white/[0.08] px-1 py-[2px]'
                 : isPortraitMode && !isFullscreenPreview
                   ? isInspectorOpen && !isExpandedWheelMode
-                    ? 'h-10 border-y border-white/[0.08] px-1 pt-0.5 sm:gap-1.5 sm:px-2'
-                    : 'h-10 border-t border-white/[0.08] px-1 pt-0.5 sm:gap-1.5 sm:px-2'
-                  : 'h-11 border-y border-white/[0.08] px-1 sm:h-12 sm:gap-1.5 sm:px-2'
+                    ? 'border-y border-white/[0.08] px-1 py-[3px] sm:gap-1.5 sm:px-2'
+                    : 'border-t border-white/[0.08] px-1 py-[3px] sm:gap-1.5 sm:px-2'
+                  : 'border-y border-white/[0.08] px-1 py-[3px] sm:gap-1.5 sm:px-2'
             }`}
           >
             <div className="flex shrink-0 items-center gap-[2px] sm:gap-1">
@@ -2643,10 +2643,10 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
             {/* Center: Crisp Tabular Timecode (compact H:MM:SS on narrow screens when >= 1h, never truncated) */}
             <div
               title={`${fullPlayheadTc} / ${fullTotalTc}`}
-              className={`font-mono-num flex shrink-0 items-baseline gap-[2px] whitespace-nowrap rounded-md border border-white/[0.08] bg-[#111114] px-[5px] py-0.5 font-bold tracking-tight min-[390px]:gap-[3px] min-[390px]:px-1.5 sm:gap-1 sm:px-2 ${
+              className={`font-mono-num flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-[#141418] px-2.5 py-1 font-bold tracking-tight min-[390px]:gap-1.5 min-[390px]:px-3.5 sm:gap-1.5 sm:rounded-xl sm:px-4 sm:py-1.5 ${
                 isCompactLandscape
-                  ? 'text-[10px]'
-                  : 'text-[9.5px] min-[390px]:text-[10.5px] sm:text-xs'
+                  ? 'py-0.5 text-[10.5px]'
+                  : 'text-[10.5px] min-[390px]:text-[11.5px] sm:text-[13px]'
               }`}
             >
               {showTransportHours ? (
@@ -2658,12 +2658,12 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   <span className="shrink-0 text-white/40">/</span>
                   <span
                     className={`shrink-0 font-medium text-white/65 sm:hidden ${
-                      isCompactLandscape ? 'text-[10px]' : 'text-[9.5px] min-[390px]:text-[10px]'
+                      isCompactLandscape ? 'text-[10px]' : 'text-[10px] min-[390px]:text-[11px]'
                     }`}
                   >
                     {formatCompactHourTimecode(safeTotalDur)}
                   </span>
-                  <span className="hidden font-medium text-white/65 sm:inline sm:text-[11px]">
+                  <span className="hidden font-medium text-white/65 sm:inline sm:text-xs">
                     {fullTotalTc}
                   </span>
                 </>
@@ -2673,7 +2673,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   <span className="shrink-0 text-white/40">/</span>
                   <span
                     className={`shrink-0 font-medium text-white/65 ${
-                      isCompactLandscape ? 'text-[10px]' : 'text-[9.5px] min-[390px]:text-[10px] sm:text-[11px]'
+                      isCompactLandscape ? 'text-[10px]' : 'text-[10px] min-[390px]:text-[11px] sm:text-xs'
                     }`}
                   >
                     {fullTotalTc}

@@ -1078,7 +1078,7 @@ export function applyThemeTokens(
     root.style.setProperty('--ve-tl-inner', `${tlInnerPx}px`);
     // Viewport-safe responsive widths respecting safe-area insets so Varsayılan/Büyük + Mono never clip timecodes, Camera, or timeline tools on 360px+ phones
     const safeAvailW = '(100vw - var(--morph-safe-left, 0px) - var(--morph-safe-right, 0px))';
-    root.style.setProperty('--ve-tr-btn-w', `min(${tlBtnPx}px, max(20px, calc((${safeAvailW} - 180px) / 8)))`);
+    root.style.setProperty('--ve-tr-btn-w', `min(${tlBtnPx}px, max(24px, calc((${safeAvailW} - 148px) / 8)))`);
     root.style.setProperty('--ve-tl-btn-w', `min(${tlBtnPx}px, max(20px, calc((${safeAvailW} - 96px) / 9.8)))`);
     root.style.setProperty('--ve-tl-inner-w', `min(${tlInnerPx}px, max(18px, calc((${safeAvailW} - 96px) / 11.5)))`);
     root.style.setProperty('--ve-swatch-size', `${veSizing.colorSwatchSize}px`);
