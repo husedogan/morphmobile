@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import express from 'express';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
+import {tsImport} from 'tsx/esm/api';
+
+const {createProbeMediaHandler} = await tsImport('../server.ts', import.meta.url);
 
 const root = process.cwd();
 const PORT = 3197;
@@ -166,5 +170,96 @@ test('server.ts real HTTP behavior: CORS preflight, Host/XFH spoofing rejection,
         });
       });
     }
+  }
+});
+
+test('/api/probe-media only advertises ranges on real 206 + Content-Range', async () => {
+  const upstreamServer = http.createServer((req, res) => {
+    if (req.url === '/fake200.mp4') {
+      res.writeHead(200, {
+        'content-type': 'video/mp4',
+        'content-length': '1234',
+        'accept-ranges': 'bytes',
+      });
+      res.end(Buffer.alloc(1234));
+      return;
+    }
+    if (req.url === '/real206.mp4') {
+      res.writeHead(206, {
+        'content-type': 'video/mp4',
+        'content-range': 'bytes 0-1023/4096',
+        'content-length': '1024',
+      });
+      res.end(Buffer.alloc(1024));
+      return;
+    }
+    if (req.url === '/wildcard206.mp4') {
+      res.writeHead(206, {
+        'content-type': 'video/mp4',
+        'content-range': 'bytes 0-1023/*',
+        'content-length': '1024',
+      });
+      res.end(Buffer.alloc(1024));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  const app = express();
+  app.post(
+    '/api/probe-media',
+    express.json({limit: '16kb'}),
+    createProbeMediaHandler({
+      parseExternalHttpUrl: (raw) => new URL(raw),
+      safeFetch: (url, init) => fetch(url, init),
+      readTextWithLimit: async (res) => res.text(),
+    })
+  );
+  const apiServer = http.createServer(app);
+
+  await new Promise((resolve) => upstreamServer.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve) => apiServer.listen(0, '127.0.0.1', resolve));
+
+  try {
+    const upstreamPort = upstreamServer.address().port;
+    const apiPort = apiServer.address().port;
+    const baseUrl = `http://127.0.0.1:${apiPort}`;
+
+    // 1. Fake HTTP 200 + Accept-Ranges: bytes -> must return acceptRanges: false, sizeBytes: 1234
+    const r200 = await fetch(`${baseUrl}/api/probe-media`, {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({url: `http://127.0.0.1:${upstreamPort}/fake200.mp4`}),
+    }).then((r) => r.json());
+
+    assert.equal(r200.ok, true);
+    assert.equal(r200.acceptRanges, false);
+    assert.equal(r200.sizeBytes, 1234);
+
+    // 2. Genuine HTTP 206 + valid Content-Range: bytes 0-1023/4096 -> acceptRanges: true, sizeBytes: 4096
+    const r206 = await fetch(`${baseUrl}/api/probe-media`, {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({url: `http://127.0.0.1:${upstreamPort}/real206.mp4`}),
+    }).then((r) => r.json());
+
+    assert.equal(r206.ok, true);
+    assert.equal(r206.acceptRanges, true);
+    assert.equal(r206.sizeBytes, 4096);
+
+    // 3. HTTP 206 with wildcard Content-Range total (/*) -> acceptRanges: false
+    const rWildcard = await fetch(`${baseUrl}/api/probe-media`, {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({url: `http://127.0.0.1:${upstreamPort}/wildcard206.mp4`}),
+    }).then((r) => r.json());
+
+    assert.equal(rWildcard.ok, true);
+    assert.equal(rWildcard.acceptRanges, false);
+    assert.equal(rWildcard.sizeBytes, 1024);
+  } finally {
+    await new Promise((resolve) => apiServer.close(resolve));
+    await new Promise((resolve) => upstreamServer.close(resolve));
   }
 });

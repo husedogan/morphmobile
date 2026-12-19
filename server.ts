@@ -44,6 +44,223 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
 
+export interface ProbeMediaHandlerDeps {
+  parseExternalHttpUrl: (rawInput: string, rewriteCloud?: boolean) => URL | null;
+  safeFetch: (rawUrl: string, init?: RequestInit, maxRedirects?: number) => Promise<Response>;
+  readTextWithLimit: (res: Response, maxBytes?: number) => Promise<string>;
+  browserUserAgent?: string;
+}
+
+export function createProbeMediaHandler(deps: ProbeMediaHandlerDeps): express.RequestHandler {
+  const {parseExternalHttpUrl, safeFetch, readTextWithLimit, browserUserAgent = BROWSER_USER_AGENT} = deps;
+  return async (req, res) => {
+    const rawUrl = String(req.body?.url || '').trim();
+    const parsed = parseExternalHttpUrl(rawUrl, true);
+    if (!parsed) {
+      res.status(400).json({ok: false, detail: 'Invalid or blocked URL'});
+      return;
+    }
+    const cleanHdr = (v: unknown, max = 1024) =>
+      typeof v === 'string' ? v.replace(/[\r\n\0]+/g, ' ').trim().slice(0, max) : '';
+
+    const hdrs: Record<string, string> = {
+      'User-Agent': cleanHdr(req.body?.userAgent, 512) || browserUserAgent,
+      Accept: '*/*',
+    };
+    const ref = cleanHdr(req.body?.referer, 2048);
+    const origin = cleanHdr(req.body?.origin, 512);
+    const cookie = cleanHdr(req.body?.cookie, 4096);
+    if (ref && /^https?:\/\//i.test(ref)) hdrs.Referer = ref;
+    if (origin && /^https?:\/\//i.test(origin)) hdrs.Origin = origin;
+    if (cookie) hdrs.Cookie = cookie;
+
+    try {
+      const looksHlsByUrl = /\.m3u8(?:[?#&]|$)|\/hls2?\/|playlist|master\.txt|chunklist/i.test(parsed.toString());
+      const probeRes = await safeFetch(parsed.toString(), {
+        method: 'GET',
+        headers: looksHlsByUrl ? hdrs : {...hdrs, Range: 'bytes=0-1023'},
+        signal: AbortSignal.timeout(12_000),
+      });
+      const ct = (probeRes.headers.get('content-type') || 'application/octet-stream')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const finalUrl = probeRes.url || parsed.toString();
+
+      if (!probeRes.ok && probeRes.status !== 206) {
+        await probeRes.body?.cancel().catch(() => {});
+        res.json({ok: false, status: probeRes.status, contentType: ct});
+        return;
+      }
+
+      const isHtml = ct.includes('text/html') || ct.includes('application/xhtml');
+      let sizeBytes = 0;
+      let acceptRanges = false;
+      const cr = probeRes.headers.get('content-range') || '';
+      const crMatch = cr.match(/^bytes\s+\d+-\d+\/(\d+)$/i);
+      if (probeRes.status === 206 && crMatch?.[1]) {
+        sizeBytes = Number(crMatch[1]) || 0;
+        acceptRanges = sizeBytes > 0;
+      } else {
+        sizeBytes = Number(probeRes.headers.get('content-length') || 0) || 0;
+        acceptRanges = false;
+      }
+
+      const isHlsCt = ct.includes('mpegurl') || looksHlsByUrl || ct.includes('text/plain');
+      let isHls = ct.includes('mpegurl');
+      let durationSec = 0;
+      const variants: Array<{
+        label: string;
+        url: string;
+        audioUrl?: string;
+        bandwidth?: number;
+        resolution?: string;
+      }> = [];
+
+      if (!isHtml && isHlsCt) {
+        const text = await readTextWithLimit(probeRes, 256_000);
+        if (text.trimStart().startsWith('#EXTM3U')) {
+          isHls = true;
+          const lines = text.split(/\r?\n/);
+          const audioGroups = new Map<string, string>();
+          const preferredAudioGroups = new Set<string>();
+          let defaultAudioUrl = '';
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('#EXT-X-MEDIA') || !/TYPE=AUDIO/i.test(line)) continue;
+            const uriMatch = line.match(/URI="([^"]+)"/i);
+            const grpMatch = line.match(/GROUP-ID="([^"]+)"/i);
+            if (!uriMatch?.[1]) continue;
+            try {
+              const absAudio = new URL(uriMatch[1], finalUrl).toString();
+              const grpId = grpMatch?.[1] || '';
+              const isDef = /DEFAULT=YES/i.test(line) || /AUTOSELECT=YES/i.test(line);
+              if (grpId) {
+                if (!audioGroups.has(grpId) || (isDef && !preferredAudioGroups.has(grpId))) {
+                  audioGroups.set(grpId, absAudio);
+                  if (isDef) preferredAudioGroups.add(grpId);
+                }
+              }
+              if (!defaultAudioUrl || isDef) defaultAudioUrl = absAudio;
+            } catch {
+              // ignore bad audio uri
+            }
+          }
+
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].trim();
+            if (line.startsWith('#EXTINF:')) {
+              const sec = parseFloat(line.slice(8).split(',')[0]);
+              if (Number.isFinite(sec) && sec > 0) durationSec += sec;
+            } else if (line.startsWith('#EXT-X-STREAM-INF:')) {
+              const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+              const resMatch = line.match(/RESOLUTION=(\d+x\d+)/i);
+              const audGrpMatch = line.match(/AUDIO="([^"]+)"/i);
+              let nextUrlLine = '';
+              for (let j = i + 1; j < lines.length; j++) {
+                const candidate = lines[j].trim();
+                if (!candidate) continue;
+                if (candidate.startsWith('#EXT-X-STREAM-INF')) break;
+                if (!candidate.startsWith('#')) {
+                  nextUrlLine = candidate;
+                  break;
+                }
+              }
+              if (nextUrlLine) {
+                try {
+                  const absVariant = new URL(nextUrlLine, finalUrl).toString();
+                  const height = resMatch?.[1] ? resMatch[1].split('x')[1] : '';
+                  const bw = bwMatch?.[1] ? Number(bwMatch[1]) : undefined;
+                  const label = height
+                    ? `${height}p`
+                    : bw
+                      ? `${Math.round(bw / 1000)} kbps`
+                      : `Akış ${variants.length + 1}`;
+                  const matchedAudio =
+                    (audGrpMatch?.[1] ? audioGroups.get(audGrpMatch[1]) : undefined) ||
+                    defaultAudioUrl ||
+                    undefined;
+                  if (!variants.some((v) => v.url === absVariant)) {
+                    variants.push({
+                      label,
+                      url: absVariant,
+                      audioUrl: matchedAudio,
+                      bandwidth: bw,
+                      resolution: resMatch?.[1],
+                    });
+                  }
+                } catch {
+                  // ignore bad variant url
+                }
+              }
+            }
+          }
+          variants.sort((a, b) => (b.bandwidth || 0) - (a.bandwidth || 0));
+          const labelCounts = new Map<string, number>();
+          for (const v of variants) {
+            labelCounts.set(v.label, (labelCounts.get(v.label) || 0) + 1);
+          }
+          for (const v of variants) {
+            if ((labelCounts.get(v.label) || 0) > 1 && v.bandwidth) {
+              v.label = `${v.label} · ${(v.bandwidth / 1_000_000).toFixed(1)} Mbps`;
+            }
+          }
+          // Probe top variant playlist for real duration & estimated total size when master playlist has no #EXTINF
+          if (durationSec === 0 && variants.length > 0) {
+            try {
+              const topVariantUrl = parseExternalHttpUrl(variants[0].url, true);
+              if (topVariantUrl) {
+                const subRes = await safeFetch(topVariantUrl.toString(), {
+                  method: 'GET',
+                  headers: hdrs,
+                  signal: AbortSignal.timeout(5_500),
+                });
+                if (subRes.ok) {
+                  const subText = await readTextWithLimit(subRes, 256_000);
+                  for (const subRaw of subText.split(/\r?\n/)) {
+                    const subLine = subRaw.trim();
+                    if (subLine.startsWith('#EXTINF:')) {
+                      const sec = parseFloat(subLine.slice(8).split(',')[0]);
+                      if (Number.isFinite(sec) && sec > 0) durationSec += sec;
+                    }
+                  }
+                  if (durationSec > 0 && variants[0].bandwidth && variants[0].bandwidth > 0) {
+                    sizeBytes = Math.round((variants[0].bandwidth * durationSec) / 8);
+                  }
+                } else {
+                  await subRes.body?.cancel().catch(() => {});
+                }
+              }
+            } catch {
+              // Variant duration probe is best-effort
+            }
+          }
+        }
+      } else {
+        await probeRes.body?.cancel().catch(() => {});
+      }
+
+      res.json({
+        ok: true,
+        finalUrl,
+        contentType: ct,
+        sizeBytes,
+        acceptRanges: !isHtml && acceptRanges,
+        isHtml,
+        isHls,
+        durationSec: Math.round(durationSec),
+        variants: variants.slice(0, 8),
+      });
+    } catch (error) {
+      res.json({
+        ok: false,
+        detail: error instanceof Error ? error.message : 'Probe failed',
+      });
+    }
+  };
+}
+
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
@@ -2230,212 +2447,17 @@ async function startServer() {
   });
 
   // SSRF-safe IDM Media & HLS Variant Prober (returns real size, MIME, Range support & HLS quality list)
-  app.post('/api/probe-media', proxyApiLimiter, express.json({limit: '16kb'}), async (req, res) => {
-    const rawUrl = String(req.body?.url || '').trim();
-    const parsed = parseExternalHttpUrl(rawUrl, true);
-    if (!parsed) {
-      res.status(400).json({ok: false, detail: 'Invalid or blocked URL'});
-      return;
-    }
-    const cleanHdr = (v: unknown, max = 1024) =>
-      typeof v === 'string' ? v.replace(/[\r\n\0]+/g, ' ').trim().slice(0, max) : '';
-
-    const hdrs: Record<string, string> = {
-      'User-Agent': cleanHdr(req.body?.userAgent, 512) || BROWSER_USER_AGENT,
-      Accept: '*/*',
-    };
-    const ref = cleanHdr(req.body?.referer, 2048);
-    const origin = cleanHdr(req.body?.origin, 512);
-    const cookie = cleanHdr(req.body?.cookie, 4096);
-    if (ref && /^https?:\/\//i.test(ref)) hdrs.Referer = ref;
-    if (origin && /^https?:\/\//i.test(origin)) hdrs.Origin = origin;
-    if (cookie) hdrs.Cookie = cookie;
-
-    try {
-      const looksHlsByUrl = /\.m3u8(?:[?#&]|$)|\/hls2?\/|playlist|master\.txt|chunklist/i.test(parsed.toString());
-      const probeRes = await safeFetch(parsed.toString(), {
-        method: 'GET',
-        headers: looksHlsByUrl ? hdrs : {...hdrs, Range: 'bytes=0-1023'},
-        signal: AbortSignal.timeout(12_000),
-      });
-      const ct = (probeRes.headers.get('content-type') || 'application/octet-stream')
-        .split(';')[0]
-        .trim()
-        .toLowerCase();
-      const finalUrl = probeRes.url || parsed.toString();
-
-      if (!probeRes.ok && probeRes.status !== 206) {
-        await probeRes.body?.cancel().catch(() => {});
-        res.json({ok: false, status: probeRes.status, contentType: ct});
-        return;
-      }
-
-      const isHtml = ct.includes('text/html') || ct.includes('application/xhtml');
-      let sizeBytes = 0;
-      let acceptRanges = false;
-      const cr = probeRes.headers.get('content-range') || '';
-      const crMatch = cr.match(/bytes\s+\d+-\d+\/(\d+)/i);
-      if (probeRes.status === 206 && crMatch?.[1]) {
-        sizeBytes = Number(crMatch[1]) || 0;
-        acceptRanges = sizeBytes > 0;
-      } else {
-        sizeBytes = Number(probeRes.headers.get('content-length') || 0) || 0;
-        acceptRanges = (probeRes.headers.get('accept-ranges') || '').toLowerCase().includes('bytes');
-      }
-
-      const isHlsCt = ct.includes('mpegurl') || looksHlsByUrl || ct.includes('text/plain');
-      let isHls = ct.includes('mpegurl');
-      let durationSec = 0;
-      const variants: Array<{
-        label: string;
-        url: string;
-        audioUrl?: string;
-        bandwidth?: number;
-        resolution?: string;
-      }> = [];
-
-      if (!isHtml && isHlsCt) {
-        const text = await readTextWithLimit(probeRes, 256_000);
-        if (text.trimStart().startsWith('#EXTM3U')) {
-          isHls = true;
-          const lines = text.split(/\r?\n/);
-          const audioGroups = new Map<string, string>();
-          const preferredAudioGroups = new Set<string>();
-          let defaultAudioUrl = '';
-
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line.startsWith('#EXT-X-MEDIA') || !/TYPE=AUDIO/i.test(line)) continue;
-            const uriMatch = line.match(/URI="([^"]+)"/i);
-            const grpMatch = line.match(/GROUP-ID="([^"]+)"/i);
-            if (!uriMatch?.[1]) continue;
-            try {
-              const absAudio = new URL(uriMatch[1], finalUrl).toString();
-              const grpId = grpMatch?.[1] || '';
-              const isDef = /DEFAULT=YES/i.test(line) || /AUTOSELECT=YES/i.test(line);
-              if (grpId) {
-                if (!audioGroups.has(grpId) || (isDef && !preferredAudioGroups.has(grpId))) {
-                  audioGroups.set(grpId, absAudio);
-                  if (isDef) preferredAudioGroups.add(grpId);
-                }
-              }
-              if (!defaultAudioUrl || isDef) defaultAudioUrl = absAudio;
-            } catch {
-              // ignore bad audio uri
-            }
-          }
-
-          for (let i = 0; i < lines.length; i++) {
-            const line = lines[i].trim();
-            if (line.startsWith('#EXTINF:')) {
-              const sec = parseFloat(line.slice(8).split(',')[0]);
-              if (Number.isFinite(sec) && sec > 0) durationSec += sec;
-            } else if (line.startsWith('#EXT-X-STREAM-INF:')) {
-              const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
-              const resMatch = line.match(/RESOLUTION=(\d+x\d+)/i);
-              const audGrpMatch = line.match(/AUDIO="([^"]+)"/i);
-              let nextUrlLine = '';
-              for (let j = i + 1; j < lines.length; j++) {
-                const candidate = lines[j].trim();
-                if (!candidate) continue;
-                if (candidate.startsWith('#EXT-X-STREAM-INF')) break;
-                if (!candidate.startsWith('#')) {
-                  nextUrlLine = candidate;
-                  break;
-                }
-              }
-              if (nextUrlLine) {
-                try {
-                  const absVariant = new URL(nextUrlLine, finalUrl).toString();
-                  const height = resMatch?.[1] ? resMatch[1].split('x')[1] : '';
-                  const bw = bwMatch?.[1] ? Number(bwMatch[1]) : undefined;
-                  const label = height
-                    ? `${height}p`
-                    : bw
-                      ? `${Math.round(bw / 1000)} kbps`
-                      : `Akış ${variants.length + 1}`;
-                  const matchedAudio =
-                    (audGrpMatch?.[1] ? audioGroups.get(audGrpMatch[1]) : undefined) ||
-                    defaultAudioUrl ||
-                    undefined;
-                  if (!variants.some((v) => v.url === absVariant)) {
-                    variants.push({
-                      label,
-                      url: absVariant,
-                      audioUrl: matchedAudio,
-                      bandwidth: bw,
-                      resolution: resMatch?.[1],
-                    });
-                  }
-                } catch {
-                  // ignore bad variant url
-                }
-              }
-            }
-          }
-          variants.sort((a, b) => (b.bandwidth || 0) - (a.bandwidth || 0));
-          const labelCounts = new Map<string, number>();
-          for (const v of variants) {
-            labelCounts.set(v.label, (labelCounts.get(v.label) || 0) + 1);
-          }
-          for (const v of variants) {
-            if ((labelCounts.get(v.label) || 0) > 1 && v.bandwidth) {
-              v.label = `${v.label} · ${(v.bandwidth / 1_000_000).toFixed(1)} Mbps`;
-            }
-          }
-          // Probe top variant playlist for real duration & estimated total size when master playlist has no #EXTINF
-          if (durationSec === 0 && variants.length > 0) {
-            try {
-              const topVariantUrl = parseExternalHttpUrl(variants[0].url, true);
-              if (topVariantUrl) {
-                const subRes = await safeFetch(topVariantUrl.toString(), {
-                  method: 'GET',
-                  headers: hdrs,
-                  signal: AbortSignal.timeout(5_500),
-                });
-                if (subRes.ok) {
-                  const subText = await readTextWithLimit(subRes, 256_000);
-                  for (const subRaw of subText.split(/\r?\n/)) {
-                    const subLine = subRaw.trim();
-                    if (subLine.startsWith('#EXTINF:')) {
-                      const sec = parseFloat(subLine.slice(8).split(',')[0]);
-                      if (Number.isFinite(sec) && sec > 0) durationSec += sec;
-                    }
-                  }
-                  if (durationSec > 0 && variants[0].bandwidth && variants[0].bandwidth > 0) {
-                    sizeBytes = Math.round((variants[0].bandwidth * durationSec) / 8);
-                  }
-                } else {
-                  await subRes.body?.cancel().catch(() => {});
-                }
-              }
-            } catch {
-              // Variant duration probe is best-effort
-            }
-          }
-        }
-      } else {
-        await probeRes.body?.cancel().catch(() => {});
-      }
-
-      res.json({
-        ok: true,
-        finalUrl,
-        contentType: ct,
-        sizeBytes,
-        acceptRanges: !isHtml && acceptRanges,
-        isHtml,
-        isHls,
-        durationSec: Math.round(durationSec),
-        variants: variants.slice(0, 8),
-      });
-    } catch (error) {
-      res.json({
-        ok: false,
-        detail: error instanceof Error ? error.message : 'Probe failed',
-      });
-    }
-  });
+  app.post(
+    '/api/probe-media',
+    proxyApiLimiter,
+    express.json({limit: '16kb'}),
+    createProbeMediaHandler({
+      parseExternalHttpUrl,
+      safeFetch,
+      readTextWithLimit,
+      browserUserAgent: BROWSER_USER_AGENT,
+    })
+  );
 
   // SSRF-safe single HTTP Range chunk proxy (max 16 MB per chunk) for parallel chunked accelerator
   app.post('/api/download-range', rangeApiLimiter, express.json({limit: '16kb'}), async (req, res) => {
@@ -3230,7 +3252,10 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('[server] Fatal startup error:', err);
-  process.exit(1);
-});
+const isDirectEntry = Boolean(process.argv[1] && path.resolve(process.argv[1]) === __filename);
+if (isDirectEntry) {
+  startServer().catch((err) => {
+    console.error('[server] Fatal startup error:', err);
+    process.exit(1);
+  });
+}
