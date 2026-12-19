@@ -62,7 +62,7 @@ export interface ResumeCheckpointMeta {
 }
 
 const MIN_PARALLEL_BYTES = 1.5 * 1024 * 1024; // 1.5 MB minimum to benefit from parallel chunks
-const MAX_WEB_MEMORY_BYTES = 350 * 1024 * 1024; // 350 MB safety cap for in-memory Blob assembly
+export const MAX_WEB_MEMORY_BYTES = 350 * 1024 * 1024; // 350 MB safety cap for in-memory Blob assembly
 const RESUME_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const IDB_NAME = 'morph_range_resume_v1';
 const IDB_VERSION = 1;
@@ -83,9 +83,56 @@ function openResumeDb(): Promise<IDBDatabase | null> {
   }).catch(() => null);
 }
 
+const TEMP_RESUME_PARAMS = new Set([
+  'expires',
+  'exp',
+  'sig',
+  'signature',
+  'token',
+  'hdnts',
+  'hdnea',
+  'hmac',
+  'auth',
+  'key',
+  'policy',
+  'st',
+  'se',
+  'sp',
+  'sv',
+  'sr',
+  'x-amz-signature',
+  'x-amz-expires',
+  'x-amz-credential',
+  'x-amz-signedheaders',
+  'x-amz-date',
+  'x-goog-signature',
+  'x-goog-expires',
+  'x-goog-credential',
+  'x-goog-date',
+]);
+
+export function stableResumeUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    u.hash = '';
+    const kept: Array<[string, string]> = [];
+    for (const [k, v] of u.searchParams.entries()) {
+      const key = k.toLowerCase();
+      if (TEMP_RESUME_PARAMS.has(key) || key.startsWith('x-goog-') || key.startsWith('x-amz-')) continue;
+      kept.push([k, v]);
+    }
+    kept.sort(([a], [b]) => a.localeCompare(b));
+    u.search = '';
+    for (const [k, v] of kept) u.searchParams.append(k, v);
+    return u.toString();
+  } catch {
+    return raw;
+  }
+}
+
 function makeResumeKey(url: string, totalBytes: number, etag: string, lastModified: string): string {
   const sig = etag || lastModified || 'no-etag';
-  return `${url}::${totalBytes}::${sig}`;
+  return `${stableResumeUrl(url)}::${totalBytes}::${sig}`;
 }
 
 async function idbGetChunk(db: IDBDatabase | null, key: string, index: number): Promise<ArrayBuffer | null> {
@@ -152,22 +199,32 @@ async function idbDeleteCheckpoint(db: IDBDatabase | null, key: string, totalChu
 export async function listResumeCheckpoints(): Promise<ResumeCheckpointMeta[]> {
   const db = await openResumeDb();
   if (!db) return [];
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_META, 'readonly');
-      const req = tx.objectStore(STORE_META).getAll();
-      req.onsuccess = () => {
-        const now = Date.now();
-        const rows = Array.isArray(req.result) ? (req.result as ResumeCheckpointMeta[]) : [];
-        resolve(rows.filter((r) => now - (r.updatedAt || 0) < RESUME_TTL_MS));
-      };
-      req.onerror = () => resolve([]);
-    } catch {
-      resolve([]);
-    } finally {
-      db.close();
+  try {
+    const rows = await new Promise<ResumeCheckpointMeta[]>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_META, 'readonly');
+        const req = tx.objectStore(STORE_META).getAll();
+        req.onsuccess = () => {
+          resolve(Array.isArray(req.result) ? (req.result as ResumeCheckpointMeta[]) : []);
+        };
+        req.onerror = () => resolve([]);
+      } catch {
+        resolve([]);
+      }
+    });
+    const now = Date.now();
+    const live: ResumeCheckpointMeta[] = [];
+    for (const row of rows) {
+      if (now - (row.updatedAt || 0) >= RESUME_TTL_MS) {
+        await idbDeleteCheckpoint(db, row.key, row.totalChunks || 0);
+      } else {
+        live.push(row);
+      }
     }
-  });
+    return live;
+  } finally {
+    db.close();
+  }
 }
 
 export async function clearResumeCheckpoints(): Promise<void> {
@@ -190,7 +247,7 @@ export async function clearResumeCheckpoints(): Promise<void> {
 
 function chooseChunkSize(totalBytes: number, connections: number): number {
   if (totalBytes <= 8 * 1024 * 1024) {
-    return Math.max(512 * 1024, Math.ceil(totalBytes / Math.max(2, connections)));
+    return Math.max(512 * 1024, Math.ceil(totalBytes / Math.max(1, connections || 1)));
   }
   if (totalBytes <= 40 * 1024 * 1024) return 2 * 1024 * 1024; // 2 MB chunks
   return 4 * 1024 * 1024; // 4 MB chunks for large files
@@ -566,8 +623,8 @@ export async function downloadWithParallelRange(
   }
 
   const targetUrl = probe.finalUrl || url;
-  const workerCount = Math.max(2, Math.min(8, Math.round(connections)));
-  const chunkSize = chooseChunkSize(totalBytes, workerCount);
+  const workerCount = Math.max(1, Math.min(8, Math.round(connections || 1)));
+  const chunkSize = chooseChunkSize(totalBytes, Math.max(1, connections || 1));
   const totalChunks = Math.ceil(totalBytes / chunkSize);
   const resumeKey = makeResumeKey(targetUrl, totalBytes, probe.etag, probe.lastModified);
 

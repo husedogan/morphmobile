@@ -43,12 +43,44 @@ import {
   resolveViaCobaltEngine,
 } from './morphEnginesBridge';
 import {ensureStoragePermission, isNativeApp, writeBlobToNativeChunked} from './nativeBridge';
-import {downloadWithParallelRange} from './rangeChunkDownloader';
+import {MAX_WEB_MEMORY_BYTES, downloadWithParallelRange} from './rangeChunkDownloader';
+import {getOwnApiHeaders} from './serverApi';
 
 // Thresholds to prevent 32-bit WASM / mobile WebView Out-Of-Memory crashes on 2-hour videos
 const MAX_FFMPEG_WASM_INPUT_BYTES = 150 * 1024 * 1024; // 150 MB max for in-browser FFmpeg.wasm transcode
 const MAX_NATIVE_IMAGE_PREVIEW_BYTES = 25 * 1024 * 1024; // Read into Blob on Android only for <=25 MB image previews
 const MAX_HTML_SNIFF_BYTES = 512 * 1024; // Pages larger than 512 KB without HTML header are binary streams
+
+function isGoogleDriveUrl(url: string): boolean {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return h === 'drive.google.com' || h === 'drive.usercontent.google.com';
+  } catch {
+    return /drive(?:\.usercontent)?\.google\.com/i.test(url);
+  }
+}
+
+function createMeteredGuard(
+  net: MorphNetworkStatus,
+  prefs: Prefs,
+  lang: 'tr' | 'en',
+  onExceeded?: (msg: string) => void
+): (bytesLoaded: number) => void {
+  const limitMb = typeof prefs.cellularLimitMb === 'number' ? prefs.cellularLimitMb : 150;
+  const limitBytes = limitMb > 0 ? limitMb * 1024 * 1024 : 0;
+  const isMetered = net.connectionType === 'cellular' || Boolean(net.metered);
+  let exceeded = false;
+  return (bytesLoaded: number) => {
+    if (exceeded || limitBytes <= 0 || !isMetered || bytesLoaded <= limitBytes) return;
+    exceeded = true;
+    const msg =
+      lang === 'tr'
+        ? `Mobil veri sınırı (${limitMb} MB) aşıldı; indirme durduruldu.`
+        : `Cellular data limit (${limitMb} MB) exceeded; download stopped.`;
+    onExceeded?.(msg);
+    throw new NetworkPolicyBlockedError(msg);
+  };
+}
 
 export type LinkProgressCallback = (ratio: number, step: string, meta?: JobTelemetryMeta) => void;
 
@@ -519,7 +551,7 @@ export async function testDebridConnection(
   try {
     const res = await fetch('/api/debrid-check', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
       body: JSON.stringify({provider, apiKey: cleanedKey}),
     });
     const data = (await res.json().catch(() => null)) as DebridAccountStatus | null;
@@ -568,7 +600,7 @@ function guessFilename(urlStr: string, mime: string, headerName?: string | null)
   return `morph-download.${ext}`;
 }
 
-function resolvePreferredFileName(
+export function resolvePreferredFileName(
   preferred: string | undefined,
   urlStr: string,
   mime: string,
@@ -595,16 +627,21 @@ function resolvePreferredFileName(
     return guessed;
   }
   const guessedExt = guessed.includes('.') ? guessed.split('.').pop()!.toLowerCase() : '';
+  const cleanMime = (mime || '').split(';')[0].trim().toLowerCase();
+  const effectiveMime =
+    cleanMime && cleanMime !== 'application/octet-stream'
+      ? cleanMime
+      : guessedExt
+        ? mimeFromExt(guessedExt)
+        : '';
   const targetExt =
-    mode === 'audio'
-      ? 'mp3'
-      : mode === 'thumbnail'
-        ? guessedExt && /^(?:jpg|jpeg|png|webp|gif|avif)$/.test(guessedExt)
-          ? guessedExt
-          : 'jpg'
-        : guessedExt && !/^(?:m3u8|mpd|php|aspx|jsp|html|htm|txt)$/.test(guessedExt)
-          ? guessedExt
-          : extFromMime(mime) || (mode === 'file' ? 'bin' : 'mp4');
+    mode === 'thumbnail'
+      ? guessedExt && /^(?:jpg|jpeg|png|webp|gif|avif)$/.test(guessedExt)
+        ? guessedExt
+        : 'jpg'
+      : guessedExt && !/^(?:m3u8|mpd|php|aspx|jsp|html|htm|txt)$/.test(guessedExt)
+        ? guessedExt
+        : extFromMime(effectiveMime) || (mode === 'file' ? 'bin' : mode === 'audio' ? 'm4a' : 'mp4');
   return `${stem}.${targetExt}`;
 }
 
@@ -614,7 +651,8 @@ async function streamNativeUrlToDisk(
   extraHeaders: Record<string, string> | undefined,
   expectedBytes: number | undefined,
   onProgress: LinkProgressCallback,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onBytesLoaded?: (bytes: number) => void
 ): Promise<{directory: Directory; relPath: string; uri: string; size: number}> {
   await ensureStoragePermission(true);
 
@@ -633,10 +671,21 @@ async function streamNativeUrlToDisk(
   ];
 
   let progressListener: PluginListenerHandle | null = null;
+  let meteredErr: NetworkPolicyBlockedError | null = null;
   const startMs = Date.now();
   try {
     progressListener = await Filesystem.addListener('progress', (ev) => {
-      if (signal?.aborted) return;
+      if (signal?.aborted || meteredErr) return;
+      if (ev.bytes > 0 && onBytesLoaded) {
+        try {
+          onBytesLoaded(ev.bytes);
+        } catch (err) {
+          if (err instanceof NetworkPolicyBlockedError) {
+            meteredErr = err;
+            return;
+          }
+        }
+      }
       const total = ev.contentLength > 0 ? ev.contentLength : expectedBytes || 0;
       const elapsedSec = Math.max(0.25, (Date.now() - startMs) / 1000);
       const speedBps = ev.bytes > 0 ? ev.bytes / elapsedSec : undefined;
@@ -670,6 +719,7 @@ async function streamNativeUrlToDisk(
   let lastErr: unknown = null;
   try {
     for (const candidate of targetCandidates) {
+      if (meteredErr) throw meteredErr;
       if (signal?.aborted) throw new Error('Cancelled');
       try {
         if (candidate.path.includes('/')) {
@@ -697,10 +747,25 @@ async function streamNativeUrlToDisk(
           },
         });
 
+        if (meteredErr) {
+          await Filesystem.deleteFile({path: candidate.path, directory: candidate.dir}).catch(() => {});
+          throw meteredErr;
+        }
+
         const stat = await Filesystem.stat({
           path: candidate.path,
           directory: candidate.dir,
         });
+        if (stat.size > 0 && onBytesLoaded) {
+          try {
+            onBytesLoaded(stat.size);
+          } catch (err) {
+            if (err instanceof NetworkPolicyBlockedError) {
+              await Filesystem.deleteFile({path: candidate.path, directory: candidate.dir}).catch(() => {});
+              throw err;
+            }
+          }
+        }
         const uriRes = await Filesystem.getUri({
           path: candidate.path,
           directory: candidate.dir,
@@ -714,6 +779,7 @@ async function streamNativeUrlToDisk(
           };
         }
       } catch (err) {
+        if (err instanceof NetworkPolicyBlockedError) throw err;
         lastErr = err;
       }
     }
@@ -750,50 +816,259 @@ async function sniffSmallHtmlOnDisk(directory: Directory, relPath: string, size:
   return null;
 }
 
-async function convertVideoBlobToMp3IfRequested(
+export async function extractAudioFromNativeDiskFile(opts: {
+  sourcePath: string;
+  sourceDirectory: Directory;
+  sourceExt: string;
+  targetPath: string;
+  targetDirectory: Directory;
+  onProgress?: (ratio: number) => void;
+  signal?: AbortSignal;
+}): Promise<{size: number; uri: string} | null> {
+  if (!isNativeApp() || typeof MorphEnginesNative?.ffmpegRun !== 'function') {
+    return null;
+  }
+  if (opts.signal?.aborted) throw new Error('Cancelled');
+
+  const cacheDir = Directory.Cache;
+  const stamp = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const jobId = `morph-audio-${stamp}`;
+  const workDirRel = `morph-ff-audio-${stamp}`;
+  const safeExt = (opts.sourceExt || 'mp4').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'mp4';
+  const srcName = `src.${safeExt}`;
+  const outName = 'out.mp3';
+  const srcCachePath = `${workDirRel}/${srcName}`;
+  const outCachePath = `${workDirRel}/${outName}`;
+
+  const onAbort = () => {
+    void MorphEnginesNative.ffmpegCancel?.({jobId}).catch(() => {});
+  };
+  opts.signal?.addEventListener('abort', onAbort, {once: true});
+
+  try {
+    await Filesystem.mkdir({
+      path: workDirRel,
+      directory: cacheDir,
+      recursive: true,
+    }).catch(() => {});
+
+    await Filesystem.copy({
+      from: opts.sourcePath,
+      directory: opts.sourceDirectory,
+      to: srcCachePath,
+      toDirectory: cacheDir,
+    });
+
+    if (opts.signal?.aborted) throw new Error('Cancelled');
+    opts.onProgress?.(0.2);
+
+    const runRes = await MorphEnginesNative.ffmpegRun({
+      jobId,
+      workDirRel,
+      args: ['-y', '-i', srcName, '-vn', '-map', '0:a:0', '-c:a', 'libmp3lame', '-b:a', '192k', outName],
+    });
+
+    if (opts.signal?.aborted) throw new Error('Cancelled');
+    if (!runRes || runRes.rc !== 0) {
+      return null;
+    }
+
+    const outStat = await Filesystem.stat({path: outCachePath, directory: cacheDir});
+    if (!outStat || outStat.size <= 0) {
+      return null;
+    }
+
+    if (opts.targetPath.includes('/')) {
+      const parentDir = opts.targetPath.slice(0, opts.targetPath.lastIndexOf('/'));
+      await Filesystem.mkdir({
+        path: parentDir,
+        directory: opts.targetDirectory,
+        recursive: true,
+      }).catch(() => {});
+    }
+
+    await Filesystem.deleteFile({path: opts.targetPath, directory: opts.targetDirectory}).catch(() => {});
+    await Filesystem.copy({
+      from: outCachePath,
+      directory: cacheDir,
+      to: opts.targetPath,
+      toDirectory: opts.targetDirectory,
+    });
+
+    const stat = await Filesystem.stat({path: opts.targetPath, directory: opts.targetDirectory});
+    const uri = await Filesystem.getUri({path: opts.targetPath, directory: opts.targetDirectory});
+    opts.onProgress?.(1);
+    return {size: stat.size, uri: uri.uri || stat.uri};
+  } catch (err) {
+    if (opts.signal?.aborted || (err instanceof Error && /cancel|abort|iptal/i.test(err.message))) {
+      throw new Error('Cancelled');
+    }
+    return null;
+  } finally {
+    opts.signal?.removeEventListener('abort', onAbort);
+    await Filesystem.rmdir({path: workDirRel, directory: cacheDir, recursive: true}).catch(async () => {
+      await Filesystem.deleteFile({path: srcCachePath, directory: cacheDir}).catch(() => {});
+      await Filesystem.deleteFile({path: outCachePath, directory: cacheDir}).catch(() => {});
+    });
+  }
+}
+
+export async function convertNativeExportItemToAudioIfNeeded(
+  item: ExportItem,
+  mode: string,
+  onProgress: LinkProgressCallback,
+  signal: AbortSignal | undefined,
+  lang: 'tr' | 'en',
+  strictOnFailure = false,
+  extractFn: typeof extractAudioFromNativeDiskFile = extractAudioFromNativeDiskFile
+): Promise<ExportItem> {
+  if (mode !== 'audio') return item;
+
+  const ext = item.name.includes('.') ? item.name.split('.').pop()!.toLowerCase() : '';
+  const cleanMime = (item.mime || '').split(';')[0].trim().toLowerCase();
+  const mime =
+    cleanMime && cleanMime !== 'application/octet-stream' ? cleanMime : mimeFromExt(ext || 'mp4');
+  if (!mime.startsWith('video/') || !item.nativePath) return item;
+
+  const dir = (item.nativeDirectory ?? Directory.ExternalStorage) as Directory;
+  const stem = `${sanitizeNativeFilename(item.name.replace(/\.[^.]+$/, '')) || 'morph-audio'}.mp3`;
+  const prefix = dir === Directory.ExternalStorage ? 'Download/Morph' : 'Morph';
+  const targetPath = `${prefix}/${stem}`;
+
+  onProgress(0.95, lang === 'tr' ? `Ses çıkarılıyor (${stem})…` : `Extracting audio (${stem})…`, {
+    isDownload: true,
+    phase: 'merging',
+    filename: stem,
+    indeterminate: true,
+  });
+
+  const out = await extractFn({
+    sourcePath: item.nativePath,
+    sourceDirectory: dir,
+    sourceExt: ext || 'mp4',
+    targetPath,
+    targetDirectory: dir,
+    signal,
+  }).catch((err) => {
+    if (err instanceof Error && err.message === 'Cancelled') throw err;
+    return null;
+  });
+
+  if (!out) {
+    if (strictOnFailure) {
+      await Filesystem.deleteFile({path: item.nativePath, directory: dir}).catch(() => {});
+      throw new Error(
+        lang === 'tr'
+          ? 'Ses çıkarma (MP3 dönüşümü) başarısız oldu; video dosyası sessizce kaydedilmedi.'
+          : 'Audio extraction (MP3 conversion) failed; video file was not silently saved.'
+      );
+    }
+    const safeExt = extFromMime(mime) || 'mp4';
+    const safeName = item.name.toLowerCase().endsWith('.mp3')
+      ? `${item.name.slice(0, -4)}.${safeExt}`
+      : item.name;
+    return {...item, name: safeName, mime};
+  }
+
+  await Filesystem.deleteFile({path: item.nativePath, directory: dir}).catch(() => {});
+  return {
+    ...item,
+    id: createId(),
+    name: stem,
+    mime: 'audio/mpeg',
+    size: out.size,
+    blob: new Blob([], {type: 'audio/mpeg'}),
+    nativeUri: out.uri,
+    nativePath: targetPath,
+    nativeDirectory: dir,
+    previewUrl: undefined,
+  };
+}
+
+export async function convertVideoBlobToMp3IfRequested(
   blob: Blob,
   filename: string,
   mime: string,
   mode: string,
   onProgress: LinkProgressCallback,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  transcodeFn?: typeof runLocalFfmpegTool
 ): Promise<{blob: Blob; filename: string; mime: string}> {
-  if (mode !== 'audio' || !mime.startsWith('video/')) {
-    return {blob, filename, mime};
+  const ext = filename.includes('.') ? filename.split('.').pop()!.toLowerCase() : '';
+  const cleanMime = (mime || '').split(';')[0].trim().toLowerCase();
+  const effectiveMime =
+    cleanMime && cleanMime !== 'application/octet-stream'
+      ? cleanMime
+      : (blob.type && blob.type !== 'application/octet-stream' ? blob.type.split(';')[0].trim().toLowerCase() : '') ||
+        (ext ? mimeFromExt(ext) : 'application/octet-stream');
+
+  const safeFallbackName =
+    effectiveMime.startsWith('video/') && filename.toLowerCase().endsWith('.mp3')
+      ? `${filename.slice(0, -4)}.${extFromMime(effectiveMime) || 'mp4'}`
+      : filename;
+
+  if (mode !== 'audio' || !effectiveMime.startsWith('video/')) {
+    return {blob, filename: safeFallbackName, mime: effectiveMime};
   }
   if (blob.size === 0 || blob.size > MAX_FFMPEG_WASM_INPUT_BYTES) {
-    return {blob, filename, mime};
+    return {blob, filename: safeFallbackName, mime: effectiveMime};
   }
-  const base = filename.includes('.') ? filename.slice(0, filename.lastIndexOf('.')) : filename;
-  const picked = buildPickedFile(new File([blob], filename, {type: mime}));
+  const base = safeFallbackName.includes('.')
+    ? safeFallbackName.slice(0, safeFallbackName.lastIndexOf('.'))
+    : safeFallbackName;
+  const picked = buildPickedFile(new File([blob], safeFallbackName, {type: effectiveMime}));
   onProgress(0.84, `${base}.mp3`, {phase: 'merging', filename: `${base}.mp3`, indeterminate: false});
-  const converted = await runLocalFfmpegTool(
-    'audio_convert',
-    [picked],
-    {format: 'mp3'},
-    (r) => onProgress(0.84 + r * 0.13, `${base}.mp3`, {phase: 'merging', filename: `${base}.mp3`, indeterminate: false}),
-    signal
-  );
-  if (converted[0]) {
-    return {
-      blob: converted[0].blob,
-      filename: `${base}.mp3`,
-      mime: 'audio/mpeg',
-    };
+  const runner = transcodeFn ?? runLocalFfmpegTool;
+  try {
+    const converted = await runner(
+      'audio_convert',
+      [picked],
+      {format: 'mp3'},
+      (r) =>
+        onProgress(0.84 + r * 0.13, `${base}.mp3`, {
+          phase: 'merging',
+          filename: `${base}.mp3`,
+          indeterminate: false,
+        }),
+      signal
+    );
+    if (converted[0] && converted[0].blob.size > 0) {
+      return {
+        blob: converted[0].blob,
+        filename: `${base}.mp3`,
+        mime: 'audio/mpeg',
+      };
+    }
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) {
+      throw new Error('Cancelled');
+    }
   }
-  return {blob, filename, mime};
+  return {blob, filename: safeFallbackName, mime: effectiveMime};
 }
 
-async function readResponseWithProgress(
+export async function readResponseWithProgress(
   res: Response,
   expectedBytes: number,
   fallbackStep: string,
   onProgress: LinkProgressCallback,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  maxBytes?: number,
+  onBytesLoaded?: (bytes: number) => void
 ): Promise<Blob> {
   const contentType = res.headers.get('content-type') || 'application/octet-stream';
   if (!res.body) {
-    return await res.blob();
+    const blob = await res.blob();
+    if (maxBytes && blob.size > maxBytes) {
+      throw new Error(`Dosya PWA belleği sınırından büyük (${formatBytes(maxBytes)}).`);
+    }
+    onBytesLoaded?.(blob.size);
+    if (expectedBytes > 0 && blob.size !== expectedBytes) {
+      throw new Error(
+        `Eksik/kesik indirme: ${formatBytes(blob.size)} / beklenen ${formatBytes(expectedBytes)}`
+      );
+    }
+    return blob;
   }
   const reader = res.body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
@@ -810,8 +1085,18 @@ async function readResponseWithProgress(
       const {done, value} = await reader.read();
       if (done) break;
       if (value) {
+        if (maxBytes && received + value.byteLength > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`Dosya PWA belleği sınırından büyük (${formatBytes(maxBytes)}).`);
+        }
         chunks.push(value as Uint8Array<ArrayBuffer>);
         received += value.byteLength;
+        try {
+          onBytesLoaded?.(received);
+        } catch (err) {
+          await reader.cancel().catch(() => {});
+          throw err;
+        }
         const now = Date.now();
         if (now - lastEmitMs >= 140) {
           lastEmitMs = now;
@@ -846,6 +1131,12 @@ async function readResponseWithProgress(
     }
   } finally {
     reader.releaseLock();
+  }
+
+  if (expectedBytes > 0 && received !== expectedBytes) {
+    throw new Error(
+      `Eksik/kesik indirme: ${formatBytes(received)} / beklenen ${formatBytes(expectedBytes)}`
+    );
   }
 
   return new Blob(chunks, {type: contentType.split(';')[0].trim() || 'application/octet-stream'});
@@ -1183,6 +1474,19 @@ async function applyNativePostDownloadTrim(
     }
     const msg = err instanceof Error ? err.message : String(err);
     if (/not implemented|unimplemented|does not exist/i.test(msg)) {
+      onProgress(
+        0.99,
+        lang === 'tr'
+          ? 'Kırpma bu cihaz sürümünde desteklenmiyor; tam dosya kaydedildi.'
+          : 'Trimming is not supported on this build; the full file was saved.',
+        {
+          isDownload: true,
+          phase: 'finalizing',
+          filename: item.name,
+          bytesLoaded: item.size,
+          bytesTotal: item.size,
+        }
+      );
       return item;
     }
     throw err;
@@ -1265,6 +1569,8 @@ async function finalizeNativeDiskDownload(
     }
   }
 
+  const meteredGuard = createMeteredGuard(net, prefs, lang);
+
   // Primary Android native disk downloader (multi-connection Range + pause/resume .morphpart, zero RAM limit)
   const runNativeDiskJob = async (
     urlToFetch: string,
@@ -1279,13 +1585,26 @@ async function finalizeNativeDiskDownload(
         ? 1
         : (prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4);
     let listener: PluginListenerHandle | null = null;
+    let meteredExceededErr: NetworkPolicyBlockedError | null = null;
     const onAbort = () => {
       MorphEnginesNative.cancelDiskDownload({processId: procId}).catch(() => {});
     };
     signal?.addEventListener('abort', onAbort, {once: true});
     try {
       listener = await MorphEnginesNative.addListener('diskProgress', (ev) => {
-        if (ev.processId !== procId || signal?.aborted) return;
+        if (ev.processId !== procId || signal?.aborted || meteredExceededErr) return;
+        const observedBytes = ev.total > 0 ? Math.max(ev.bytes || 0, ev.total) : ev.bytes || 0;
+        if (observedBytes > 0) {
+          try {
+            meteredGuard(observedBytes);
+          } catch (err) {
+            if (err instanceof NetworkPolicyBlockedError) {
+              meteredExceededErr = err;
+              MorphEnginesNative.cancelDiskDownload({processId: procId}).catch(() => {});
+              return;
+            }
+          }
+        }
         if (ev.state === 'offline_wait') {
           const ratio = ev.total > 0 ? Math.min(0.96, 0.24 + (ev.bytes / ev.total) * 0.72) : -1;
           onProgress(
@@ -1381,7 +1700,20 @@ async function finalizeNativeDiskDownload(
         processId: procId,
       });
 
-      const finalMime = res.mimeType || mimeFromExt(res.fileName.split('.').pop() || 'mp4') || initialGuessMime;
+      if (meteredExceededErr) {
+        await Filesystem.deleteFile({
+          path: `Download/Morph/${res.fileName}`,
+          directory: Directory.ExternalStorage,
+        }).catch(() => {});
+        throw meteredExceededErr;
+      }
+
+      const diskExt = res.fileName.includes('.') ? res.fileName.split('.').pop()!.toLowerCase() : '';
+      const rawResMime = (res.mimeType || '').split(';')[0].trim().toLowerCase();
+      const finalMime =
+        rawResMime && rawResMime !== 'application/octet-stream'
+          ? rawResMime
+          : mimeFromExt(diskExt || 'mp4') || initialGuessMime;
       onProgress(0.98, res.fileName, {
         isDownload: true,
         phase: 'finalizing',
@@ -1402,7 +1734,17 @@ async function finalizeNativeDiskDownload(
         nativePath: `Download/Morph/${res.fileName}`,
         nativeDirectory: Directory.ExternalStorage,
       };
-      return await applyNativePostDownloadTrim(baseItem, mode, extraOptions, lang, onProgress, signal);
+      const audioChecked = await convertNativeExportItemToAudioIfNeeded(
+        baseItem,
+        mode,
+        onProgress,
+        signal,
+        lang
+      );
+      return await applyNativePostDownloadTrim(audioChecked, mode, extraOptions, lang, onProgress, signal);
+    } catch (jobErr) {
+      if (meteredExceededErr) throw meteredExceededErr;
+      throw jobErr;
     } finally {
       signal?.removeEventListener('abort', onAbort);
       if (listener) await listener.remove().catch(() => {});
@@ -1412,6 +1754,9 @@ async function finalizeNativeDiskDownload(
   try {
     return await runNativeDiskJob(targetUrl, initialName, effectiveReferer, effectiveUa);
   } catch (nativeDiskErr) {
+    if (nativeDiskErr instanceof NetworkPolicyBlockedError) {
+      throw nativeDiskErr;
+    }
     if (signal?.aborted || (nativeDiskErr instanceof Error && /cancelled|iptal/i.test(nativeDiskErr.message))) {
       throw new Error('Cancelled');
     }
@@ -1431,9 +1776,17 @@ async function finalizeNativeDiskDownload(
         onProgress,
         signal
       );
-      return await applyNativePostDownloadTrim(rawHls, mode, extraOptions, lang, onProgress, signal);
+      const trimmedHls = await applyNativePostDownloadTrim(rawHls, mode, extraOptions, lang, onProgress, signal);
+      return await convertNativeExportItemToAudioIfNeeded(trimmedHls, mode, onProgress, signal, lang, true);
     }
     if (/HTML|koruma sayfası|web sayfası/i.test(errMsg)) {
+      if (isGoogleDriveUrl(targetUrl)) {
+        throw new Error(
+          lang === 'tr'
+            ? 'Google Drive onay sayfası döndürdü; dosya indirilemedi. Bağlantıyı tarayıcıda açıp onaylayın veya doğrudan indirme linkini kullanın.'
+            : 'Google Drive returned a confirmation page; open in browser and confirm, or use a direct download link.'
+        );
+      }
       // Attempt one-shot HTML/iframe extraction before giving up
       try {
         const htmlRes = await nativeHttpFetcher.fetchText(
@@ -1461,7 +1814,22 @@ async function finalizeNativeDiskDownload(
               onProgress,
               signal
             );
-            return await applyNativePostDownloadTrim(rawNestedHls, mode, extraOptions, lang, onProgress, signal);
+            const trimmedNestedHls = await applyNativePostDownloadTrim(
+              rawNestedHls,
+              mode,
+              extraOptions,
+              lang,
+              onProgress,
+              signal
+            );
+            return await convertNativeExportItemToAudioIfNeeded(
+              trimmedNestedHls,
+              mode,
+              onProgress,
+              signal,
+              lang,
+              true
+            );
           }
           const nestedName = resolvePreferredFileName(
             extraOptions?.preferredFilename || title,
@@ -1473,6 +1841,7 @@ async function finalizeNativeDiskDownload(
           return await runNativeDiskJob(nested.url, nestedName, nested.referer || effectiveReferer, effectiveUa);
         }
       } catch (nestedErr) {
+        if (nestedErr instanceof NetworkPolicyBlockedError) throw nestedErr;
         if (nestedErr instanceof Error && /Cloudflare|Cancelled/i.test(nestedErr.message)) {
           throw nestedErr;
         }
@@ -1491,7 +1860,8 @@ async function finalizeNativeDiskDownload(
     resolved?.headers,
     resolved?.expectedBytes,
     onProgress,
-    signal
+    signal,
+    meteredGuard
   );
 
   if (signal?.aborted) {
@@ -1512,6 +1882,13 @@ async function finalizeNativeDiskDownload(
   let finalName = initialName;
   if (htmlContent !== null) {
     await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
+    if (isGoogleDriveUrl(targetUrl) && !htmlContent.trimStart().toUpperCase().startsWith('#EXTM3U')) {
+      throw new Error(
+        lang === 'tr'
+          ? 'Google Drive onay sayfası döndürdü; dosya indirilemedi. Bağlantıyı tarayıcıda açıp onaylayın veya doğrudan indirme linkini kullanın.'
+          : 'Google Drive returned a confirmation page; open in browser and confirm, or use a direct download link.'
+      );
+    }
     if (htmlContent.trimStart().toUpperCase().startsWith('#EXTM3U')) {
       if (isNativeApp()) {
         const rawFallbackHls = await downloadNativeHlsStream(
@@ -1522,7 +1899,22 @@ async function finalizeNativeDiskDownload(
           onProgress,
           signal
         );
-        return await applyNativePostDownloadTrim(rawFallbackHls, mode, extraOptions, lang, onProgress, signal);
+        const trimmedFallbackHls = await applyNativePostDownloadTrim(
+          rawFallbackHls,
+          mode,
+          extraOptions,
+          lang,
+          onProgress,
+          signal
+        );
+        return await convertNativeExportItemToAudioIfNeeded(
+          trimmedFallbackHls,
+          mode,
+          onProgress,
+          signal,
+          lang,
+          true
+        );
       }
       return await downloadAndMuxHlsStream(targetUrl, mode, title, extraOptions, lang, onProgress, signal);
     }
@@ -1549,7 +1941,8 @@ async function finalizeNativeDiskDownload(
       nested?.referer ? {Referer: nested.referer} : undefined,
       undefined,
       onProgress,
-      signal
+      signal,
+      meteredGuard
     );
     if (diskFile.size === 0) {
       await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
@@ -1565,44 +1958,103 @@ async function finalizeNativeDiskDownload(
   }
 
   const finalExt = finalName.includes('.') ? finalName.split('.').pop()!.toLowerCase() : '';
-  const finalMime = mimeFromExt(finalExt) || initialGuessMime;
+  const derivedMime = finalExt ? mimeFromExt(finalExt) : '';
+  const finalMime =
+    derivedMime && derivedMime !== 'application/octet-stream' ? derivedMime : initialGuessMime;
 
-  if (mode === 'audio' && finalMime.startsWith('video/') && diskFile.size <= MAX_FFMPEG_WASM_INPUT_BYTES) {
-    try {
-      const readBin = await Filesystem.readFile({path: diskFile.relPath, directory: diskFile.directory});
-      if (typeof readBin.data === 'string' && readBin.data.length > 0) {
-        const srcBlob = new Blob([base64ToUint8(readBin.data)], {type: finalMime});
-        const mp3Media = await convertVideoBlobToMp3IfRequested(
-          srcBlob,
-          finalName,
-          finalMime,
-          mode,
-          onProgress,
-          signal
-        );
-        if (mp3Media.mime === 'audio/mpeg') {
-          await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
-          const mp3Prefix = diskFile.directory === Directory.ExternalStorage ? 'Download/Morph' : 'Morph';
-          const mp3Path = `${mp3Prefix}/${sanitizeNativeFilename(mp3Media.filename)}`;
-          const mp3Uri = await writeBlobToNativeChunked(mp3Media.blob, mp3Path, diskFile.directory);
-          onProgress(0.98, mp3Media.filename);
-          const mp3Item: ExportItem = {
-            id: createId(),
-            name: mp3Media.filename,
-            mime: mp3Media.mime,
-            size: mp3Media.blob.size,
-            createdAt: Date.now(),
-            tool: title,
-            blob: mp3Media.blob,
-            nativeUri: mp3Uri,
-            nativePath: mp3Path,
-            nativeDirectory: diskFile.directory,
-          };
-          return await applyNativePostDownloadTrim(mp3Item, mode, extraOptions, lang, onProgress, signal);
+  if (mode === 'audio' && finalMime.startsWith('video/')) {
+    const mp3Stem = sanitizeNativeFilename(finalName.replace(/\.[^.]+$/, '')) || 'morph-audio';
+    const mp3Name = `${mp3Stem}.mp3`;
+    const mp3Prefix = diskFile.directory === Directory.ExternalStorage ? 'Download/Morph' : 'Morph';
+    const mp3Path = `${mp3Prefix}/${mp3Name}`;
+
+    const nativeMp3 = await extractAudioFromNativeDiskFile({
+      sourcePath: diskFile.relPath,
+      sourceDirectory: diskFile.directory,
+      sourceExt: finalExt || 'mp4',
+      targetPath: mp3Path,
+      targetDirectory: diskFile.directory,
+      signal,
+    }).catch((err) => {
+      if (err instanceof Error && err.message === 'Cancelled') throw err;
+      return null;
+    });
+
+    if (nativeMp3) {
+      await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
+      onProgress(0.98, mp3Name);
+      return await applyNativePostDownloadTrim(
+        {
+          id: createId(),
+          name: mp3Name,
+          mime: 'audio/mpeg',
+          size: nativeMp3.size,
+          createdAt: Date.now(),
+          tool: title,
+          blob: new Blob([], {type: 'audio/mpeg'}),
+          nativeUri: nativeMp3.uri,
+          nativePath: mp3Path,
+          nativeDirectory: diskFile.directory,
+        },
+        mode,
+        extraOptions,
+        lang,
+        onProgress,
+        signal
+      );
+    }
+
+    if (diskFile.size <= MAX_FFMPEG_WASM_INPUT_BYTES) {
+      try {
+        const readBin = await Filesystem.readFile({path: diskFile.relPath, directory: diskFile.directory});
+        if (typeof readBin.data === 'string' && readBin.data.length > 0) {
+          const srcBlob = new Blob([base64ToUint8(readBin.data)], {type: finalMime});
+          const mp3Media = await convertVideoBlobToMp3IfRequested(
+            srcBlob,
+            finalName,
+            finalMime,
+            mode,
+            onProgress,
+            signal
+          );
+          if (mp3Media.mime === 'audio/mpeg') {
+            await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
+            const wasmMp3Path = `${mp3Prefix}/${sanitizeNativeFilename(mp3Media.filename)}`;
+            const mp3Uri = await writeBlobToNativeChunked(mp3Media.blob, wasmMp3Path, diskFile.directory);
+            onProgress(0.98, mp3Media.filename);
+            const mp3Item: ExportItem = {
+              id: createId(),
+              name: mp3Media.filename,
+              mime: mp3Media.mime,
+              size: mp3Media.blob.size,
+              createdAt: Date.now(),
+              tool: title,
+              blob: mp3Media.blob,
+              nativeUri: mp3Uri,
+              nativePath: wasmMp3Path,
+              nativeDirectory: diskFile.directory,
+            };
+            return await applyNativePostDownloadTrim(mp3Item, mode, extraOptions, lang, onProgress, signal);
+          }
         }
+      } catch (convErr) {
+        if (convErr instanceof Error && convErr.message === 'Cancelled') throw convErr;
+        // Keep original file if transcode is skipped
       }
-    } catch {
-      // Keep original file if transcode is skipped
+    } else {
+      onProgress(
+        0.99,
+        lang === 'tr'
+          ? 'Ses dönüştürme atlandı; video dosyası olduğu gibi kaydedildi.'
+          : 'Audio conversion skipped; video file saved as-is.',
+        {
+          isDownload: true,
+          phase: 'finalizing',
+          filename: finalName,
+          bytesLoaded: diskFile.size,
+          bytesTotal: diskFile.size,
+        }
+      );
     }
   }
 
@@ -1934,11 +2386,12 @@ async function runSingleEngineAttempt(
       return finalizeNativeDiskDownload(cobaltTarget, normalized, mode, title, net, prefs, onProgress, signal, extraOptions);
     }
 
+    const cobaltMeteredGuard = createMeteredGuard(net, prefs, lang);
     const hasCobaltTrim = hasActiveTrimRange(extraOptions, mode);
     if (hasCobaltTrim) {
       const trimRes = await fetch('/api/download-link', {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
+        headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
         body: JSON.stringify({
           url: cobaltTarget.url,
           format: mode,
@@ -1953,13 +2406,30 @@ async function runSingleEngineAttempt(
         signal,
       });
       if (trimRes.ok) {
-        const len = Number(trimRes.headers.get('content-length') || 0) || 0;
+        const len =
+          Number(trimRes.headers.get('x-morph-expected-bytes') || trimRes.headers.get('content-length') || 0) || 0;
         if (len > 0) checkNetworkPolicyAgainstStatus(net, prefs, len, lang);
+        if (len > MAX_WEB_MEMORY_BYTES) {
+          await trimRes.body?.cancel().catch(() => {});
+          throw new Error(
+            lang === 'tr'
+              ? `Bu dosya (${formatBytes(len)}) PWA belleği sınırından büyük. Android APK veya Node sunucusu kullan.`
+              : `File (${formatBytes(len)}) exceeds the PWA memory limit. Use Android APK or Node server.`
+          );
+        }
         const ct = trimRes.headers.get('content-type') || 'video/mp4';
         const hdrName = trimRes.headers.get('x-morph-filename');
         const decodedHdrName = hdrName ? decodeURIComponent(hdrName) : '';
         const fname = guessFilename(cobaltTarget.url, ct, decodedHdrName || cobaltTarget.suggestedName);
-        const rawBlob = await readResponseWithProgress(trimRes, len, fname, onProgress, signal);
+        const rawBlob = await readResponseWithProgress(
+          trimRes,
+          len,
+          fname,
+          onProgress,
+          signal,
+          MAX_WEB_MEMORY_BYTES,
+          cobaltMeteredGuard
+        );
         await validateDownloadedMediaBlob(rawBlob, ct, mode, cobaltTarget.url, lang);
         const finalMedia = await convertVideoBlobToMp3IfRequested(rawBlob, fname, ct, mode, onProgress, signal);
         onProgress(0.98, finalMedia.filename);
@@ -1986,6 +2456,7 @@ async function runSingleEngineAttempt(
     // Try parallel HTTP Range chunked accelerator first when enabled
     if (prefs.proDlRangeAccel !== false) {
       const rangeConns = prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4;
+      let cobaltRangeTooLargeBytes = 0;
       const rangeRes = await downloadWithParallelRange({
         url: cobaltTarget.url,
         headers: cobaltTarget.headers,
@@ -1996,10 +2467,20 @@ async function runSingleEngineAttempt(
         onProbeReady: (probe) => {
           if (probe.contentLength > 0) {
             checkNetworkPolicyAgainstStatus(net, prefs, probe.contentLength, lang);
+            if (probe.contentLength > MAX_WEB_MEMORY_BYTES) {
+              cobaltRangeTooLargeBytes = probe.contentLength;
+            }
           }
         },
         onProgress,
       });
+      if (!rangeRes && cobaltRangeTooLargeBytes > MAX_WEB_MEMORY_BYTES) {
+        throw new Error(
+          lang === 'tr'
+            ? `Bu dosya (${formatBytes(cobaltRangeTooLargeBytes)}) PWA belleği sınırından büyük. Android APK veya Node sunucusu kullan.`
+            : `File (${formatBytes(cobaltRangeTooLargeBytes)}) exceeds the PWA memory limit. Use Android APK or Node server.`
+        );
+      }
       if (rangeRes) {
         const fname = guessFilename(cobaltTarget.url, rangeRes.contentType, cobaltTarget.suggestedName || rangeRes.filename);
         await validateDownloadedMediaBlob(rangeRes.blob, rangeRes.contentType || 'video/mp4', mode, cobaltTarget.url, lang);
@@ -2035,9 +2516,25 @@ async function runSingleEngineAttempt(
     }
     const len = Number(r.headers.get('content-length') || 0) || 0;
     if (len > 0) checkNetworkPolicyAgainstStatus(net, prefs, len, lang);
+    if (len > MAX_WEB_MEMORY_BYTES) {
+      await r.body?.cancel().catch(() => {});
+      throw new Error(
+        lang === 'tr'
+          ? `Bu dosya (${formatBytes(len)}) PWA belleği sınırından büyük. Android APK veya Node sunucusu kullan.`
+          : `File (${formatBytes(len)}) exceeds the PWA memory limit. Use Android APK or Node server.`
+      );
+    }
     const ct = r.headers.get('content-type') || 'video/mp4';
     const fname = guessFilename(cobaltTarget.url, ct, cobaltTarget.suggestedName);
-    const rawBlob = await readResponseWithProgress(r, len, fname, onProgress, signal);
+    const rawBlob = await readResponseWithProgress(
+      r,
+      len,
+      fname,
+      onProgress,
+      signal,
+      MAX_WEB_MEMORY_BYTES,
+      cobaltMeteredGuard
+    );
     await validateDownloadedMediaBlob(rawBlob, ct, mode, cobaltTarget.url, lang);
     const finalMedia = await convertVideoBlobToMp3IfRequested(rawBlob, fname, ct, mode, onProgress, signal);
     onProgress(0.98, finalMedia.filename);
@@ -2201,13 +2698,21 @@ async function runSingleEngineAttempt(
               onProgress,
               signal
             );
-            return await applyNativePostDownloadTrim(
+            const trimmedSniffHls = await applyNativePostDownloadTrim(
               rawSniffHls,
               mode,
               extraOptions,
               lang,
               onProgress,
               signal
+            );
+            return await convertNativeExportItemToAudioIfNeeded(
+              trimmedSniffHls,
+              mode,
+              onProgress,
+              signal,
+              lang,
+              true
             );
           }
           resolvedPlatform = {
@@ -2257,6 +2762,7 @@ async function runSingleEngineAttempt(
   if (extraOptions?.origin?.trim()) webExtraHeaders.Origin = extraOptions.origin.trim();
   const hasSplitAudioPair = Boolean(extraOptions?.audioUrl?.trim() || extraOptions?.pairedAudioUrl?.trim());
   const hasWebTrimRange = hasActiveTrimRange(extraOptions, mode);
+  const webMeteredGuard = createMeteredGuard(net, prefs, lang);
   if (
     prefs.proDlRangeAccel !== false &&
     !ytId &&
@@ -2271,6 +2777,7 @@ async function runSingleEngineAttempt(
       extraOptions?.rateLimited || prefs.concurrentFragments === 1
         ? 1
         : (prefs.proDlRangeConnections ?? prefs.concurrentFragments ?? 4);
+    let rangeTooLargeBytes = 0;
     const rangeRes = await downloadWithParallelRange({
       url: normalized,
       headers: Object.keys(webExtraHeaders).length > 0 ? webExtraHeaders : undefined,
@@ -2281,10 +2788,20 @@ async function runSingleEngineAttempt(
       onProbeReady: (probe) => {
         if (probe.contentLength > 0) {
           checkNetworkPolicyAgainstStatus(net, prefs, probe.contentLength, lang);
+          if (probe.contentLength > MAX_WEB_MEMORY_BYTES) {
+            rangeTooLargeBytes = probe.contentLength;
+          }
         }
       },
       onProgress,
     });
+    if (!rangeRes && rangeTooLargeBytes > MAX_WEB_MEMORY_BYTES) {
+      throw new Error(
+        lang === 'tr'
+          ? `Bu dosya (${formatBytes(rangeTooLargeBytes)}) PWA belleği sınırından büyük. Android APK veya Node sunucusu kullan.`
+          : `File (${formatBytes(rangeTooLargeBytes)}) exceeds the PWA memory limit. Use Android APK or Node server.`
+      );
+    }
     if (rangeRes) {
       const rawFilename = resolvePreferredFileName(
         extraOptions?.preferredFilename || title,
@@ -2294,7 +2811,9 @@ async function runSingleEngineAttempt(
         mode
       );
       const rawExt = rawFilename.includes('.') ? rawFilename.split('.').pop()! : '';
-      const rawMime = rangeRes.contentType || mimeFromExt(rawExt);
+      const cleanRangeCt = (rangeRes.contentType || '').split(';')[0].trim().toLowerCase();
+      const rawMime =
+        cleanRangeCt && cleanRangeCt !== 'application/octet-stream' ? cleanRangeCt : mimeFromExt(rawExt);
       await validateDownloadedMediaBlob(rangeRes.blob, rawMime, mode, normalized, lang);
       const speedMb = (rangeRes.avgSpeedBps / (1024 * 1024)).toFixed(1);
       diag.step(
@@ -2327,7 +2846,7 @@ async function runSingleEngineAttempt(
   const effectiveAudioUrl = extraOptions?.audioUrl?.trim() || extraOptions?.pairedAudioUrl?.trim() || undefined;
   const res = await fetch('/api/download-link', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify({
       url: normalized,
       format: mode,
@@ -2373,6 +2892,13 @@ async function runSingleEngineAttempt(
 
   const contentType = res.headers.get('content-type') || 'application/octet-stream';
   if (contentType.includes('text/html') || contentType.includes('application/xhtml')) {
+    if (isGoogleDriveUrl(normalized)) {
+      throw new Error(
+        lang === 'tr'
+          ? 'Google Drive onay sayfası döndürdü; dosya indirilemedi. Bağlantıyı tarayıcıda açıp onaylayın veya doğrudan indirme linkini kullanın.'
+          : 'Google Drive returned a confirmation page; open in browser and confirm, or use a direct download link.'
+      );
+    }
     throw new Error(
       lang === 'tr'
         ? 'Bu bağlantı doğrudan dosya yerine HTML sayfası döndürdü. Herkese açık bir medya/dosya bağlantısı yapıştır.'
@@ -2381,9 +2907,17 @@ async function runSingleEngineAttempt(
   }
 
   const totalHeader =
-    Number(res.headers.get('content-length') || res.headers.get('x-morph-expected-bytes') || 0) || 0;
+    Number(res.headers.get('x-morph-expected-bytes') || res.headers.get('content-length') || 0) || 0;
   if (totalHeader > 0) {
     checkNetworkPolicyAgainstStatus(net, prefs, totalHeader, lang);
+  }
+  if (totalHeader > MAX_WEB_MEMORY_BYTES) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(
+      lang === 'tr'
+        ? `Bu dosya (${formatBytes(totalHeader)}) PWA belleği sınırından büyük. Android APK veya Node sunucusu kullan.`
+        : `File (${formatBytes(totalHeader)}) exceeds the PWA memory limit. Use Android APK or Node server.`
+    );
   }
 
   const rawFilename = resolvePreferredFileName(
@@ -2393,11 +2927,21 @@ async function runSingleEngineAttempt(
     res.headers.get('x-morph-filename'),
     mode
   );
-  const blob = await readResponseWithProgress(res, totalHeader, rawFilename, onProgress, signal);
+  const blob = await readResponseWithProgress(
+    res,
+    totalHeader,
+    rawFilename,
+    onProgress,
+    signal,
+    MAX_WEB_MEMORY_BYTES,
+    webMeteredGuard
+  );
 
   const rawExt = rawFilename.includes('.') ? rawFilename.split('.').pop()! : '';
-  const rawMime = contentType.split(';')[0].trim() || mimeFromExt(rawExt);
-  const initialBlob = blob.type ? blob : new Blob([blob], {type: rawMime});
+  const cleanCt = contentType.split(';')[0].trim().toLowerCase();
+  const rawMime =
+    cleanCt && cleanCt !== 'application/octet-stream' ? cleanCt : mimeFromExt(rawExt);
+  const initialBlob = blob.type && blob.type !== 'application/octet-stream' ? blob : new Blob([blob], {type: rawMime});
 
   // Strict anti-empty / anti-document validation gate before returning
   await validateDownloadedMediaBlob(initialBlob, rawMime, mode, normalized, lang);
@@ -3194,40 +3738,80 @@ export async function downloadBuiltInLink(
       return directDiskItem;
     }
     try {
+      const directStaticMeteredGuard = createMeteredGuard(net, effectivePrefs, lang);
       const directRes = await fetch(normalized, {signal});
       if (directRes.ok) {
         const directCt = (directRes.headers.get('content-type') || '').toLowerCase();
-        const directBlob = await directRes.blob();
-        if (directBlob.size > 0 && !directCt.includes('text/html')) {
-          await validateDownloadedMediaBlob(
-            directBlob,
-            directCt,
-            mode === 'thumbnail' ? 'thumbnail' : 'file',
-            normalized,
-            lang
+        if (isGoogleDriveUrl(normalized) && directCt.includes('text/html')) {
+          await directRes.body?.cancel().catch(() => {});
+          throw new Error(
+            lang === 'tr'
+              ? 'Google Drive onay sayfası döndürdü; dosya indirilemedi. Bağlantıyı tarayıcıda açıp onaylayın veya doğrudan indirme linkini kullanın.'
+              : 'Google Drive returned a confirmation page; open in browser and confirm, or use a direct download link.'
           );
-          const resolvedMime =
-            directBlob.type ||
-            directCt.split(';')[0] ||
-            (guessedExt ? mimeFromExt(guessedExt) : 'application/octet-stream');
-          diag.step('builtin', `Doğrudan dosya indirmesi tamamlandı (${formatBytes(directBlob.size)})`);
-          diag.finish('success', {outputBytes: directBlob.size});
-          onProgress(0.98, safeFileName);
-          return {
-            id: createId(),
-            name: safeFileName,
-            mime: resolvedMime,
-            size: directBlob.size,
-            createdAt: Date.now(),
-            tool: title,
-            blob: directBlob,
-            previewUrl: resolvedMime.toLowerCase().startsWith('image/')
-              ? URL.createObjectURL(directBlob)
-              : undefined,
-          };
+        }
+        const directLen = Number(directRes.headers.get('content-length') || 0) || 0;
+        if (directLen > 0) checkNetworkPolicyAgainstStatus(net, effectivePrefs, directLen, lang);
+        if (directLen > MAX_WEB_MEMORY_BYTES) {
+          await directRes.body?.cancel().catch(() => {});
+          throw new Error(
+            lang === 'tr'
+              ? `Bu dosya (${formatBytes(directLen)}) PWA belleği sınırından büyük. Android APK veya Node sunucusu kullan.`
+              : `File (${formatBytes(directLen)}) exceeds the PWA memory limit. Use Android APK or Node server.`
+          );
+        }
+        if (!directCt.includes('text/html')) {
+          const directBlob = await readResponseWithProgress(
+            directRes,
+            directLen,
+            safeFileName,
+            onProgress,
+            signal,
+            MAX_WEB_MEMORY_BYTES,
+            directStaticMeteredGuard
+          );
+          if (directBlob.size > 0) {
+            await validateDownloadedMediaBlob(
+              directBlob,
+              directCt,
+              mode === 'thumbnail' ? 'thumbnail' : 'file',
+              normalized,
+              lang
+            );
+            const cleanDirectCt = directCt.split(';')[0].trim();
+            const resolvedMime =
+              (cleanDirectCt && cleanDirectCt !== 'application/octet-stream' ? cleanDirectCt : '') ||
+              (directBlob.type && directBlob.type !== 'application/octet-stream' ? directBlob.type : '') ||
+              (guessedExt ? mimeFromExt(guessedExt) : 'application/octet-stream');
+            diag.step('builtin', `Doğrudan dosya indirmesi tamamlandı (${formatBytes(directBlob.size)})`);
+            diag.finish('success', {outputBytes: directBlob.size});
+            onProgress(0.98, safeFileName);
+            return {
+              id: createId(),
+              name: safeFileName,
+              mime: resolvedMime,
+              size: directBlob.size,
+              createdAt: Date.now(),
+              tool: title,
+              blob: directBlob,
+              previewUrl: resolvedMime.toLowerCase().startsWith('image/')
+                ? URL.createObjectURL(directBlob)
+                : undefined,
+            };
+          }
         }
       }
-    } catch {
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) throw new Error('Cancelled');
+      if (err instanceof NetworkPolicyBlockedError) throw err;
+      if (
+        err instanceof Error &&
+        /PWA belleği|PWA memory limit|Eksik\/kesik indirme|Google Drive onay|Google Drive returned a confirmation/.test(
+          err.message
+        )
+      ) {
+        throw err;
+      }
       // Fall through to /api/download-link proxy if CORS blocks or payload fails validation
     }
   }
@@ -3235,41 +3819,101 @@ export async function downloadBuiltInLink(
   const hasTrimRange = hasActiveTrimRange(extraOptions, mode);
 
   // Direct CORS-accessible media files on Web/PWA: download directly in browser before hitting /api/download-link
-  const isDirectMediaFileUrl = /\.(?:mp4|webm|m4v|mov|mp3|m4a|wav|ogg|flac)(?:[?#&]|$)/i.test(normalized);
+  const isDirectMediaFileUrl =
+    /\.(?:mp4|webm|m4v|mov|mp3|m4a|aac|wav|ogg|oga|opus|flac|m4b|weba)(?:[?#&]|$)/i.test(normalized);
   if (!isNativeApp() && isDirectMediaFileUrl && mode !== 'thumbnail' && !hasTrimRange) {
     try {
+      const directMeteredGuard = createMeteredGuard(net, effectivePrefs, lang);
       const directRes = await fetch(normalized, {signal});
       if (directRes.ok) {
-        const directCt = directRes.headers.get('content-type') || '';
-        const directBlob = await directRes.blob();
-        if (directBlob.size > 512 && !directCt.toLowerCase().includes('text/html')) {
-          await validateDownloadedMediaBlob(directBlob, directCt, mode || 'video', normalized, lang);
-          const resolvedMime = directBlob.type || directCt.split(';')[0] || 'video/mp4';
-          const urlName = resolvePreferredFileName(
+        const directCtHeader = directRes.headers.get('content-type') || '';
+        const directCtLower = directCtHeader.toLowerCase();
+        if (isGoogleDriveUrl(normalized) && directCtLower.includes('text/html')) {
+          await directRes.body?.cancel().catch(() => {});
+          throw new Error(
+            lang === 'tr'
+              ? 'Google Drive onay sayfası döndürdü; dosya indirilemedi. Bağlantıyı tarayıcıda açıp onaylayın veya doğrudan indirme linkini kullanın.'
+              : 'Google Drive returned a confirmation page; open in browser and confirm, or use a direct download link.'
+          );
+        }
+        const directLen = Number(directRes.headers.get('content-length') || 0) || 0;
+        if (directLen > 0) checkNetworkPolicyAgainstStatus(net, effectivePrefs, directLen, lang);
+        if (directLen > MAX_WEB_MEMORY_BYTES) {
+          await directRes.body?.cancel().catch(() => {});
+          throw new Error(
+            lang === 'tr'
+              ? `Bu dosya (${formatBytes(directLen)}) PWA belleği sınırından büyük. Android APK veya Node sunucusu kullan.`
+              : `File (${formatBytes(directLen)}) exceeds the PWA memory limit. Use Android APK or Node server.`
+          );
+        }
+        if (!directCtLower.includes('text/html')) {
+          const urlPathPart = normalized.split('?')[0].split('#')[0];
+          const urlExt = (urlPathPart.match(/\.([a-z0-9]{2,5})$/i)?.[1] || '').toLowerCase();
+          const cleanHeaderMime = directCtHeader.split(';')[0].trim().toLowerCase();
+          const initialDirectMime =
+            (cleanHeaderMime && cleanHeaderMime !== 'application/octet-stream' ? cleanHeaderMime : '') ||
+            (urlExt ? mimeFromExt(urlExt) : '') ||
+            'video/mp4';
+          const progressName = resolvePreferredFileName(
             extraOptions?.preferredFilename || title,
             normalized,
-            resolvedMime,
+            initialDirectMime,
             undefined,
             mode
           );
-          diag.step('builtin', `Doğrudan tarayıcı indirmesi tamamlandı (${formatBytes(directBlob.size)})`);
-          diag.finish('success', {outputBytes: directBlob.size});
-          onProgress(0.98, urlName);
-          return {
-            id: createId(),
-            name: urlName,
-            mime: resolvedMime,
-            size: directBlob.size,
-            createdAt: Date.now(),
-            tool: title,
-            blob: directBlob,
-            previewUrl: resolvedMime.toLowerCase().startsWith('image/')
-              ? URL.createObjectURL(directBlob)
-              : undefined,
-          };
+          const rawBlob = await readResponseWithProgress(
+            directRes,
+            directLen,
+            progressName,
+            onProgress,
+            signal,
+            MAX_WEB_MEMORY_BYTES,
+            directMeteredGuard
+          );
+          if (rawBlob.size > 512) {
+            const rawMime =
+              (cleanHeaderMime && cleanHeaderMime !== 'application/octet-stream' ? cleanHeaderMime : '') ||
+              (rawBlob.type && rawBlob.type !== 'application/octet-stream' ? rawBlob.type : '') ||
+              (urlExt ? mimeFromExt(urlExt) : '') ||
+              'video/mp4';
+            await validateDownloadedMediaBlob(rawBlob, rawMime, mode || 'video', normalized, lang);
+            const converted = await convertVideoBlobToMp3IfRequested(
+              rawBlob,
+              progressName,
+              rawMime,
+              mode || 'video',
+              onProgress,
+              signal
+            );
+            diag.step('builtin', `Doğrudan tarayıcı indirmesi tamamlandı (${formatBytes(converted.blob.size)})`);
+            diag.finish('success', {outputBytes: converted.blob.size});
+            onProgress(0.98, converted.filename);
+            return {
+              id: createId(),
+              name: converted.filename,
+              mime: converted.mime,
+              size: converted.blob.size,
+              createdAt: Date.now(),
+              tool: title,
+              blob: converted.blob,
+              previewUrl: converted.mime.toLowerCase().startsWith('image/')
+                ? URL.createObjectURL(converted.blob)
+                : undefined,
+            };
+          }
         }
       }
-    } catch {
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) throw new Error('Cancelled');
+      if (err instanceof NetworkPolicyBlockedError) throw err;
+      if (
+        err instanceof Error &&
+        /PWA belleği|PWA memory limit|Eksik\/kesik indirme|Google Drive onay|Google Drive returned a confirmation/.test(
+          err.message
+        )
+      ) {
+        throw err;
+      }
       // Fall through to server/engine chain if CORS blocks or payload fails validation
     }
   }
@@ -3350,8 +3994,16 @@ export async function downloadBuiltInLink(
           onProgress,
           signal
         );
-        diag.finish('success', {outputBytes: dashItem.size});
-        return dashItem;
+        const dashAudio = await convertNativeExportItemToAudioIfNeeded(
+          dashItem,
+          mode,
+          onProgress,
+          signal,
+          lang,
+          true
+        );
+        diag.finish('success', {outputBytes: dashAudio.size});
+        return dashAudio;
       } catch (dashErr) {
         if (signal?.aborted || (dashErr instanceof Error && dashErr.message === 'Cancelled')) {
           throw new Error('Cancelled');
@@ -3449,9 +4101,22 @@ export async function downloadBuiltInLink(
           onProgress,
           signal
         );
-        diag.step('builtin', `Native HLS -> MP4 birleştirildi (${formatBytes(nativeHls.size)})`);
-        diag.finish('success', {outputBytes: nativeHls.size});
-        return nativeHls;
+        const nativeHlsAudio = await convertNativeExportItemToAudioIfNeeded(
+          nativeHls,
+          mode,
+          onProgress,
+          signal,
+          lang,
+          true
+        );
+        diag.step(
+          'builtin',
+          mode === 'audio'
+            ? `Native HLS -> MP3 dönüştürüldü (${formatBytes(nativeHlsAudio.size)})`
+            : `Native HLS -> MP4 birleştirildi (${formatBytes(nativeHlsAudio.size)})`
+        );
+        diag.finish('success', {outputBytes: nativeHlsAudio.size});
+        return nativeHlsAudio;
       } catch (nativeMuxErr) {
         if (signal?.aborted || (nativeMuxErr instanceof Error && nativeMuxErr.message === 'Cancelled')) {
           throw nativeMuxErr;

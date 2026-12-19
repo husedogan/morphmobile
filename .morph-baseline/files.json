@@ -1,0 +1,9 @@
+[
+  "src/engine/linkDownloader.ts",
+  "src/engine/morphEnginesBridge.ts",
+  "src/engine/rangeChunkDownloader.ts",
+  "src/engine/linkMetadata.ts",
+  "src/engine/githubUpdater.ts",
+  "src/components/LinkDownloaderPro.tsx",
+  "server.ts"
+]

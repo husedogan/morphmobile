@@ -282,8 +282,15 @@ async function startServer() {
     if ((urlObj.protocol !== 'http:' && urlObj.protocol !== 'https:') || isBlockedHost(urlObj.hostname)) {
       throw new Error('Blocked URL');
     }
-    if (urlObj.port && urlObj.port !== '80' && urlObj.port !== '443') {
-      throw new Error('Blocked Port');
+    if (urlObj.port) {
+      const portNum = Number(urlObj.port);
+      const isAllowedPort =
+        portNum === 80 ||
+        portNum === 443 ||
+        (Number.isInteger(portNum) && portNum >= 1024 && portNum <= 65535);
+      if (!isAllowedPort) {
+        throw new Error('Blocked Port');
+      }
     }
     const host = urlObj.hostname.replace(/^\[|\]$/g, '');
     const ipVersion = net.isIP(host);
@@ -804,8 +811,12 @@ async function startServer() {
           return false;
         }
         res.setHeader('Content-Type', contentType || 'application/octet-stream');
-        if (lenHeader) res.setHeader('Content-Length', lenHeader);
-        if (expectedBytes) res.setHeader('X-Morph-Expected-Bytes', String(expectedBytes));
+        if (lenHeader) {
+          res.setHeader('Content-Length', lenHeader);
+          res.setHeader('X-Morph-Expected-Bytes', lenHeader);
+        } else if (expectedBytes) {
+          res.setHeader('X-Morph-Expected-Bytes', String(expectedBytes));
+        }
         const disp = mediaResp.headers.get('content-disposition');
         if (disp) res.setHeader('Content-Disposition', disp);
         res.setHeader('X-Morph-Filename', encodeURIComponent(filename));
@@ -818,9 +829,12 @@ async function startServer() {
             if (value) res.write(Buffer.from(value));
           }
           res.end();
-        } catch {
-          if (!res.headersSent) res.status(502).end();
-          else res.end();
+        } catch (streamErr) {
+          if (!res.headersSent) {
+            res.status(502).json({detail: 'Medya akışı aktarım sırasında kesildi.'});
+          } else if (!res.writableEnded) {
+            res.destroy(streamErr instanceof Error ? streamErr : new Error('Upstream stream interrupted'));
+          }
         } finally {
           reader.releaseLock();
         }
@@ -1534,14 +1548,13 @@ async function startServer() {
       let acceptRanges = false;
 
       const contentRange = probeRes.headers.get('content-range') || '';
-      const rangeMatch = contentRange.match(/bytes\s+\d+-\d+\/(\d+)/i);
+      const rangeMatch = contentRange.match(/^bytes\s+\d+-\d+\/(\d+)$/i);
       if (probeRes.status === 206 && rangeMatch?.[1]) {
         totalLength = Number(rangeMatch[1]) || 0;
         acceptRanges = totalLength > 0;
       } else {
         totalLength = Number(probeRes.headers.get('content-length') || 0) || 0;
-        acceptRanges =
-          (probeRes.headers.get('accept-ranges') || '').toLowerCase().includes('bytes') && totalLength > 0;
+        acceptRanges = false;
       }
 
       const finalUrl = probeRes.url || parsed.toString();

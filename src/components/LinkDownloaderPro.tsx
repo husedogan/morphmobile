@@ -77,6 +77,7 @@ import {
   sniffMediaStreams,
   validateLinkInput,
 } from '../engine/linkMetadata';
+import {expandPlaylistLinks} from '../engine/linkDownloader';
 import {MorphEnginesNative, PartialDownloadEntry} from '../engine/morphEnginesBridge';
 import {isNativeApp} from '../engine/nativeBridge';
 import {WebIdmBrowserModal} from './WebIdmBrowserModal';
@@ -590,6 +591,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   };
 
   const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
+  const [playlistNotice, setPlaylistNotice] = useState<string | null>(null);
+  const [playlistExpanding, setPlaylistExpanding] = useState(false);
   const pasteFeedbackTimerRef = useRef<number | null>(null);
   const flashPasteFeedback = (msg: string) => {
     setPasteFeedback(msg);
@@ -1056,9 +1059,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       const text = await navigator.clipboard.readText();
       const cleaned = (text || '').trim();
       if (cleaned) {
-        setUrl(cleaned);
+        const found = extractAllUrlsFromPastedText(cleaned);
+        setUrl(found.length === 1 ? found[0] : cleaned);
         onClearLinkError?.();
         setPasteFeedback(null);
+        setPlaylistNotice(null);
       } else {
         flashPasteFeedback(isTr ? 'Pano boş — önce bir bağlantı kopyalayın.' : 'Clipboard is empty — copy a link first.');
       }
@@ -1123,61 +1128,110 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     }
     const clean = (inputValidation.normalizedUrl || smartAnalysis?.normalizedUrl || url).trim();
     if (!clean) return;
-    let committedStart: string | undefined;
-    let committedEnd: string | undefined;
-    if (showTrimTool && trimEnabled) {
-      committedStart = commitTrimField('start');
-      committedEnd = commitTrimField('end');
+
+    const executeDirectSingle = () => {
+      let committedStart: string | undefined;
+      let committedEnd: string | undefined;
+      if (showTrimTool && trimEnabled) {
+        committedStart = commitTrimField('start');
+        committedEnd = commitTrimField('end');
+      }
+      onClearLinkError?.();
+      const fmt = overrideFormat ?? format;
+      const q = overrideQuality ?? quality;
+      recordHistoryEntry({
+        url: clean,
+        title: meta?.title || smartAnalysis?.platformName || clean.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64),
+        platform: smartAnalysis?.platformName || meta?.platform,
+        format: fmt,
+        quality: q,
+        thumbnailUrl: meta?.thumbnailUrl,
+      });
+      if (cookieText.trim()) saveCookieProfile(cookieText);
+      const opts = buildDownloadOptions(fmt, q, overrideEngine, committedStart, committedEnd);
+      const metaTitleClean = meta?.title ? cleanMediaPageTitle(meta.title) : '';
+      if (metaTitleClean && !isGenericMediaLabel(metaTitleClean)) {
+        opts.title = metaTitleClean;
+        opts.filename = metaTitleClean;
+      }
+      if (overridePostAction && overridePostAction !== 'none') {
+        opts.postAction = overridePostAction;
+      }
+      void Promise.resolve(onRun(clean, opts)).finally(() => {
+        if (isNativeApp()) void refreshPartialDownloads();
+      });
+    };
+
+    if (!simpleMode && smartAnalysis?.contentKind === 'playlist' && !overridePostAction && !playlistExpanding) {
+      setPlaylistExpanding(true);
+      setPlaylistNotice(isTr ? 'Oynatma listesi açılıyor…' : 'Expanding playlist…');
+      void expandPlaylistLinks(clean, isTr ? 'tr' : 'en', 50)
+        .then((res) => {
+          const urls = (res.items || []).map((it) => it.url).filter(Boolean);
+          if (urls.length > 1) {
+            moveMultiPastedUrlsToQueue(urls);
+            setPlaylistNotice(
+              isTr
+                ? `${urls.length} öğe oynatma listesinden kuyruğa aktarıldı.`
+                : `${urls.length} items added from playlist to queue.`
+            );
+          } else {
+            setPlaylistNotice(
+              isTr
+                ? 'Liste genişletilemedi; tek bağlantı olarak indiriliyor.'
+                : 'Could not expand playlist; downloading as single link.'
+            );
+            executeDirectSingle();
+          }
+        })
+        .catch(() => {
+          setPlaylistNotice(
+            isTr
+              ? 'Liste genişletilemedi; tek bağlantı olarak indiriliyor.'
+              : 'Could not expand playlist; downloading as single link.'
+          );
+          executeDirectSingle();
+        })
+        .finally(() => {
+          setPlaylistExpanding(false);
+        });
+      return;
     }
-    onClearLinkError?.();
-    const fmt = overrideFormat ?? format;
-    const q = overrideQuality ?? quality;
-    recordHistoryEntry({
-      url: clean,
-      title: meta?.title || smartAnalysis?.platformName || clean.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64),
-      platform: smartAnalysis?.platformName || meta?.platform,
-      format: fmt,
-      quality: q,
-      thumbnailUrl: meta?.thumbnailUrl,
-    });
-    if (cookieText.trim()) saveCookieProfile(cookieText);
-    const opts = buildDownloadOptions(fmt, q, overrideEngine, committedStart, committedEnd);
-    const metaTitleClean = meta?.title ? cleanMediaPageTitle(meta.title) : '';
-    if (metaTitleClean && !isGenericMediaLabel(metaTitleClean)) {
-      opts.title = metaTitleClean;
-      opts.filename = metaTitleClean;
-    }
-    if (overridePostAction && overridePostAction !== 'none') {
-      opts.postAction = overridePostAction;
-    }
-    void Promise.resolve(onRun(clean, opts)).finally(() => {
-      if (isNativeApp()) void refreshPartialDownloads();
-    });
+
+    setPlaylistNotice(null);
+    executeDirectSingle();
   };
+
+  const queueDedupKey = (itemUrl: string, itemFormat: string, itemQuality: string) =>
+    `${itemUrl}|${itemFormat}|${itemQuality}`;
 
   const moveMultiPastedUrlsToQueue = (urls: string[]) => {
     if (urls.length === 0) return;
     setQueue((prev) => {
-      const existing = new Set(prev.map((q) => q.url));
-      const added: DownloadQueueItem[] = urls
-        .filter((u) => !existing.has(u))
-        .map((u) => {
-          const analysis = analyzeSmartLink(u);
-          const itemFormat: DownloadQueueItem['format'] =
-            analysis?.suggestedFormat ?? (format === 'audio' ? 'audio' : format === 'file' ? 'file' : 'video');
-          const itemQuality =
-            itemFormat === 'audio' ? (prefs?.proDlDefaultAudioQuality ?? 'mp3_320') : quality;
-          const platformLabel = analysis?.platformName ?? detectPlatformFromUrl(u).platform;
-          return {
-            id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            url: u,
-            title: `${platformLabel} · ${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 42)}`,
-            format: itemFormat,
-            quality: itemQuality,
-            selected: true,
-            status: 'pending',
-          };
+      const existing = new Set(prev.map((q) => queueDedupKey(q.url, q.format, q.quality)));
+      const added: DownloadQueueItem[] = [];
+      for (const u of urls) {
+        const analysis = analyzeSmartLink(u);
+        const itemFormat: DownloadQueueItem['format'] =
+          analysis?.suggestedFormat ?? (format === 'audio' ? 'audio' : format === 'file' ? 'file' : 'video');
+        const itemQuality =
+          itemFormat === 'audio'
+            ? (prefs?.proDlDefaultAudioQuality ?? 'mp3_320')
+            : (prefs?.proDlDefaultQuality || quality || '1080p');
+        const key = queueDedupKey(u, itemFormat, itemQuality);
+        if (existing.has(key)) continue;
+        existing.add(key);
+        const platformLabel = analysis?.platformName ?? detectPlatformFromUrl(u).platform;
+        added.push({
+          id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          url: u,
+          title: `${platformLabel} · ${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 42)}`,
+          format: itemFormat,
+          quality: itemQuality,
+          selected: true,
+          status: 'pending',
         });
+      }
       const next = [...prev, ...added];
       saveDownloadQueue(next);
       return next;
@@ -1195,26 +1249,30 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     const extractedUrls = extractAllUrlsFromPastedText(queuePasteText);
     if (extractedUrls.length === 0) return;
     setQueue((prev) => {
-      const existing = new Set(prev.map((q) => q.url));
-      const added: DownloadQueueItem[] = extractedUrls
-        .filter((u) => !existing.has(u))
-        .map((u) => {
-          const analysis = analyzeSmartLink(u);
-          const itemFormat: DownloadQueueItem['format'] =
-            analysis?.suggestedFormat ?? (format === 'audio' ? 'audio' : format === 'file' ? 'file' : 'video');
-          const itemQuality =
-            itemFormat === 'audio' ? (prefs?.proDlDefaultAudioQuality ?? 'mp3_320') : quality;
-          const platformLabel = analysis?.platformName ?? detectPlatformFromUrl(u).platform;
-          return {
-            id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            url: u,
-            title: `${platformLabel} · ${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 42)}`,
-            format: itemFormat,
-            quality: itemQuality,
-            selected: true,
-            status: 'pending',
-          };
+      const existing = new Set(prev.map((q) => queueDedupKey(q.url, q.format, q.quality)));
+      const added: DownloadQueueItem[] = [];
+      for (const u of extractedUrls) {
+        const analysis = analyzeSmartLink(u);
+        const itemFormat: DownloadQueueItem['format'] =
+          analysis?.suggestedFormat ?? (format === 'audio' ? 'audio' : format === 'file' ? 'file' : 'video');
+        const itemQuality =
+          itemFormat === 'audio'
+            ? (prefs?.proDlDefaultAudioQuality ?? 'mp3_320')
+            : (prefs?.proDlDefaultQuality || quality || '1080p');
+        const key = queueDedupKey(u, itemFormat, itemQuality);
+        if (existing.has(key)) continue;
+        existing.add(key);
+        const platformLabel = analysis?.platformName ?? detectPlatformFromUrl(u).platform;
+        added.push({
+          id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          url: u,
+          title: `${platformLabel} · ${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 42)}`,
+          format: itemFormat,
+          quality: itemQuality,
+          selected: true,
+          status: 'pending',
         });
+      }
       const next = [...prev, ...added];
       saveDownloadQueue(next);
       return next;
@@ -1239,7 +1297,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       });
     };
 
-    let cursor = 0;
+    const pendingWork: DownloadQueueItem[] = [...targets];
     const workerCount = Math.min(queueConcurrency, targets.length);
     const runWorker = async () => {
       while (!queueStoppedRef.current) {
@@ -1247,10 +1305,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           await new Promise((r) => setTimeout(r, 250));
         }
         if (queueStoppedRef.current) break;
-        const myIdx = cursor;
-        cursor += 1;
-        if (myIdx >= targets.length) break;
-        const item = targets[myIdx];
+        const item = pendingWork.shift();
+        if (!item) break;
 
         updateQueueState((prev) =>
           prev.map((q) => (q.id === item.id ? {...q, status: 'downloading' as const, error: undefined} : q))
@@ -1286,11 +1342,15 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           );
         } catch (e) {
           const msg = e instanceof Error ? e.message : 'Failed';
+          const wasPaused = queuePausedRef.current && !queueStoppedRef.current;
           const wasStopped = queueStoppedRef.current || msg === 'Cancelled';
+          if (wasPaused) {
+            pendingWork.unshift(item);
+          }
           updateQueueState((prev) =>
             prev.map((q) =>
               q.id === item.id
-                ? wasStopped
+                ? wasPaused || wasStopped
                   ? {...q, status: 'pending' as const, error: undefined}
                   : {...q, status: 'error' as const, error: msg}
                 : q
@@ -2527,6 +2587,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             {pasteFeedback && (
               <p className="mt-2 px-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
                 {pasteFeedback}
+              </p>
+            )}
+
+            {playlistNotice && (
+              <p className="mt-2 px-1 text-[11px] font-medium text-[var(--accent-text)]">
+                {playlistNotice}
               </p>
             )}
 
@@ -3803,8 +3869,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          queuePausedRef.current = !queuePausedRef.current;
-                          setQueuePaused(queuePausedRef.current);
+                          const nextPaused = !queuePausedRef.current;
+                          queuePausedRef.current = nextPaused;
+                          setQueuePaused(nextPaused);
+                          if (nextPaused) {
+                            onCancelQueue?.();
+                          }
                         }}
                         className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--accent)] bg-[var(--accent)]/15 px-3 text-xs font-bold text-[var(--accent-text)]"
                       >
@@ -4212,39 +4282,49 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         type="button"
                         onClick={() => {
                           setQueue((prev) => {
-                            const existing = new Set(prev.map((q) => q.url));
-                            const added: DownloadQueueItem[] = selectedStreams
-                              .filter((item) => !existing.has(item.url))
-                              .map((item, sIdx) => {
-                                const itemIsHls = Boolean(item.isHls || item.ext === 'M3U8');
-                                const itemFormat: DownloadQueueItem['format'] =
-                                  item.kind === 'audio'
-                                    ? 'audio'
-                                    : item.kind === 'file'
-                                      ? 'file'
-                                      : item.kind === 'image'
-                                        ? 'thumbnail'
-                                        : 'video';
-                                return {
-                                  id: `q_${Date.now()}_${sIdx}_${Math.random().toString(36).slice(2, 5)}`,
-                                  url: item.url,
-                                  title: resolveSniffedMediaTitle(item) || item.label,
-                                  format: itemFormat,
-                                  quality: itemFormat === 'audio' ? 'mp3_320' : '1080p',
-                                  selected: true,
-                                  status: 'pending',
-                                  referer: snifferReferer.trim() || item.referer || item.frameUrl || undefined,
-                                  origin: item.origin || undefined,
-                                  cookie: item.cookie || undefined,
-                                  userAgent: snifferUserAgent.trim() || item.userAgent || undefined,
-                                  isHls: itemIsHls || undefined,
-                                  audioUrl: item.audioUrl || undefined,
-                                  pairedAudioUrl:
-                                    itemFormat === 'video' && !item.audioUrl && !itemIsHls
-                                      ? resolvePairedAudioForStream(item, sniffedItems) || undefined
-                                      : undefined,
-                                };
+                            const existing = new Set(prev.map((q) => queueDedupKey(q.url, q.format, q.quality)));
+                            const added: DownloadQueueItem[] = [];
+                            selectedStreams.forEach((item, sIdx) => {
+                              const itemIsHls = Boolean(item.isHls || item.ext === 'M3U8');
+                              const itemFormat: DownloadQueueItem['format'] =
+                                item.kind === 'audio'
+                                  ? 'audio'
+                                  : item.kind === 'file'
+                                    ? 'file'
+                                    : item.kind === 'image'
+                                      ? 'thumbnail'
+                                      : 'video';
+                              const itemQuality =
+                                itemFormat === 'audio'
+                                  ? (prefs?.proDlDefaultAudioQuality ?? 'mp3_320')
+                                  : (item.variants?.[0]?.resolution ||
+                                      item.resolution ||
+                                      prefs?.proDlDefaultQuality ||
+                                      quality ||
+                                      '1080p');
+                              const key = queueDedupKey(item.url, itemFormat, itemQuality);
+                              if (existing.has(key)) return;
+                              existing.add(key);
+                              added.push({
+                                id: `q_${Date.now()}_${sIdx}_${Math.random().toString(36).slice(2, 5)}`,
+                                url: item.url,
+                                title: resolveSniffedMediaTitle(item) || item.label,
+                                format: itemFormat,
+                                quality: itemQuality,
+                                selected: true,
+                                status: 'pending',
+                                referer: snifferReferer.trim() || item.referer || item.frameUrl || undefined,
+                                origin: item.origin || undefined,
+                                cookie: item.cookie || undefined,
+                                userAgent: snifferUserAgent.trim() || item.userAgent || undefined,
+                                isHls: itemIsHls || undefined,
+                                audioUrl: item.audioUrl || undefined,
+                                pairedAudioUrl:
+                                  itemFormat === 'video' && !item.audioUrl && !itemIsHls
+                                    ? resolvePairedAudioForStream(item, sniffedItems) || undefined
+                                    : undefined,
                               });
+                            });
                             const next = [...prev, ...added];
                             saveDownloadQueue(next);
                             return next;
@@ -4493,7 +4573,19 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                     : s.kind === 'image'
                                       ? 'thumbnail'
                                       : 'video';
+                              const itemQuality =
+                                itemFmt === 'audio'
+                                  ? (prefs?.proDlDefaultAudioQuality ?? 'mp3_320')
+                                  : (s.variants?.[0]?.resolution ||
+                                      s.resolution ||
+                                      prefs?.proDlDefaultQuality ||
+                                      quality ||
+                                      '1080p');
                               setQueue((prev) => {
+                                const key = queueDedupKey(s.url, itemFmt, itemQuality);
+                                if (prev.some((q) => queueDedupKey(q.url, q.format, q.quality) === key)) {
+                                  return prev;
+                                }
                                 const next: DownloadQueueItem[] = [
                                   ...prev,
                                   {
@@ -4501,7 +4593,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                     url: s.url,
                                     title: resolveSniffedMediaTitle(s) || s.label,
                                     format: itemFmt,
-                                    quality: itemFmt === 'audio' ? 'mp3_320' : '1080p',
+                                    quality: itemQuality,
                                     selected: true,
                                     status: 'pending',
                                     referer: snifferReferer.trim() || s.referer || s.frameUrl || undefined,

@@ -300,12 +300,14 @@ export function validateLinkInput(rawInput: string): LinkInputValidationResult {
     return {valid: false, reason: 'multi_url', urls: extractedUrls};
   }
 
-  const schemeMatch = trimmed.match(/^([a-z][a-z0-9+.-]*):/i);
+  const candidate = extractedUrls.length === 1 ? extractedUrls[0] : trimmed;
+
+  const schemeMatch = candidate.match(/^([a-z][a-z0-9+.-]*):/i);
   if (schemeMatch && !/^(https?)$/i.test(schemeMatch[1])) {
     return {valid: false, reason: 'unsupported_scheme'};
   }
 
-  const analysis = analyzeSmartLink(trimmed);
+  const analysis = analyzeSmartLink(candidate);
   if (!analysis) {
     return {valid: false, reason: 'malformed'};
   }
@@ -2689,17 +2691,35 @@ export function loadDownloadQueue(): DownloadQueueItem[] {
     const raw = localStorage.getItem(DL_QUEUE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (q): q is DownloadQueueItem =>
+          Boolean(q) &&
+          typeof q === 'object' &&
+          typeof q.id === 'string' &&
+          q.id.trim().length > 0 &&
+          typeof q.url === 'string' &&
+          q.url.trim().length > 0
+      )
+      .map((q) => ({
+        ...q,
+        status: q.status === 'downloading' ? 'pending' : q.status,
+        error: q.status === 'downloading' ? undefined : q.error,
+      }));
   } catch {
     return [];
   }
 }
 
 export function saveDownloadQueue(items: DownloadQueueItem[]): void {
-  try {
-    localStorage.setItem(DL_QUEUE_KEY, JSON.stringify(items.slice(0, 100)));
-  } catch {
-    // ignore
+  for (const limit of [500, 300, 150, 100]) {
+    try {
+      localStorage.setItem(DL_QUEUE_KEY, JSON.stringify(items.slice(-limit)));
+      return;
+    } catch {
+      // Quota exceeded — retry with smaller tail slice
+    }
   }
 }
 

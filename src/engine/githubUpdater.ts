@@ -2,6 +2,7 @@ import {Directory, Filesystem} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
 import {MorphEnginesNative} from './morphEnginesBridge';
 import {ensureStoragePermission, isNativeApp, triggerWebDownload, writeBlobToNativeChunked} from './nativeBridge';
+import {getOwnApiHeaders} from './serverApi';
 
 declare const __MORPH_VERSION__: string;
 
@@ -716,12 +717,12 @@ export async function downloadMorphApkInApp(
   // 2. Web / PWA or Legacy Native Fallback: stream inside the app with live byte/percentage progress
   try {
     const streamUrl = `/api/download-stream?url=${encodeURIComponent(apkUrl)}&mode=auto`;
-    const res = await fetch(streamUrl);
+    const res = await fetch(streamUrl, {headers: getOwnApiHeaders()});
     const respCt = (res.headers.get('content-type') || '').toLowerCase();
     const isHtmlOrJson = respCt.includes('text/html') || respCt.includes('application/json') || respCt.includes('text/plain');
     if (res.ok && res.body && !isHtmlOrJson) {
       const total =
-        Number(res.headers.get('content-length') || res.headers.get('x-morph-expected-bytes') || 0) ||
+        Number(res.headers.get('x-morph-expected-bytes') || res.headers.get('content-length') || 0) ||
         expectedSize;
       const reader = res.body.getReader();
       const chunks: Uint8Array[] = [];

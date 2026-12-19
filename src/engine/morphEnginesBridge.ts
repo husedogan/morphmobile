@@ -595,6 +595,7 @@ export async function getLiveNetworkStatus(): Promise<MorphNetworkStatus> {
       }
     ).connection;
     const rawType = String(navConn?.type || '').toLowerCase();
+    const effective = String(navConn?.effectiveType || '').toLowerCase();
     let connectionType: NetworkConnectionKind = 'unknown';
     if (!online) {
       connectionType = 'none';
@@ -603,6 +604,8 @@ export async function getLiveNetworkStatus(): Promise<MorphNetworkStatus> {
     } else if (rawType === 'ethernet') {
       connectionType = 'ethernet';
     } else if (rawType === 'cellular' || rawType === 'wimax') {
+      connectionType = 'cellular';
+    } else if ((!rawType && ['slow-2g', '2g', '3g'].includes(effective)) || Boolean(navConn?.saveData)) {
       connectionType = 'cellular';
     }
     const metered = connectionType === 'cellular' || Boolean(navConn?.saveData);
