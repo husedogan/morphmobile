@@ -56,6 +56,15 @@ Bu dosya; sonraki oturumların veya başka araçların (Antigravity vb.) **neyin
 - **Değişenler:** `src/components/VideoEditor/PreviewMonitor.tsx`, `src/data/themes.ts`
 - **Özet:** Oynatma çubuğundaki tüm ikon butonlarının (Oynat/Duraklat, 1 Kare Geri/İleri, Geri/İleri Al, Keyframe, Sesi Kapat, Kare Yakala) mobilde ve kompakt yatay modda dikey dikdörtgene uzamasını önlemek için `aspect-square` ile yükseklik ve genişlik birebir eşitlendi (`--ve-tr-btn-w` 24px–32px kare aralığına ayarlandı), dış siyah çubuğun fazla dikey boşluğu daraltıldı (`py-[3px]` / `py-[2px]`) ve ortadaki süre göstergesi daha geniş/okunaklı hâle getirildi.
 
+### H. P0-1 Sonrası Ölü Kod Temizliği & Regresyon Test Sertleştirmesi
+- **Değişenler:**
+  - `src/engine/serverApi.ts`: Artık kullanılmayan `submitServerJob` export'u (satır 96–120) ve bununla boşa düşen `PickedFile` import'u silindi; `getOwnApiHeaders`, `checkServerHealth`, `submitServerUrl`, `fetchServerJobStatus`, `downloadServerOutput`, `cancelServerJob` korundu.
+  - `src/data/i18n.ts`: P0-1 sonrası 0 kullanıma düşen `Uploading` anahtarı (satır 257) silindi.
+  - `src/App.tsx`: `handleRunServer` `catch` bloğunda kalan ve sunucu link işini etkileyebilecek `activeServerJobIdRef.current = null;` satırı (satır 1852) temizlendi.
+  - `tests/v3-safe-package.test.mjs`: `handleRunServer` gövde kontratı (`serverReady`/`submitServerJob`/`pollAndFinishServerJob`/`activeServerJobIdRef` yok, koşulsuz `runEmbeddedMediaTool`), ölü export/anahtar temizlik doğrulaması ve P1-6 (`video_snapshots` → `listDir`) + P1-8 (`ultrafast`) güvenlik assert'leri eklendi.
+  - `.gitignore`: `.morph-deadcode-baseline/` eklendi.
+- **Yedek / Geri Alma:** `bash .morph-deadcode-baseline/rollback-deadcode.sh`.
+
 ---
 
 ## 2. Bilinçli Olarak UYGULANMAYAN Maddeler (Tekrar Uygulanmamalı)
@@ -88,3 +97,4 @@ Bu dosya; sonraki oturumların veya başka araçların (Antigravity vb.) **neyin
 | `.morph-gorev-baseline/` | Güvenli paket v1 (H1 + PDF lazy + testler) | `bash .morph-gorev-baseline/rollback-gorev.sh` |
 | `.morph-fontkit-fix-baseline/` | Fontkit preload düzeltmesi (v2) | `bash .morph-fontkit-fix-baseline/rollback-fontkit-fix.sh` |
 | `.morph-v3-safe-baseline/` | Güvenli motor/bağlantı paketi (v3) | `bash .morph-v3-safe-baseline/rollback-v3-safe.sh` |
+| `.morph-deadcode-baseline/` | P0-1 sonrası ölü kod temizliği | `bash .morph-deadcode-baseline/rollback-deadcode.sh` |

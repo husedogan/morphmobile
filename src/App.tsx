@@ -1849,7 +1849,6 @@ export default function App() {
           setJob({status: 'done', result});
         }
       } catch (err) {
-        activeServerJobIdRef.current = null;
         if (ctrl.signal.aborted) {
           setJob({status: 'idle'});
           return;

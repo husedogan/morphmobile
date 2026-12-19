@@ -1,4 +1,4 @@
-import {ExportItem, PickedFile, createId, mimeFromExt} from '../data/models';
+import {ExportItem, createId, mimeFromExt} from '../data/models';
 import {isNativeApp} from './nativeBridge';
 
 export interface ServerHealth {
@@ -91,32 +91,6 @@ export async function checkServerHealth(
   } finally {
     globalThis.clearTimeout(timer);
   }
-}
-
-export async function submitServerJob(
-  serverUrl: string,
-  token: string | undefined,
-  toolId: string,
-  files: PickedFile[],
-  options: Record<string, string>,
-  signal?: AbortSignal
-): Promise<string> {
-  const form = new FormData();
-  form.append('tool', toolId);
-  form.append('options', JSON.stringify(options));
-  for (const picked of files) {
-    form.append('files', picked.file, picked.name);
-  }
-
-  const res = await fetch(buildTargetUrl(serverUrl, '/api/jobs'), {
-    method: 'POST',
-    headers: buildHeaders(serverUrl, token),
-    body: form,
-    signal,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || 'Server job failed.');
-  return data.id;
 }
 
 export async function submitServerUrl(

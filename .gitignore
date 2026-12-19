@@ -21,3 +21,4 @@ public/assets/aistudio/
 .morph-gorev-baseline/
 .morph-fontkit-fix-baseline/
 .morph-v3-safe-baseline/
+.morph-deadcode-baseline/

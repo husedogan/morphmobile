@@ -254,7 +254,6 @@ const DICT: Record<string, {tr: string; en: string}> = {
 
   // Progress, Result & Errors
   Working: {tr: 'İşleniyor…', en: 'Working…'},
-  Uploading: {tr: 'Yükleniyor…', en: 'Uploading…'},
   Downloading: {tr: 'İndiriliyor…', en: 'Downloading…'},
   ResolvingLink: {tr: 'Bağlantı hazırlanıyor…', en: 'Preparing link…'},
   Saving: {tr: 'Kaydediliyor…', en: 'Saving…'},

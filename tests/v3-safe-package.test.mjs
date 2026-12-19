@@ -66,17 +66,49 @@ test('P0-2: getDebridOnlyHostName identifies MEGA, Rapidgator, Turbobit, and Nit
   assert.equal(getDebridOnlyHostName('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), null);
 });
 
-test('P0-1 safe middle ground: App.tsx runs tools on-device while preserving optional external link server', () => {
+test('P0-1 safe middle ground & dead-code cleanup: handleRunServer runs strictly on-device, submitServerJob & Uploading removed', async () => {
   const appSrc = readSrc('src/App.tsx');
-  assert.equal(appSrc.includes('submitServerJob('), false, 'handleRunServer must keep tools on-device');
+  const serverApi = await tsImport('../src/engine/serverApi.ts', import.meta.url);
+  const i18nSrc = readSrc('src/data/i18n.ts');
+
+  const runServerStart = appSrc.indexOf('const handleRunServer = useCallback(');
+  const runLinkStart = appSrc.indexOf('const handleRunLink = useCallback(', runServerStart);
+  assert.ok(runServerStart > 0 && runLinkStart > runServerStart, 'handleRunServer block should be locatable');
+  const handleRunServerBody = appSrc.slice(runServerStart, runLinkStart);
+
+  // Structural & runtime proof that handleRunServer never branches to an external server
+  assert.equal(handleRunServerBody.includes('serverReady'), false, 'handleRunServer must not branch on serverReady');
+  assert.equal(handleRunServerBody.includes('submitServerJob'), false, 'handleRunServer must not call submitServerJob');
+  assert.equal(
+    handleRunServerBody.includes('pollAndFinishServerJob'),
+    false,
+    'handleRunServer must not poll server jobs'
+  );
+  assert.equal(
+    handleRunServerBody.includes('activeServerJobIdRef'),
+    false,
+    'handleRunServer must not touch activeServerJobIdRef'
+  );
+  assert.ok(
+    handleRunServerBody.includes('runEmbeddedMediaTool('),
+    'handleRunServer must unconditionally execute runEmbeddedMediaTool on-device'
+  );
+
+  // Optional external yt-dlp link server remains preserved in handleRunLink
+  assert.equal(appSrc.includes('submitServerJob('), false, 'App.tsx must not reference submitServerJob');
   assert.equal(
     appSrc.includes('submitServerUrl('),
     true,
     'handleRunLink must preserve optional external yt-dlp server support'
   );
+
+  // Dead export & dead i18n key stay removed
+  assert.equal('submitServerJob' in serverApi, false, 'dead submitServerJob export must stay removed');
+  assert.equal(typeof serverApi.submitServerUrl, 'function', 'submitServerUrl export must stay active');
+  assert.equal(/^\s*Uploading:\s*\{/m.test(i18nSrc), false, 'dead Uploading i18n key must stay removed');
 });
 
-test('P1-4 & safety contracts: audio_fade/reverse/bleep preserve audio ext without altering risky video codec flags', () => {
+test('P1-4 & safety contracts: audio_fade/reverse/bleep preserve audio ext without altering risky video codec/snapshot flags', () => {
   const ffSrc = readSrc('src/engine/ffmpegOps.ts');
 
   const fadeIdx = ffSrc.indexOf("case 'audio_fade':");
@@ -97,8 +129,15 @@ test('P1-4 & safety contracts: audio_fade/reverse/bleep preserve audio ext witho
     assert.ok(block.includes('buildAudioEncodeArgs('), `${name} should use buildAudioEncodeArgs`);
   }
 
-  // audio_bleep stays mute-range (no forced sine tone)
+  // P1-3: audio_bleep stays mute-range (no forced sine tone)
   assert.equal(bleepBlock.includes('sine='), false);
-  // libvpx (VP8) keeps safe -b:v 1M (must not break VP8 with -b:v 0)
+  // P1-6: video_snapshots keeps multi-file WASM listDir flow (must not be routed through fixed-output execSingle)
+  const snapIdx = ffSrc.indexOf("if (toolId === 'video_snapshots')");
+  assert.ok(snapIdx > 0);
+  const snapBlock = ffSrc.slice(snapIdx, snapIdx + 1600);
+  assert.ok(snapBlock.includes('frame_%03d.') && snapBlock.includes("ffmpeg.listDir('/')"));
+  // P1-7: libvpx (VP8) keeps safe -b:v 1M (must not break VP8 with -b:v 0)
   assert.ok(ffSrc.includes("'libvpx',\n            '-b:v',\n            '1M',"));
+  // P1-8: default convert/compress video preset stays ultrafast
+  assert.ok(ffSrc.includes("const preset = options.preset || 'ultrafast';"));
 });
