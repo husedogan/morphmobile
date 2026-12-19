@@ -18,3 +18,5 @@ scripts/android-signing/*.jks
 scripts/android-signing/*.keystore
 public/assets/aistudio/
 .morph-data/
+.morph-gorev-baseline/
+.morph-fontkit-fix-baseline/

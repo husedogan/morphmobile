@@ -213,7 +213,6 @@ export default defineConfig(() => {
         output: {
           manualChunks(id) {
             if (id.includes('node_modules/@ffmpeg/')) return 'vendor-ffmpeg';
-            if (id.includes('node_modules/@pdf-lib/fontkit')) return 'vendor-fontkit';
             if (id.includes('node_modules/@cantoo/pdf-lib')) return 'vendor-pdf-crypto';
             if (id.includes('node_modules/pdf-lib')) return 'vendor-pdf-lib';
             if (id.includes('node_modules/pdfjs-dist')) return 'vendor-pdfjs';
