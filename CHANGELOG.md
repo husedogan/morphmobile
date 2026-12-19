@@ -1,5 +1,14 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.2] - Pre-release
+- **Ayar Güvenliği, Yeni Kontroller & Kuyruk/Tema Cilası (SET-01..11, DL-01/11/13):**
+  - JSON yedek dışa aktarmadan hassas anahtarlar (serverToken, cobaltApiKey, proDlDebridApiKey) gizlendi; içe aktarmaya PREF_BOOL_KEYS + izinli anahtar beyaz listesi doğrulaması eklendi.
+  - Depolama kategori temizlemeye onay diyaloğu, system-storage arama düzeltmesi ve onaylı **Ayarları Varsayılana Sıfırla** düğmesi eklendi.
+  - Yeni ayar kontrolleri: Hız Limiti, yt-dlp kanalı (Kararlı/Nightly), Disk Alt Klasörü, Tekrar İndirmeyi Atla, Dosya Adı Şablonu, Çıktıda EXIF/GPS Temizle, Kitaplık Oto Temizle, Varsayılan OCR Dili, QR Hata Düzeltme.
+  - LinkDownloaderPro: Ekrandan çıkınca aktif kuyruğun durması kaldırıldı, kuyruk yukarı/aşağı sıralama, tam hata metni ve Light Mode kontrast düzeltmeleri.
+  - App.tsx: LibraryScreen onGoStudio ve QrStudioModal onExportBlob/defaultEcc bağlantıları tamamlandı.
+  - AI Studio paketi dahil: 14 tema yenilemesi (crimson varsayılan), FFmpeg 180 sn hareketsiz watchdog + 45 dk tavan, libexpat.so.1, h264_mediacodec → libx264 yedeği, WakeLock + arka plan bildirimi, ontkit tembel yükleme ve 68/68 test.
+
 ## [1.4.9-beta.1] - Pre-release
 - **Ön sürüm (deneme):** GitHub benchmark yol haritasından Aşama 1-4 maddelerinin ilk dalgası. Beğenilmezse `v1.4.7` (`e209fa8`) sürümüne dönülebilir.
   - Tema/UX: 21 tema açılış paleti eşitlendi (FOUC yok), 42 modda `--accent-text` AA kontrastı, `devOledBlack` bağlandı, 361px kırpma düzeltmeleri, Stüdyo keşif çipleri.
