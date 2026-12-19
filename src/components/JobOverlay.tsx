@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Gauge,
   Hourglass,
   Layers,
@@ -22,6 +23,14 @@ import {
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {ExpJobDetailLevel, ExportResult, JobState, JobTelemetryMeta, formatBytes} from '../data/models';
+import {
+  JobTraceEntry,
+  JobTraceSnapshot,
+  appendJobTrace,
+  formatJobTelemetryReport,
+  loadLastJobTelemetry,
+  saveLastJobTelemetry,
+} from '../engine/jobTelemetry';
 import {sanitizeTelemetryStep} from '../engine/linkDownloader';
 import {isNativeApp} from '../engine/nativeBridge';
 import {LongPressTruncatedText} from './LongPressFullName';
@@ -986,6 +995,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [expanded, setExpanded] = useState<boolean>(false);
   const [techDetailsOpen, setTechDetailsOpen] = useState<boolean>(false);
+  const [failTechOpen, setFailTechOpen] = useState<boolean>(false);
+  const [copiedTrace, setCopiedTrace] = useState<boolean>(false);
+  const copiedTraceTimerRef = useRef<number | null>(null);
+  const [lastJobSnapshot, setLastJobSnapshot] = useState<JobTraceSnapshot | null>(() => loadLastJobTelemetry());
+  const jobSnapRef = useRef<JobTraceSnapshot | null>(lastJobSnapshot);
   const prevCollapseSignalRef = useRef(collapseSignal);
   const prevExpandSignalRef = useRef(expandSignal);
   const [capsulePos, setCapsulePos] = useState<{x: number; y: number}>(() =>
@@ -1039,10 +1053,55 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     lastMovedAt: Date.now(),
     completedDurations: {},
   });
-  const traceLogsRef = useRef<
-    Array<{phaseKey: string; tsSec: number; tag: string; code: string; pct: number; msg: string}>
-  >([]);
+  const traceLogsRef = useRef<JobTraceEntry[]>([]);
   const lastLoggedSignatureRef = useRef('');
+
+  const copyJobTraceReport = useCallback(async (snapshot: JobTraceSnapshot | null) => {
+    if (!snapshot) return;
+    const text = formatJobTelemetryReport(snapshot);
+    let copiedOk = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copiedOk = true;
+      }
+    } catch {
+      copiedOk = false;
+    }
+    if (!copiedOk) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copiedOk = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copiedOk = false;
+      }
+    }
+    if (copiedOk) {
+      setCopiedTrace(true);
+      if (copiedTraceTimerRef.current !== null) {
+        window.clearTimeout(copiedTraceTimerRef.current);
+      }
+      copiedTraceTimerRef.current = window.setTimeout(() => {
+        setCopiedTrace(false);
+        copiedTraceTimerRef.current = null;
+      }, 1500);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTraceTimerRef.current !== null) {
+        window.clearTimeout(copiedTraceTimerRef.current);
+      }
+    };
+  }, []);
 
   // Respond to external collapse signals (e.g., Android Back / popstate)
   useEffect(() => {
@@ -1094,7 +1153,6 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       }
       setIsDragging(false);
       cleanupDragRef.current?.();
-      traceLogsRef.current = [];
       lastLoggedSignatureRef.current = '';
       smoothedEtaRef.current = {stageKey: '', val: null};
       return;
@@ -1102,6 +1160,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     if (!wasRunningRef.current) {
       wasRunningRef.current = true;
       setExpanded(false);
+      setFailTechOpen(false);
       if (!hasStoredCapsulePos()) {
         setCapsulePos(getInitialCapsulePos(bottomRaised));
       } else {
@@ -1135,6 +1194,18 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           msg: initMsg,
         },
       ];
+      const initSnap: JobTraceSnapshot = {
+        id: `JOB-${start.toString(36)}`,
+        startedAt: start,
+        status: 'running',
+        title: jobTitle || initMsg,
+        ...(jobMeta?.reportCode ? {reportCode: jobMeta.reportCode} : {}),
+        ...(jobMeta ? {meta: jobMeta} : {}),
+        trace: traceLogsRef.current,
+      };
+      jobSnapRef.current = initSnap;
+      setLastJobSnapshot(initSnap);
+      saveLastJobTelemetry(initSnap);
       lastLoggedSignatureRef.current = `${initKind}|${(jobStep || initMsg).trim()}`;
     }
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
@@ -1176,7 +1247,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       const isRl = jobMeta?.phase === 'rate_limited' || jobMeta?.httpStatus === 429;
       const visual = getStageVisualMeta(nextKind, lang, isRl);
       const phaseKey = normalizeTracePhaseKey(nextKind, cleanStep);
-      const nextEntry = {
+      const nextEntry: JobTraceEntry = {
         phaseKey,
         tsSec: Math.max(0, (now - startedAt) / 1000),
         tag: visual.shortCode,
@@ -1184,15 +1255,84 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         pct: Math.min(100, Math.max(0, Math.round(jobProgress * 100))),
         msg: cleanTraceMessage(cleanStep),
       };
-      const logs = traceLogsRef.current;
-      const lastIdx = logs.length - 1;
-      if (lastIdx >= 0 && logs[lastIdx].phaseKey === phaseKey) {
-        traceLogsRef.current = [...logs.slice(0, lastIdx), nextEntry];
-      } else {
-        traceLogsRef.current = [...logs.slice(-4), nextEntry];
-      }
+      traceLogsRef.current = appendJobTrace(traceLogsRef.current, nextEntry);
+      const curSnap = jobSnapRef.current;
+      const mergedMeta = jobMeta ? {...(curSnap?.meta || {}), ...jobMeta} : curSnap?.meta;
+      const updatedSnap: JobTraceSnapshot = curSnap
+        ? {
+            ...curSnap,
+            title: jobTitle || curSnap.title,
+            ...(jobMeta?.reportCode ? {reportCode: jobMeta.reportCode} : {}),
+            ...(mergedMeta ? {meta: mergedMeta} : {}),
+            trace: traceLogsRef.current,
+          }
+        : {
+            id: `JOB-${startedAt.toString(36)}`,
+            startedAt,
+            status: 'running',
+            title: jobTitle || cleanStep,
+            ...(jobMeta?.reportCode ? {reportCode: jobMeta.reportCode} : {}),
+            ...(mergedMeta ? {meta: mergedMeta} : {}),
+            trace: traceLogsRef.current,
+          };
+      jobSnapRef.current = updatedSnap;
+      setLastJobSnapshot(updatedSnap);
+      saveLastJobTelemetry(updatedSnap);
     }
   }, [isRunning, jobStep, jobTitle, jobProgress, jobMeta, lang, startedAt]);
+
+  // Persist final snapshot when a job transitions out of running (done / cancelled / failed)
+  useEffect(() => {
+    if (job.status === 'running') return;
+    const snap = jobSnapRef.current;
+    if (!snap) return;
+
+    if (job.status === 'done' || job.status === 'cancelled') {
+      if (snap.status !== 'running' && snap.status === job.status) return;
+      const finalSnap: JobTraceSnapshot = {
+        ...snap,
+        status: job.status,
+        endedAt: snap.endedAt ?? Date.now(),
+        trace: traceLogsRef.current.length > 0 ? traceLogsRef.current : snap.trace,
+      };
+      jobSnapRef.current = finalSnap;
+      setLastJobSnapshot(finalSnap);
+      saveLastJobTelemetry(finalSnap);
+      return;
+    }
+
+    if (job.status === 'failed' || (job.status === 'idle' && linkFailedNotice && snap.status === 'running')) {
+      const mergedMeta = linkFailedNotice?.meta
+        ? {...(snap.meta || {}), ...linkFailedNotice.meta}
+        : snap.meta;
+      const resolvedReportCode =
+        (job.status === 'failed' ? job.reportCode : undefined) ||
+        linkFailedNotice?.reportCode ||
+        mergedMeta?.reportCode ||
+        snap.reportCode;
+      const resolvedError =
+        (job.status === 'failed' ? job.message : undefined) ||
+        linkFailedNotice?.message ||
+        snap.error;
+      const alreadyFinalized =
+        snap.status === 'failed' &&
+        snap.reportCode === resolvedReportCode &&
+        snap.error === resolvedError;
+      if (alreadyFinalized) return;
+      const finalSnap: JobTraceSnapshot = {
+        ...snap,
+        status: 'failed',
+        endedAt: snap.endedAt ?? Date.now(),
+        ...(resolvedReportCode ? {reportCode: resolvedReportCode} : {}),
+        ...(resolvedError ? {error: resolvedError} : {}),
+        ...(mergedMeta ? {meta: mergedMeta} : {}),
+        trace: traceLogsRef.current.length > 0 ? traceLogsRef.current : snap.trace,
+      };
+      jobSnapRef.current = finalSnap;
+      setLastJobSnapshot(finalSnap);
+      saveLastJobTelemetry(finalSnap);
+    }
+  }, [job, linkFailedNotice]);
 
   useEffect(() => {
     onExpandedChange?.(hasTerminalDone || ((isRunning || hasTerminalFail) && expanded));
@@ -1534,6 +1674,140 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                 </p>
               )}
             </div>
+            {effectiveDetailLevel === 'technical' && lastJobSnapshot && (() => {
+              const snapMeta = lastJobSnapshot.meta;
+              const failCode =
+                lastJobSnapshot.reportCode || linkFailedNotice.reportCode || snapMeta?.reportCode || '—';
+              const failSelEng = snapMeta?.selectedEngine || '';
+              const failActEng = snapMeta?.activeEngine || '';
+              const failEngineLabel =
+                failSelEng && failActEng && failSelEng !== failActEng
+                  ? `${failSelEng} → ${failActEng}`
+                  : failActEng || failSelEng || '—';
+              const failTrace = lastJobSnapshot.trace.slice(-40);
+              const failLastCode = failTrace.length > 0 ? failTrace[failTrace.length - 1].code : '—';
+              const failHttpPart = snapMeta?.httpStatus ? `HTTP ${snapMeta.httpStatus}` : '';
+              const failAttemptPart =
+                snapMeta?.attempt !== undefined
+                  ? `${snapMeta.attempt}/${snapMeta.maxAttempts ?? snapMeta.attempt}`
+                  : '';
+              const failHttpLabel =
+                [failHttpPart, failAttemptPart].filter(Boolean).join(' · ') || '—';
+
+              return (
+                <div className="mt-3 overflow-hidden rounded-xl border border-[var(--line)]/80 bg-[var(--inset)]/55 text-left">
+                  <div className="flex items-center justify-between gap-2 px-3 py-2">
+                    <button
+                      type="button"
+                      aria-expanded={failTechOpen}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFailTechOpen((prev) => !prev);
+                      }}
+                      className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-[var(--ink)]">
+                        <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                        <span className="truncate">
+                          {lang === 'tr' ? 'Teknik Ayrıntılar' : 'Technical Details'}
+                        </span>
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1.5">
+                        <span className="font-mono-num rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--muted)]">
+                          {failTrace.length > 0
+                            ? lang === 'tr'
+                              ? `${failTrace.length} kayıt`
+                              : `${failTrace.length} logs`
+                            : failLastCode}
+                        </span>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 text-[var(--muted)] transition-transform duration-200 ${
+                            failTechOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Teknik izi kopyala"
+                      title={lang === 'tr' ? 'Teknik izi kopyala' : 'Copy technical trace'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void copyJobTraceReport(lastJobSnapshot);
+                      }}
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--line)]/70 bg-[var(--surface)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                    >
+                      {copiedTrace ? (
+                        <Check className="h-3 w-3 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                    </button>
+                  </div>
+
+                  {failTechOpen && (
+                    <div className="space-y-2 border-t border-[var(--line)]/60 px-3 py-2.5">
+                      <dl className="divide-y divide-[var(--line)]/45 text-[11px]">
+                        <div className="flex items-center justify-between gap-3 py-1 first:pt-0">
+                          <dt className="text-[var(--muted)]">{lang === 'tr' ? 'Kod' : 'Code'}</dt>
+                          <dd className="font-mono-num truncate font-semibold text-[var(--accent-text)]">
+                            {failCode}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 py-1">
+                          <dt className="text-[var(--muted)]">{lang === 'tr' ? 'Motor' : 'Engine'}</dt>
+                          <dd className="font-mono-num truncate font-semibold text-[var(--ink)]">
+                            {failEngineLabel}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 py-1">
+                          <dt className="text-[var(--muted)]">{lang === 'tr' ? 'Aşama Kodu' : 'Stage Code'}</dt>
+                          <dd className="font-mono-num truncate font-semibold text-[var(--ink)]">
+                            {failLastCode}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 py-1 last:pb-0">
+                          <dt className="text-[var(--muted)]">{lang === 'tr' ? 'HTTP Durumu' : 'HTTP Status'}</dt>
+                          <dd className="font-mono-num truncate font-semibold text-[var(--ink)]">
+                            {failHttpLabel}
+                          </dd>
+                        </div>
+                      </dl>
+
+                      {failTrace.length > 0 && (
+                        <div className="max-h-36 overflow-y-auto divide-y divide-[var(--line)]/40 rounded-lg border border-[var(--line)]/55 bg-[var(--surface)]/75">
+                          {failTrace.map((entry, idx) => {
+                            const isLatest = idx === failTrace.length - 1;
+                            return (
+                              <div
+                                key={`${entry.phaseKey}-${idx}`}
+                                className={`grid grid-cols-[42px_auto_minmax(0,1fr)_34px] items-center gap-1.5 px-2 py-1.5 text-[10px] ${
+                                  isLatest ? 'bg-[var(--inset)]/70 text-[var(--ink)]' : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                <span className="font-mono-num whitespace-nowrap text-[9.5px] text-[var(--accent-text)]">
+                                  +{entry.tsSec.toFixed(1)}s
+                                </span>
+                                <span
+                                  title={entry.tag}
+                                  className="rounded bg-[var(--inset)] px-1 py-0.5 font-mono text-[8.5px] font-semibold text-[var(--muted)]"
+                                >
+                                  {entry.code}
+                                </span>
+                                <span className="min-w-0 break-normal leading-snug">{entry.msg}</span>
+                                <span className="font-mono-num text-right text-[9.5px] font-semibold">
+                                  %{entry.pct}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             <div className="mt-4 flex items-center gap-2 border-t border-[var(--line)]/65 pt-3">
               <button
                 type="button"
@@ -2481,6 +2755,35 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                   ? `${segDoneReal ?? 0}/${segTotalReal}`
                   : naText;
               const logCount = traceLogsRef.current.length;
+              const hasByteTelemetry =
+                (typeof jobMeta?.bytesLoaded === 'number' && jobMeta.bytesLoaded > 0) ||
+                (typeof jobMeta?.bytesTotal === 'number' && jobMeta.bytesTotal > 0);
+              const techDataLabel = hasByteTelemetry
+                ? typeof jobMeta?.bytesTotal === 'number' && jobMeta.bytesTotal > 0
+                  ? `${formatBytes(jobMeta?.bytesLoaded ?? 0)} / ${formatBytes(jobMeta.bytesTotal)}`
+                  : formatBytes(jobMeta?.bytesLoaded ?? 0)
+                : null;
+              const techSpeedLabel =
+                typeof jobMeta?.speedBps === 'number' && jobMeta.speedBps > 0
+                  ? formatSpeedBps(jobMeta.speedBps, lang)
+                  : null;
+              const liveCopySnapshot: JobTraceSnapshot = jobSnapRef.current
+                ? {
+                    ...jobSnapRef.current,
+                    title: jobTitle || jobSnapRef.current.title,
+                    ...(jobMeta?.reportCode ? {reportCode: jobMeta.reportCode} : {}),
+                    ...(jobMeta ? {meta: {...(jobSnapRef.current.meta || {}), ...jobMeta}} : {}),
+                    trace: traceLogsRef.current,
+                  }
+                : {
+                    id: `JOB-${startedAt.toString(36)}`,
+                    startedAt,
+                    status: 'running',
+                    title: jobTitle || stageCode,
+                    ...(jobMeta?.reportCode ? {reportCode: jobMeta.reportCode} : {}),
+                    ...(jobMeta ? {meta: jobMeta} : {}),
+                    trace: traceLogsRef.current,
+                  };
 
               return (
                 <div className="overflow-hidden rounded-xl border border-[var(--line)]/80 bg-[var(--surface)]/75">
@@ -2550,7 +2853,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                             {workerSlotLabel}
                           </dd>
                         </div>
-                        <div className="flex items-center justify-between gap-3 py-1.5 last:pb-0">
+                        <div className="flex items-center justify-between gap-3 py-1.5">
                           <dt className="text-[var(--muted)]">
                             {lang === 'tr' ? 'Ortam' : 'Runtime'}
                           </dt>
@@ -2558,13 +2861,71 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                             {runtimeLabel}
                           </dd>
                         </div>
+                        {jobMeta?.reportCode && (
+                          <div className="flex items-center justify-between gap-3 py-1.5">
+                            <dt className="text-[var(--muted)]">{lang === 'tr' ? 'Kod' : 'Code'}</dt>
+                            <dd className="font-mono-num truncate font-semibold text-[var(--accent-text)]">
+                              {jobMeta.reportCode}
+                            </dd>
+                          </div>
+                        )}
+                        {jobMeta?.phase && (
+                          <div className="flex items-center justify-between gap-3 py-1.5">
+                            <dt className="text-[var(--muted)]">{lang === 'tr' ? 'Faz' : 'Phase'}</dt>
+                            <dd className="font-mono-num truncate font-semibold text-[var(--ink)]">
+                              {jobMeta.phase}
+                            </dd>
+                          </div>
+                        )}
+                        {techDataLabel && (
+                          <div className="flex items-center justify-between gap-3 py-1.5">
+                            <dt className="text-[var(--muted)]">{lang === 'tr' ? 'Veri' : 'Data'}</dt>
+                            <dd className="font-mono-num truncate font-semibold text-[var(--ink)]">
+                              {techDataLabel}
+                            </dd>
+                          </div>
+                        )}
+                        {techSpeedLabel && (
+                          <div className="flex items-center justify-between gap-3 py-1.5">
+                            <dt className="text-[var(--muted)]">{lang === 'tr' ? 'Hız' : 'Speed'}</dt>
+                            <dd className="font-mono-num truncate font-semibold text-[var(--ink)]">
+                              {techSpeedLabel}
+                            </dd>
+                          </div>
+                        )}
+                        {jobMeta?.sourceDomain && (
+                          <div className="flex items-center justify-between gap-3 py-1.5 last:pb-0">
+                            <dt className="text-[var(--muted)]">{lang === 'tr' ? 'Kaynak' : 'Source'}</dt>
+                            <dd className="font-mono-num truncate font-medium text-[var(--muted)]">
+                              {jobMeta.sourceDomain}
+                            </dd>
+                          </div>
+                        )}
                       </dl>
 
                       {logCount > 0 && (
                         <div className="space-y-1.5 border-t border-[var(--line)]/55 pt-2">
                           <div className="flex items-center justify-between text-[10px] font-semibold text-[var(--muted)]">
                             <span>{lang === 'tr' ? 'İşlem Kayıtları' : 'Activity Logs'}</span>
-                            <span className="font-mono-num">{logCount}</span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="font-mono-num">{logCount}</span>
+                              <button
+                                type="button"
+                                aria-label="Teknik izi kopyala"
+                                title={lang === 'tr' ? 'Teknik izi kopyala' : 'Copy technical trace'}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void copyJobTraceReport(liveCopySnapshot);
+                                }}
+                                className="flex h-5 w-5 items-center justify-center rounded border border-[var(--line)]/70 bg-[var(--inset)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                              >
+                                {copiedTrace ? (
+                                  <Check className="h-3 w-3 text-emerald-500" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                              </button>
+                            </span>
                           </div>
                           <div className="max-h-36 overflow-y-auto divide-y divide-[var(--line)]/40 rounded-lg border border-[var(--line)]/55 bg-[var(--inset)]/60">
                             {traceLogsRef.current.map((entry, idx) => {
@@ -2579,8 +2940,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                                   <span className="font-mono-num whitespace-nowrap text-[9.5px] text-[var(--accent-text)]">
                                     +{entry.tsSec.toFixed(1)}s
                                   </span>
-                                  <span className="rounded bg-[var(--surface)] px-1 py-0.5 font-mono text-[8.5px] font-semibold text-[var(--muted)]">
-                                    {entry.tag}
+                                  <span
+                                    title={entry.tag}
+                                    className="rounded bg-[var(--surface)] px-1 py-0.5 font-mono text-[8.5px] font-semibold text-[var(--muted)]"
+                                  >
+                                    {entry.code}
                                   </span>
                                   <span className="min-w-0 break-normal leading-snug">{entry.msg}</span>
                                   <span className="font-mono-num text-right text-[9.5px] font-semibold">
