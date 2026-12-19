@@ -9856,7 +9856,8 @@ async function runLocalFfmpegToolInternal(
       }
       case 'audio_fade': {
         const fadeD = Math.min(15, Math.max(0.5, Number(options.fadeSec) || 2));
-        outName = `${curFile.baseName}-fade.mp3`;
+        const outExt = resolveAudioOutExt(curExt);
+        outName = `${curFile.baseName}-fade.${outExt}`;
         let dur = 0;
         if (hasNativeFfmpeg() && !(ffmpegInstance && ffmpegInstance.loaded)) {
           dur = await probeAudioDurationLite(curFile.file);
@@ -9876,12 +9877,13 @@ async function runLocalFfmpegToolInternal(
           outStart > 0
             ? `afade=t=in:st=0:d=${fadeD},afade=t=out:st=${outStart}:d=${fadeD}`
             : `afade=t=in:st=0:d=${fadeD},areverse,afade=t=in:st=0:d=${fadeD},areverse`;
-        args = ['-i', curInName, '-vn', '-af', af, '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName];
+        args = buildAudioEncodeArgs(curInName, outExt, outName, ['-af', af]);
         break;
       }
       case 'audio_reverse': {
-        outName = `${curFile.baseName}-reversed.mp3`;
-        args = ['-i', curInName, '-vn', '-af', 'areverse', '-c:a', 'libmp3lame', '-q:a', '2', '-y', outName];
+        const outExt = resolveAudioOutExt(curExt);
+        outName = `${curFile.baseName}-reversed.${outExt}`;
+        args = buildAudioEncodeArgs(curInName, outExt, outName, ['-af', 'areverse']);
         break;
       }
       case 'audio_channels': {
@@ -9932,22 +9934,14 @@ async function runLocalFfmpegToolInternal(
         break;
       }
       case 'audio_bleep': {
-        outName = `${curFile.baseName}-muted-range.mp3`;
+        const outExt = resolveAudioOutExt(curExt);
+        outName = `${curFile.baseName}-muted-range.${outExt}`;
         const sSec = parseTimestampToSeconds(options.start || '0');
         const eSec = Math.max(sSec + 0.2, parseTimestampToSeconds(options.end || String(sSec + 2)));
-        args = [
-          '-i',
-          curInName,
-          '-vn',
+        args = buildAudioEncodeArgs(curInName, outExt, outName, [
           '-af',
           `volume=enable='between(t,${sSec},${eSec})':volume=0`,
-          '-c:a',
-          'libmp3lame',
-          '-q:a',
-          '2',
-          '-y',
-          outName,
-        ];
+        ]);
         break;
       }
       case 'convert': {

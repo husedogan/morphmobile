@@ -60,6 +60,19 @@ function isGoogleDriveUrl(url: string): boolean {
   }
 }
 
+export function getDebridOnlyHostName(rawUrl: string): string | null {
+  try {
+    const h = new URL(rawUrl.trim()).hostname.replace(/^www\./, '').toLowerCase();
+    if (h === 'mega.nz' || h === 'mega.co.nz') return 'MEGA';
+    if (h === 'rapidgator.net' || h.endsWith('.rapidgator.net') || h === 'rg.to') return 'Rapidgator';
+    if (h === 'turbobit.net' || h.endsWith('.turbobit.net')) return 'Turbobit';
+    if (h === 'nitroflare.com' || h.endsWith('.nitroflare.com')) return 'Nitroflare';
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function createMeteredGuard(
   net: MorphNetworkStatus,
   prefs: Prefs,
@@ -2562,6 +2575,17 @@ async function runSingleEngineAttempt(
     trimmedDebridKey
       ? {provider: prefs.proDlDebridProvider, apiKey: trimmedDebridKey}
       : undefined;
+
+  if (!debridConfig) {
+    const debridOnlyHost = getDebridOnlyHostName(normalized);
+    if (debridOnlyHost) {
+      throw new Error(
+        lang === 'tr'
+          ? `${debridOnlyHost} bağlantıları doğrudan çözülemez; yalnızca Real-Debrid veya AllDebrid API anahtarı ile indirilebilir. Ayarlar > İndirme bölümünden Debrid anahtarı ekleyebilirsiniz.`
+          : `${debridOnlyHost} links cannot be resolved directly and require a Real-Debrid or AllDebrid API key. Add a Debrid key under Settings > Downloads.`
+      );
+    }
+  }
 
   if (isNativeApp()) {
     if (signal?.aborted) throw new Error('Cancelled');

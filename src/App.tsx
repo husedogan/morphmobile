@@ -239,7 +239,6 @@ import {
   checkServerHealth,
   downloadServerOutput,
   fetchServerJobStatus,
-  submitServerJob,
   submitServerUrl,
 } from './engine/serverApi';
 
@@ -1750,14 +1749,11 @@ export default function App() {
         status: 'running',
         title,
         progress: isVideoStudio ? 0.02 : 0.05,
-        step:
-          serverReady && !isVideoStudio
-            ? t('Uploading', lang)
-            : isVideoStudio
-              ? lang === 'tr'
-                ? 'Hazırlanıyor…'
-                : 'Preparing…'
-              : t('Working', lang),
+        step: isVideoStudio
+          ? lang === 'tr'
+            ? 'Hazırlanıyor…'
+            : 'Preparing…'
+          : t('Working', lang),
         canCancel: true,
       });
 
@@ -1774,20 +1770,6 @@ export default function App() {
         });
       }
       try {
-        if (serverReady && !isVideoStudio) {
-          const jobId = await submitServerJob(
-            prefs.serverUrl,
-            prefs.serverToken,
-            tool.id,
-            files,
-            options,
-            ctrl.signal
-          );
-          const sourceBytes = files.reduce((s, f) => s + f.size, 0);
-          await pollAndFinishServerJob(prefs.serverUrl, prefs.serverToken, jobId, title, sourceBytes, ctrl);
-          return;
-        }
-
         const effectiveOptions = isVideoStudio
           ? {
               ...options,
@@ -1879,7 +1861,7 @@ export default function App() {
             level: 'error',
             source: isVideoStudio ? 'video_studio' : 'job',
             code: diag.code,
-            engine: diag.engine ?? (serverReady && !isVideoStudio ? 'server' : 'browser'),
+            engine: diag.engine ?? (isNativeApp() ? 'native' : 'browser'),
             stage: diag.stage || tool.id,
             rc: diag.rc,
             message,
@@ -1916,10 +1898,6 @@ export default function App() {
       prefs.expExportOverlapNormalVideo,
       prefs.expExportPipAudio,
       prefs.expJobFloatingDefault,
-      prefs.serverToken,
-      prefs.serverUrl,
-      pollAndFinishServerJob,
-      serverReady,
       showToast,
     ]
   );

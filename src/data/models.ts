@@ -2343,6 +2343,11 @@ export function mimeFromExt(ext: string): string {
       return 'image/png';
     case 'webp':
       return 'image/webp';
+    case 'avif':
+      return 'image/avif';
+    case 'heic':
+    case 'heif':
+      return 'image/heic';
     case 'gif':
       return 'image/gif';
     case 'bmp':
@@ -2355,8 +2360,20 @@ export function mimeFromExt(ext: string): string {
       return 'application/pdf';
     case 'zip':
       return 'application/zip';
+    case 'rar':
+      return 'application/vnd.rar';
+    case '7z':
+      return 'application/x-7z-compressed';
+    case 'tar':
+      return 'application/x-tar';
+    case 'gz':
+      return 'application/gzip';
+    case 'epub':
+      return 'application/epub+zip';
     case 'mp4':
       return 'video/mp4';
+    case 'm4v':
+      return 'video/x-m4v';
     case 'webm':
       return 'video/webm';
     case 'mov':
@@ -2367,10 +2384,16 @@ export function mimeFromExt(ext: string): string {
       return 'video/x-msvideo';
     case 'ts':
       return 'video/mp2t';
+    case 'm3u8':
+      return 'application/vnd.apple.mpegurl';
+    case 'mpd':
+      return 'application/dash+xml';
     case 'mp3':
       return 'audio/mpeg';
     case 'm4a':
       return 'audio/mp4';
+    case 'aac':
+      return 'audio/aac';
     case 'wav':
       return 'audio/wav';
     case 'flac':
@@ -2379,10 +2402,16 @@ export function mimeFromExt(ext: string): string {
       return 'audio/ogg';
     case 'opus':
       return 'audio/opus';
+    case 'doc':
+      return 'application/msword';
     case 'docx':
       return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    case 'xls':
+      return 'application/vnd.ms-excel';
     case 'xlsx':
       return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    case 'ppt':
+      return 'application/vnd.ms-powerpoint';
     case 'pptx':
       return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
     case 'html':
@@ -2390,6 +2419,8 @@ export function mimeFromExt(ext: string): string {
       return 'text/html;charset=utf-8';
     case 'csv':
       return 'text/csv;charset=utf-8';
+    case 'tsv':
+      return 'text/tab-separated-values;charset=utf-8';
     case 'json':
       return 'application/json;charset=utf-8';
     case 'md':

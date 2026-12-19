@@ -961,17 +961,50 @@ export function analyzeSmartLink(rawInput: string): SmartLinkAnalysis | null {
   };
 }
 
+const SUPPORTED_PLATFORM_NAMES = new Set<string>([
+  'YouTube',
+  'YouTube Music',
+  'Instagram',
+  'TikTok',
+  'X / Twitter',
+  'Vimeo',
+  'SoundCloud',
+  'Reddit',
+  'Facebook',
+  'Twitch',
+  'Dailymotion',
+  'Bluesky',
+  'Spotify',
+  'Pinterest',
+  'Pixeldrain',
+  'Gofile',
+  'MediaFire',
+  'Yandex Disk',
+  'Buzzheavier',
+  'Google Drive',
+  'Dropbox',
+  'Krakenfiles',
+  '1fichier',
+  'Qiwi.gg',
+  'Workupload',
+  'MEGA',
+  'Rapidgator',
+  'Turbobit',
+  'Nitroflare',
+]);
+
 export function isSupportedMediaUrl(text: string): boolean {
   const trimmed = text.trim();
   if (!/^https?:\/\/\S+$/i.test(trimmed)) return false;
-  return /(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|twitter\.com|x\.com|vimeo\.com|soundcloud\.com|reddit\.com|redd\.it|facebook\.com|fb\.watch|twitch\.tv|dailymotion\.com|dai\.ly|bsky\.app|pinterest\.|pin\.it|\.(mp4|webm|m3u8|mpd|mp3|m4a|wav|ogg|mov|mkv)(\?|$))/i.test(
-    trimmed
-  );
+  const {platform} = detectPlatformFromUrl(trimmed);
+  if (SUPPORTED_PLATFORM_NAMES.has(platform)) return true;
+  return /\.(mp4|webm|m3u8|mpd|mp3|m4a|aac|wav|flac|ogg|opus|mov|mkv|m4v)(\?|$)/i.test(trimmed);
 }
 
 export function estimateSizeByQuality(quality: string, durationSec = 240): number {
   const sec = Math.max(15, durationSec);
   const kbpsMap: Record<string, number> = {
+    best: 9500,
     '2160p': 22000,
     '1440p': 12000,
     '1080p60': 7800,
