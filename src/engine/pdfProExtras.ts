@@ -1,4 +1,3 @@
-import fontkit from '@pdf-lib/fontkit';
 import {
   PDFCheckBox,
   PDFDocument,
@@ -169,6 +168,7 @@ export async function exportMarkdownToPdfBlob(rawText: string, docTitle: string)
   const ttfBytes = await loadBundledUnicodeTtf();
   if (ttfBytes) {
     try {
+      const {default: fontkit} = await import('@pdf-lib/fontkit');
       doc.registerFontkit(fontkit);
       const unicodeFont = await doc.embedFont(ttfBytes, {subset: false});
       const margin = 48;

@@ -2427,7 +2427,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             : []),
         ];
         return (
-          <MorphTabBar
+          <MorphTabBar<DownloaderTab>
             ariaLabel={isTr ? 'İndirici modları' : 'Downloader modes'}
             activeId={activeTab}
             onChange={setActiveTab}

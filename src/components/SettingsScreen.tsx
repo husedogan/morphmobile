@@ -6436,7 +6436,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           : 'Choose the expanding animation for Settings, Library, and panel tab bars.'}
                       </p>
                       <div className="mb-2.5 rounded-xl border border-[var(--line)]/70 bg-[var(--paper)]/55 p-2">
-                        <MorphTabBar
+                        <MorphTabBar<'appearance' | 'studio' | 'downloads' | 'system'>
                           expandAllOnWide={false}
                           ariaLabel={lang === 'tr' ? 'Sekme geçiş önizlemesi' : 'Tab transition preview'}
                           transitionMode={activeTabTr}
@@ -6810,7 +6810,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </div>
 
                   {/* 2. Expanding Solid-Accent Section Switcher — matches Settings & Library */}
-                  <MorphTabBar
+                  <MorphTabBar<'layout' | 'engine' | 'sniffer' | 'tools'>
                     ariaLabel={lang === 'tr' ? 'İndirici bölümleri' : 'Downloader sections'}
                     activeId={expDlBranch}
                     onChange={setExpDlBranch}

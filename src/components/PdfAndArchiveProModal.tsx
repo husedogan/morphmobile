@@ -1,5 +1,4 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import fontkit from '@pdf-lib/fontkit';
 import JSZip from 'jszip';
 import {PDFArray, PDFDict, PDFDocument, PDFName, StandardFonts, degrees, rgb} from 'pdf-lib';
 import * as pdfjsLib from 'pdfjs-dist';
@@ -64,17 +63,10 @@ import {
   loadPipelines,
   savePipelines,
 } from '../engine/workspaceProStore';
-import {
-  PdfFormFieldEntry,
-  PdfSpaceAuditResult,
-  auditPdfSpace,
-  encryptPdfWithPassword,
-  fillAndFlattenPdfForm,
-  loadBundledUnicodeTtf,
-  readPdfFormFields,
-  toAsciiSafePdfText,
-  unlockPdfWithPassword,
-} from '../engine/pdfProExtras';
+import type {PdfFormFieldEntry, PdfSpaceAuditResult} from '../engine/pdfProExtras';
+
+const loadPdfProExtras = () => import('../engine/pdfProExtras');
+const loadFontkit = () => import('@pdf-lib/fontkit').then((m) => m.default);
 
 export type PdfArchiveTab = 'pdf_organize' | 'pdf_sign' | 'pdf_security' | 'archive' | 'pipeline';
 
@@ -635,11 +627,12 @@ async function watermarkPdfBlob(blob: Blob, rawText: string): Promise<Blob> {
   const hasNonAscii = /[^\x20-\x7E]/.test(text);
   let font: Awaited<ReturnType<typeof doc.embedFont>> | null = null;
   let useUnicode = false;
+  const {loadBundledUnicodeTtf, toAsciiSafePdfText} = await loadPdfProExtras();
   if (hasNonAscii) {
     const ttf = await loadBundledUnicodeTtf();
     if (ttf) {
       try {
-        doc.registerFontkit(fontkit);
+        doc.registerFontkit(await loadFontkit());
         font = await doc.embedFont(ttf, {subset: false});
         useUnicode = true;
       } catch {
@@ -940,6 +933,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     let cancelled = false;
     void (async () => {
       try {
+        const {auditPdfSpace, readPdfFormFields} = await loadPdfProExtras();
         const [auditRes, fieldsRes] = await Promise.all([
           auditPdfSpace(pdfFile),
           readPdfFormFields(pdfFile),
@@ -1937,12 +1931,15 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
       const sigImg = sigSourceUrl ? await doc.embedPng(sigSourceUrl) : null;
       let wmFont: Awaited<ReturnType<typeof doc.embedFont>> | null = null;
       let wmUsesUnicodeFont = false;
+      let asciiFallback: ((value: string) => string) | null = null;
       const needsTextFont = (wmEnabled && wmText.trim()) || textStamps.length > 0;
       if (needsTextFont) {
+        const {loadBundledUnicodeTtf, toAsciiSafePdfText} = await loadPdfProExtras();
+        asciiFallback = toAsciiSafePdfText;
         const ttfBytes = await loadBundledUnicodeTtf();
         if (ttfBytes) {
           try {
-            doc.registerFontkit(fontkit);
+            doc.registerFontkit(await loadFontkit());
             wmFont = await doc.embedFont(ttfBytes, {subset: false});
             wmUsesUnicodeFont = true;
           } catch {
@@ -2102,7 +2099,11 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
             const r = toPdfRect(clampedX, clampedY, normW, normH);
             drawRotatedImage(cachedPng.img, r);
           } else if (wmFont) {
-            const textStr = wmUsesUnicodeFont ? st.text : toAsciiSafePdfText(st.text);
+            const textStr = wmUsesUnicodeFont
+              ? st.text
+              : asciiFallback
+                ? asciiFallback(st.text)
+                : st.text;
             const normW = Math.min(0.9, (wmFont.widthOfTextAtSize(textStr, st.fontSize) + 4) / Math.max(1, visW));
             const normH = Math.min(0.3, (st.fontSize * 1.2) / Math.max(1, visH));
             const r = toPdfRect(
@@ -2125,7 +2126,12 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         // 3. Optional text watermark on active page or all pages
         if (wmFont && wmEnabled && wmText.trim() && (wmScope === 'all' || wmPageNum === pageNumber)) {
           const fontSize = Math.max(8, wmOverlay.sizePct * visW);
-          const text = wmUsesUnicodeFont ? wmText.trim() : toAsciiSafePdfText(wmText.trim());
+          const trimmedWm = wmText.trim();
+          const text = wmUsesUnicodeFont
+            ? trimmedWm
+            : asciiFallback
+              ? asciiFallback(trimmedWm)
+              : trimmedWm;
           const textW = wmFont.widthOfTextAtSize(text, fontSize);
           const totalDeg = (rotAngle + (wmOverlay.diagonal ? 30 : 0)) % 360;
           const angleRad = (totalDeg * Math.PI) / 180;
@@ -2495,6 +2501,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     setBusy(true);
     try {
       const stem = pdfFile.name.replace(/\.pdf$/i, '') || 'document';
+      const {encryptPdfWithPassword, unlockPdfWithPassword} = await loadPdfProExtras();
       if (secMode === 'encrypt') {
         const outBlob = await encryptPdfWithPassword(pdfFile, {
           userPassword: secPassword,
@@ -4369,6 +4376,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                           if (!pdfFile) return;
                           setBusy(true);
                           try {
+                            const {fillAndFlattenPdfForm} = await loadPdfProExtras();
                             const blob = await fillAndFlattenPdfForm(pdfFile, pdfFormValues, flattenForm);
                             const base = pdfFile.name.replace(/\.pdf$/i, '') || 'document';
                             onExportBlobs([{blob, name: `${base}_filled.pdf`}], isTr ? 'PDF Form' : 'PDF Form');

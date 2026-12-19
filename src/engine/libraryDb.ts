@@ -7,7 +7,11 @@ import {
   WheelConfigPrefs,
   normalizeWheelMenuStyle,
 } from '../data/models';
-import {MorphEnginesNative} from './morphEnginesBridge';
+import {
+  MorphEnginesNative,
+  type NativeMorphDiskFile,
+  type NativeMorphDiskListResult,
+} from './morphEnginesBridge';
 import {isNativeApp} from './nativeBridge';
 import {openVersionedDb} from './openVersionedDb';
 
@@ -404,7 +408,7 @@ export async function reconcileLibraryWithDisk(): Promise<ExportItem[]> {
   const current = await loadLibraryItems();
   if (!isNativeApp()) return current;
 
-  let diskRes;
+  let diskRes: NativeMorphDiskListResult;
   try {
     diskRes = await MorphEnginesNative.listPublicMorphFiles();
   } catch {
@@ -412,8 +416,12 @@ export async function reconcileLibraryWithDisk(): Promise<ExportItem[]> {
   }
   if (!diskRes || !Array.isArray(diskRes.files)) return current;
 
-  const diskByName = new Map(diskRes.files.map((f) => [f.name, f]));
-  const diskByUri = new Map(diskRes.files.map((f) => [f.uri, f]));
+  const diskByName = new Map<string, NativeMorphDiskFile>(
+    diskRes.files.map((f) => [f.name, f] as const)
+  );
+  const diskByUri = new Map<string, NativeMorphDiskFile>(
+    diskRes.files.map((f) => [f.uri, f] as const)
+  );
 
   const db = await openDb();
   const rawRows = await new Promise<StoredExportRecord[]>((resolve, reject) => {

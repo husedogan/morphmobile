@@ -23,7 +23,6 @@ import {
 import lutReferencePhotoUrl from '../assets/images/lut_reference_scene_1795636727554.jpg';
 import {Lang} from '../data/i18n';
 import {saveOrDownloadBlob} from '../engine/nativeBridge';
-import {exportMarkdownToPdfBlob} from '../engine/pdfProExtras';
 import {PickedFile, formatBytes} from '../data/models';
 import {extractDocumentText, extractStructuredRows, parseCsvRows} from '../engine/officeOps';
 import {
@@ -695,6 +694,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                     if (exportingPdf) return;
                     setExportingPdf(true);
                     try {
+                      const {exportMarkdownToPdfBlob} = await import('../engine/pdfProExtras');
                       const pdfBlob = await exportMarkdownToPdfBlob(draftText || rawText, fileName);
                       const base = fileName.replace(/\.[^/.]+$/, '') || 'morph-doc';
                       const res = await saveOrDownloadBlob(pdfBlob, `${base}.pdf`);

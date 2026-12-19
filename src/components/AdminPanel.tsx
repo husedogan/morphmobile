@@ -562,8 +562,10 @@ function validateImportedPrefsPatch(raw: unknown): Partial<Prefs> | null {
   ];
   for (const hk of hexKeys) {
     const v = obj[hk];
-    if (v === null || (typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v.trim()))) {
-      setField(hk, v === null ? null : v.trim().toUpperCase());
+    if (v === null) {
+      setField(hk, null);
+    } else if (typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v.trim())) {
+      setField(hk, v.trim().toUpperCase());
     }
   }
 
@@ -1932,7 +1934,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
 
         {/* 7-Icon Single-Row Expanding Switcher */}
-        <MorphTabBar
+        <MorphTabBar<AdminTabId>
           dense
           ariaLabel={tr('Yönetici Paneli sekmeleri', 'Admin Panel tabs')}
           items={tabs}

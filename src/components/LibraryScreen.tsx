@@ -1559,7 +1559,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       {!simpleMode && items.length > 0 && (
         <div className="mt-3 space-y-2.5">
           {/* Expanding Icon Tab Bar — matches Settings so active filter label smoothly expands */}
-          <MorphTabBar
+          <MorphTabBar<FilterKind>
             ariaLabel={t('Library', lang)}
             items={filterTabs}
             activeId={filter}
