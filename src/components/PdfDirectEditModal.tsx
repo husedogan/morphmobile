@@ -91,6 +91,16 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const pageSizeRef = useRef<{w: number; h: number}>({w: 595, h: 842});
   const [stageWidthPx, setStageWidthPx] = useState(0);
+  const [zoomPct, setZoomPct] = useState(100);
+  const [draggingOverlay, setDraggingOverlay] = useState<{
+    kind: 'text' | 'stamp';
+    id: string;
+    startX: number;
+    startY: number;
+    initRect: NormRect;
+    moved: boolean;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   useModalFocusTrap(dialogRef, true);
 
@@ -241,9 +251,37 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   };
 
   const handleStagePointerDown = async (e: React.PointerEvent<HTMLDivElement>) => {
-    if (toolMode === 'edit_text' || toolMode === 'eraser') return;
+    if (toolMode === 'edit_text') return;
     const pt = getNormPoint(e);
     if (!pt) return;
+
+    if (toolMode === 'eraser') {
+      // F-69: hit-test shapes so eraser can delete vector shapes as well as text/stamps
+      const hitThreshold = 0.035;
+      const distToSegment = (px: number, py: number, x1: number, y1: number, x2: number, y2: number) => {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq < 1e-8) return Math.hypot(px - x1, py - y1);
+        const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+        return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+      };
+      const targetShape = [...pageShapes].reverse().find((s) => {
+        if (s.kind === 'rect' || s.kind === 'circle') {
+          const minX = Math.min(s.x1, s.x2) - hitThreshold;
+          const maxX = Math.max(s.x1, s.x2) + hitThreshold;
+          const minY = Math.min(s.y1, s.y2) - hitThreshold;
+          const maxY = Math.max(s.y1, s.y2) + hitThreshold;
+          return pt.x >= minX && pt.x <= maxX && pt.y >= minY && pt.y <= maxY;
+        }
+        return distToSegment(pt.x, pt.y, s.x1, s.y1, s.x2, s.y2) <= hitThreshold;
+      });
+      if (targetShape) {
+        setShapes((prev) => prev.filter((s) => s.id !== targetShape.id));
+        setStatusMsg(isTr ? 'Şekil silindi.' : 'Shape deleted.');
+      }
+      return;
+    }
 
     if (toolMode === 'new_box') {
       const rect: NormRect = {x: Math.min(0.7, pt.x), y: Math.min(0.92, pt.y), w: 0.28, h: 0.045};
@@ -573,15 +611,103 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         </div>
       )}
 
+      {/* F-80: Zoom Control Bar kept outside horizontal scroll container */}
+      <div className="flex items-center justify-center border-b border-[var(--line)] bg-[var(--surface)] px-3 py-1.5">
+        <div className="flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-1.5 py-0.5 text-[11px] font-bold">
+          <button
+            type="button"
+            onClick={() => setZoomPct((z) => Math.max(75, z - 25))}
+            aria-label={isTr ? 'Uzaklaştır' : 'Zoom out'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink)] hover:bg-[var(--surface)]"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <span className="min-w-[42px] text-center font-mono-num text-[var(--ink)]">{zoomPct}%</span>
+          <button
+            type="button"
+            onClick={() => setZoomPct((z) => Math.min(250, z + 25))}
+            aria-label={isTr ? 'Yakınlaştır' : 'Zoom in'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink)] hover:bg-[var(--surface)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+          {zoomPct !== 100 && (
+            <button
+              type="button"
+              onClick={() => setZoomPct(100)}
+              className="rounded-lg px-2 py-1 text-[10.5px] font-bold text-[var(--accent-text)] hover:bg-[var(--surface)]"
+            >
+              {isTr ? 'Sığdır' : 'Fit'}
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Interactive PDF Canvas Stage */}
       <div className="flex-1 overflow-auto bg-[var(--inset)] p-3">
-        <div className="mx-auto flex max-w-3xl flex-col items-center">
+        <div
+          className="mx-auto flex flex-col items-center"
+          style={{width: zoomPct === 100 ? '100%' : `${zoomPct}%`, maxWidth: zoomPct === 100 ? '48rem' : 'none'}}
+        >
           <div
             ref={stageRef}
             onPointerDown={(e) => void handleStagePointerDown(e)}
-            onPointerMove={handleStagePointerMove}
-            onPointerUp={handleStagePointerUp}
+            onPointerMove={(e) => {
+              if (draggingOverlay && stageRef.current) {
+                const movedDist = Math.hypot(
+                  e.clientX - draggingOverlay.startX,
+                  e.clientY - draggingOverlay.startY
+                );
+                if (!draggingOverlay.moved && movedDist < 4) return;
+                if (!draggingOverlay.moved) {
+                  suppressNextClickRef.current = true;
+                  setDraggingOverlay({...draggingOverlay, moved: true});
+                }
+                const r = stageRef.current.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) {
+                  const dx = (e.clientX - draggingOverlay.startX) / r.width;
+                  const dy = (e.clientY - draggingOverlay.startY) / r.height;
+                  const nx = Math.max(0, Math.min(1 - draggingOverlay.initRect.w, draggingOverlay.initRect.x + dx));
+                  const ny = Math.max(0, Math.min(1 - draggingOverlay.initRect.h, draggingOverlay.initRect.y + dy));
+                  if (draggingOverlay.kind === 'text') {
+                    setTextEdits((prev) =>
+                      prev.map((item) =>
+                        item.id === draggingOverlay.id
+                          ? {...item, rect: {...item.rect, x: nx, y: ny}}
+                          : item
+                      )
+                    );
+                  } else {
+                    setStamps((prev) =>
+                      prev.map((item) =>
+                        item.id === draggingOverlay.id
+                          ? {...item, rect: {...item.rect, x: nx, y: ny}}
+                          : item
+                      )
+                    );
+                  }
+                }
+                return;
+              }
+              handleStagePointerMove(e);
+            }}
+            onPointerUp={() => {
+              if (draggingOverlay) {
+                if (draggingOverlay.moved) {
+                  suppressNextClickRef.current = true;
+                }
+                setDraggingOverlay(null);
+                return;
+              }
+              handleStagePointerUp();
+            }}
             onPointerCancel={() => {
+              setDraggingOverlay(null);
+              setDragStart(null);
+              setDragNow(null);
+            }}
+            onLostPointerCapture={() => {
+              setDraggingOverlay(null);
               setDragStart(null);
               setDragNow(null);
             }}
@@ -622,15 +748,47 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
             {pageEdits.map((ed) => (
               <div
                 key={ed.id}
+                onPointerDown={(e) => {
+                  if (toolMode === 'eraser') {
+                    // F-79: prevent erasing both the text overlay and an underlying shape on the same event
+                    e.stopPropagation();
+                    return;
+                  }
+                  if (toolMode === 'edit_text' && ed.isNewBox) {
+                    e.stopPropagation();
+                    try {
+                      stageRef.current?.setPointerCapture(e.pointerId);
+                    } catch {
+                      // ignore unsupported capture
+                    }
+                    suppressNextClickRef.current = false;
+                    setDraggingOverlay({
+                      kind: 'text',
+                      id: ed.id,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      initRect: {...ed.rect},
+                      moved: false,
+                    });
+                  }
+                }}
                 onClick={() => {
+                  if (suppressNextClickRef.current) {
+                    suppressNextClickRef.current = false;
+                    return;
+                  }
                   if (toolMode === 'eraser') {
                     setTextEdits((prev) => prev.filter((x) => x.id !== ed.id));
                   } else if (toolMode === 'edit_text') {
                     setActiveEdit({...ed});
                   }
                 }}
-                className={`absolute overflow-hidden leading-tight ${
-                  toolMode === 'eraser' ? 'cursor-pointer ring-2 ring-rose-500' : 'cursor-pointer ring-1 ring-[var(--accent)]'
+                className={`absolute whitespace-pre-wrap break-words leading-[1.22] ${
+                  toolMode === 'eraser'
+                    ? 'cursor-pointer ring-2 ring-rose-500'
+                    : ed.isNewBox
+                      ? 'cursor-move touch-none ring-1 ring-[var(--accent)]'
+                      : 'cursor-pointer ring-1 ring-[var(--accent)]'
                 }`}
                 style={{
                   left: `${ed.rect.x * 100}%`,
@@ -639,6 +797,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                   minHeight: `${ed.rect.h * 100}%`,
                   backgroundColor: ed.bgColor,
                   color: ed.textColor,
+                  fontFamily: 'system-ui, -apple-system, sans-serif',
                   fontSize: `${Math.max(
                     8,
                     ed.fontSize *
@@ -702,26 +861,57 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
               )}
             </svg>
 
-            {/* Live Preview of Stamps */}
-            {pageStamps.map((st) => (
-              <div
-                key={st.id}
-                onClick={() => {
-                  if (toolMode === 'eraser') setStamps((prev) => prev.filter((x) => x.id !== st.id));
-                }}
-                className="absolute flex items-center justify-center rounded border-2 px-1 text-center text-[10px] font-extrabold"
-                style={{
-                  left: `${st.rect.x * 100}%`,
-                  top: `${st.rect.y * 100}%`,
-                  width: `${st.rect.w * 100}%`,
-                  height: `${st.rect.h * 100}%`,
-                  borderColor: st.color || '#DC2626',
-                  color: st.color || '#DC2626',
-                }}
-              >
-                {st.kind === 'image' ? (isTr ? 'Görsel' : 'Image') : st.label}
-              </div>
-            ))}
+            {/* Live Preview of Stamps (F-68 draggable + F-71 synced date label) */}
+            {pageStamps.map((st) => {
+              const dateStr = st.includeDate ? new Date().toISOString().slice(0, 10) : '';
+              const stampLabel = [st.label || 'ONAYLANDI', dateStr].filter(Boolean).join(' · ');
+              return (
+                <div
+                  key={st.id}
+                  onPointerDown={(e) => {
+                    if (toolMode === 'eraser') {
+                      e.stopPropagation();
+                      return;
+                    }
+                    e.stopPropagation();
+                    try {
+                      stageRef.current?.setPointerCapture(e.pointerId);
+                    } catch {
+                      // ignore unsupported capture
+                    }
+                    suppressNextClickRef.current = false;
+                    setDraggingOverlay({
+                      kind: 'stamp',
+                      id: st.id,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      initRect: {...st.rect},
+                      moved: false,
+                    });
+                  }}
+                  onClick={() => {
+                    if (suppressNextClickRef.current) {
+                      suppressNextClickRef.current = false;
+                      return;
+                    }
+                    if (toolMode === 'eraser') setStamps((prev) => prev.filter((x) => x.id !== st.id));
+                  }}
+                  className={`absolute flex items-center justify-center rounded border-2 px-1 text-center text-[10px] font-extrabold ${
+                    toolMode === 'eraser' ? 'cursor-pointer' : 'cursor-move touch-none'
+                  }`}
+                  style={{
+                    left: `${st.rect.x * 100}%`,
+                    top: `${st.rect.y * 100}%`,
+                    width: `${st.rect.w * 100}%`,
+                    height: `${st.rect.h * 100}%`,
+                    borderColor: st.color || '#DC2626',
+                    color: st.color || '#DC2626',
+                  }}
+                >
+                  {st.kind === 'image' ? (isTr ? 'Görsel' : 'Image') : stampLabel}
+                </div>
+              );
+            })}
           </div>
 
           {/* Page Navigation */}

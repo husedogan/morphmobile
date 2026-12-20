@@ -5388,7 +5388,7 @@ async function runLocalFfmpegToolInternal(
         }
 
         // Free Canvas Pan (canvasPosX/Y) + Animated Keyframe Position X/Y
-        const hasKfPos = kfs.some((k) => Math.abs(k.posX) > 0.3 || Math.abs(k.posY) > 0.3);
+        const hasKfPos = kfs.some((k) => Math.abs(k.posX) > 0.05 || Math.abs(k.posY) > 0.05);
         const hasCanvasPan = Math.abs(canvasPosX) > 0.3 || Math.abs(canvasPosY) > 0.3;
         if (hasCanvasPan || hasKfPos) {
           const basePxX = Math.round((canvasPosX / 100) * outW);
@@ -6530,8 +6530,8 @@ async function runLocalFfmpegToolInternal(
                       // [Roadmap Stage 2 #2] Allow zoom-out down to 0.5x
                       zoom: Math.min(3, Math.max(0.5, Number(k?.zoom) || 1)),
                       opacity: Math.min(100, Math.max(5, Number.isFinite(normOp) ? normOp : 100)),
-                      posX: Math.min(50, Math.max(-50, Number(k?.posX) || 0)),
-                      posY: Math.min(50, Math.max(-50, Number(k?.posY) || 0)),
+                      posX: Math.min(100, Math.max(-100, Number(k?.posX) || 0)),
+                      posY: Math.min(100, Math.max(-100, Number(k?.posY) || 0)),
                       rotation: Math.min(180, Math.max(-180, Number(k?.rotation) || 0)),
                       easing: typeof k?.easing === 'string' ? k.easing : undefined,
                     };
@@ -8440,7 +8440,7 @@ async function runLocalFfmpegToolInternal(
                 ovCurPad = `${pfx}kfrot`;
               }
 
-              const hasOvKfPos = ovKfs.some((k) => Math.abs(k.posX) > 0.3 || Math.abs(k.posY) > 0.3);
+              const hasOvKfPos = ovKfs.some((k) => Math.abs(k.posX) > 0.05 || Math.abs(k.posY) > 0.05);
               const hasOvPan = Math.abs(canvasPosX) > 0.3 || Math.abs(canvasPosY) > 0.3;
               if (hasOvPan || hasOvKfPos) {
                 const basePxX = Math.round((canvasPosX / 100) * outW);
@@ -8660,7 +8660,7 @@ async function runLocalFfmpegToolInternal(
               );
             } else {
               const pipKfsForPos = !isFullFrame ? ov.keyframes ?? [] : [];
-              const hasPipKfPos = pipKfsForPos.some((k) => Math.abs(k.posX) > 0.3 || Math.abs(k.posY) > 0.3);
+              const hasPipKfPos = pipKfsForPos.some((k) => Math.abs(k.posX) > 0.05 || Math.abs(k.posY) > 0.05);
               const xOverlayExpr = hasPipKfPos
                 ? `'${pipX}+(${buildPiecewiseLerpExpr(pipKfsForPos, (k) => (k.posX / 100) * outW, `max(0,t-${startT.toFixed(3)})`)})'`
                 : String(pipX);

@@ -34,7 +34,7 @@ test('I-01: selectAutoCleanCandidates skips starred items, respects 0=off, and s
   assert.deepEqual(selected.map((i) => i.id), ['old_normal']);
 });
 
-test('I-03: videoTimelineEngine morphVersion matches package.json 1.4.9-beta.3', () => {
+test('I-03: videoTimelineEngine morphVersion matches package.json 1.4.9-beta.4', () => {
   const pkg = JSON.parse(readFile('package.json'));
   const src = readFile('src/engine/videoTimelineEngine.ts');
   assert.ok(

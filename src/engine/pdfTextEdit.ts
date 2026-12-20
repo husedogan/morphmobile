@@ -99,6 +99,11 @@ export interface RawPdfJsTextItem {
   fontName?: string;
 }
 
+export function formatStampDisplayText(label?: string, includeDate?: boolean): string {
+  const dateStr = includeDate ? new Date().toISOString().slice(0, 10) : '';
+  return [label || 'ONAYLANDI', dateStr].filter(Boolean).join(' · ');
+}
+
 export function hexToRgbTuple(hex: string, fallback: [number, number, number] = [0.07, 0.09, 0.15]): [number, number, number] {
   const clean = (hex || '').trim().replace(/^#/, '');
   if (!/^[0-9a-f]{6}$/i.test(clean)) return fallback;
@@ -458,27 +463,33 @@ export async function applyPdfTextAndOverlayEdits(
     const boxTopY = ph - edit.rect.y * ph;
     const boxBottomY = Math.max(0, boxTopY - boxH);
 
+    const hasTextToDraw = !edit.whiteoutOnly && edit.newText.trim().length > 0;
+    const font = edit.bold && !hasUnicodeFont ? boldFallbackFont : unicodeFont;
+    const fontSize = Math.max(6, Math.min(96, edit.fontSize || 12));
+    const lineStep = fontSize * 1.22;
+    const encoded = hasTextToDraw ? await safeEncodeText(edit.newText) : '';
+    const maxLineW = boxW;
+    const lines = hasTextToDraw
+      ? wrapTextToWidth(encoded, maxLineW, (s) => font.widthOfTextAtSize(s, fontSize))
+      : [];
+    const bgHeight = Math.max(boxH + 3, lines.length > 0 ? lines.length * lineStep + 4 : boxH + 3);
+    const bgY = Math.max(0, boxTopY - bgHeight + 1.5);
+
     // Cover old text area cleanly with border-sampled background color (unless transparent free box)
     if (!edit.isNewBox || edit.whiteoutOnly || edit.bgColor !== 'transparent') {
       const [br, bg, bb] = hexToRgbTuple(edit.bgColor, [1, 1, 1]);
       page.drawRectangle({
         x: Math.max(0, boxX - 1.5),
-        y: Math.max(0, boxBottomY - 1.5),
+        y: bgY,
         width: Math.min(pw - Math.max(0, boxX - 1.5), boxW + 3),
-        height: boxH + 3,
+        height: Math.min(ph - bgY, bgHeight),
         color: rgb(br, bg, bb),
         borderWidth: 0,
       });
     }
 
-    if (!edit.whiteoutOnly && edit.newText.trim().length > 0) {
-      const font = edit.bold && !hasUnicodeFont ? boldFallbackFont : unicodeFont;
-      const fontSize = Math.max(6, Math.min(96, edit.fontSize || 12));
-      const encoded = await safeEncodeText(edit.newText);
-      const maxLineW = Math.max(boxW, pw - boxX - 12);
-      const lines = wrapTextToWidth(encoded, maxLineW, (s) => font.widthOfTextAtSize(s, fontSize));
+    if (hasTextToDraw) {
       const [tr, tg, tb] = hexToRgbTuple(edit.textColor, [0.07, 0.09, 0.15]);
-      const lineStep = fontSize * 1.22;
       let cursorY = boxTopY - fontSize * 0.92;
 
       for (const line of lines) {
@@ -595,8 +606,7 @@ export async function applyPdfTextAndOverlayEdits(
       });
     } else if (stamp.kind === 'text_stamp') {
       const [cr, cg, cb] = hexToRgbTuple(stamp.color || '#DC2626', [0.86, 0.15, 0.15]);
-      const dateStr = stamp.includeDate ? new Date().toISOString().slice(0, 10) : '';
-      const rawText = [stamp.label || 'ONAYLANDI', dateStr].filter(Boolean).join(' · ');
+      const rawText = formatStampDisplayText(stamp.label, stamp.includeDate);
       const text = await safeEncodeText(rawText);
       const fontSize = Math.max(9, Math.min(24, sh * 0.44));
       page.drawRectangle({

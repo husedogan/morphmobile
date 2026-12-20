@@ -105,11 +105,44 @@ export const DownloaderExtrasDrawer: React.FC<DownloaderExtrasDrawerProps> = ({
     const unsub = subscribeDownloadQueue(() => setQueueSnap(getDownloadQueueSnapshot()));
     let active = true;
     (async () => {
-      const nativeRaw = await loadNativeVaultSecret(LEGACY_COOKIE_STORAGE_KEY);
-      const raw = nativeRaw ?? (typeof localStorage !== 'undefined' ? localStorage.getItem(LEGACY_COOKIE_STORAGE_KEY) || '' : '');
-      if (active) {
-        setRawCookiesText(raw);
-        setCookieRecords(parseNetscapeCookies(raw));
+      try {
+        const nativeRaw = await loadNativeVaultSecret(LEGACY_COOKIE_STORAGE_KEY);
+        let raw = nativeRaw ?? '';
+        // One-time migration from legacy plaintext localStorage to AndroidKeyStore on native
+        if (isNativeApp()) {
+          if (!nativeRaw && typeof localStorage !== 'undefined') {
+            const legacy = localStorage.getItem(LEGACY_COOKIE_STORAGE_KEY) || '';
+            if (legacy) {
+              const migrated = await saveNativeVaultSecret(LEGACY_COOKIE_STORAGE_KEY, legacy);
+              raw = legacy;
+              if (migrated) {
+                localStorage.removeItem(LEGACY_COOKIE_STORAGE_KEY);
+              } else if (active) {
+                onToast?.(
+                  isTr
+                    ? 'Çerezler güvenli kasaya taşınamadı; lütfen tekrar deneyin.'
+                    : 'Could not migrate cookies to secure vault; please try again.'
+                );
+              }
+            }
+          } else if (nativeRaw && typeof localStorage !== 'undefined') {
+            localStorage.removeItem(LEGACY_COOKIE_STORAGE_KEY);
+          }
+        } else if (!nativeRaw && typeof localStorage !== 'undefined') {
+          raw = localStorage.getItem(LEGACY_COOKIE_STORAGE_KEY) || '';
+        }
+        if (active) {
+          setRawCookiesText(raw);
+          setCookieRecords(parseNetscapeCookies(raw));
+        }
+      } catch {
+        if (active) {
+          onToast?.(
+            isTr
+              ? 'Çerez kasası okunamadı.'
+              : 'Could not read cookie vault.'
+          );
+        }
       }
     })();
     return () => {

@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {MorphTabBar} from './MorphTabBar';
 import {
   Activity,
@@ -105,6 +105,10 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
   const [trackAnalyzedSec, setTrackAnalyzedSec] = useState<number>(0);
   const [trackClipDurSec, setTrackClipDurSec] = useState<number>(0);
   const [drawerNotice, setDrawerNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDrawerNotice(null);
+  }, [targetLayerLabel]);
 
   if (!open) return null;
 
@@ -774,8 +778,12 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
                             );
                             return;
                           }
-                          setDrawerNotice(null);
                           onApplyMotionTrackToLayer(trackKeyframes);
+                          setDrawerNotice(
+                            isTr
+                              ? `Uygulandı → ${targetLayerLabel} (${trackKeyframes.length} kare).`
+                              : `Applied → ${targetLayerLabel} (${trackKeyframes.length} frames).`
+                          );
                         }}
                         className="morph-accent-btn flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-bold disabled:opacity-45"
                       >
@@ -790,12 +798,19 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
                               : 'Apply to Selected Layer'}
                         </span>
                       </button>
-                      {!targetLayerLabel && (
-                        <p role="status" aria-live="polite" className="text-[10.5px] text-[var(--warn-text)]">
-                          {drawerNotice ||
-                            (isTr
+                      {(drawerNotice || !targetLayerLabel) && (
+                        <p
+                          role="status"
+                          aria-live="polite"
+                          className={`text-[10.5px] ${
+                            targetLayerLabel ? 'text-[var(--accent-text)]' : 'text-[var(--warn-text)]'
+                          }`}
+                        >
+                          {!targetLayerLabel
+                            ? isTr
                               ? 'Hedef yok: önce zaman çizelgesinden PiP, metin veya şekil katmanı seçin.'
-                              : 'No target: select a PiP, text, or shape layer on the timeline first.')}
+                              : 'No target: select a PiP, text, or shape layer on the timeline first.'
+                            : drawerNotice}
                         </p>
                       )}
                     </div>

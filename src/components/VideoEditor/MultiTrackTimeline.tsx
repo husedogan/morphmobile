@@ -4600,6 +4600,15 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
               const onCancel = (ev: PointerEvent) => {
                 if (ev.pointerId !== pointerId) return;
                 cleanup();
+                if (moved) {
+                  if (dragKind === 'move') {
+                    onMoveFxClip?.(fx.id, initStart, initFxRow);
+                  } else if (dragKind === 'trim-left') {
+                    onTrimFxClip?.(fx.id, 'left', initStart);
+                  } else {
+                    onTrimFxClip?.(fx.id, 'right', initEnd);
+                  }
+                }
               };
               const onUp = (ev: PointerEvent) => {
                 if (ev.pointerId !== pointerId) return;

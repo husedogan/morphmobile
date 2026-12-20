@@ -2799,7 +2799,7 @@ export function rebaseMotionKeyframes(
 }
 
 /**
- * Shifts all motion keyframes by normalized delta (dx, dy) while keeping coordinates clamped to 0..1.
+ * Shifts all motion keyframes by a shared group-clamped delta so relative motion is preserved inside 0..1.
  */
 export function shiftMotionKeyframes(
   keyframes: ReadonlyArray<MotionTrackPoint> | undefined,
@@ -2807,43 +2807,57 @@ export function shiftMotionKeyframes(
   dy: number
 ): MotionTrackPoint[] | undefined {
   if (!keyframes || keyframes.length === 0) return undefined;
+  let minAllowedDx = -Infinity;
+  let maxAllowedDx = Infinity;
+  let minAllowedDy = -Infinity;
+  let maxAllowedDy = Infinity;
+  for (const k of keyframes) {
+    minAllowedDx = Math.max(minAllowedDx, -k.x);
+    maxAllowedDx = Math.min(maxAllowedDx, 1 - k.x);
+    minAllowedDy = Math.max(minAllowedDy, -k.y);
+    maxAllowedDy = Math.min(maxAllowedDy, 1 - k.y);
+  }
+  const safeDx = Math.max(minAllowedDx, Math.min(maxAllowedDx, dx));
+  const safeDy = Math.max(minAllowedDy, Math.min(maxAllowedDy, dy));
   return keyframes.map((k) => ({
     timeOffsetSec: k.timeOffsetSec,
-    x: Number(Math.max(0, Math.min(1, k.x + dx)).toFixed(4)),
-    y: Number(Math.max(0, Math.min(1, k.y + dy)).toFixed(4)),
+    x: Number((k.x + safeDx).toFixed(4)),
+    y: Number((k.y + safeDy).toFixed(4)),
   }));
 }
 
 /**
- * Interpolates a single numeric rotation channel from existing ClipKeyframes.
+ * Interpolates a single numeric channel from existing ClipKeyframes.
  */
-function interpolateExistingRotation(
+function interpolateExistingChannel(
   existing: ReadonlyArray<ClipKeyframe> | undefined,
-  timeOffsetSec: number
+  timeOffsetSec: number,
+  selector: (k: ClipKeyframe) => number | undefined
 ): number | undefined {
   if (!existing || existing.length === 0) return undefined;
-  const withRot = [...existing]
-    .filter((k) => typeof k.rotation === 'number' && Number.isFinite(k.rotation))
-    .sort((a, b) => a.timeOffsetSec - b.timeOffsetSec);
-  if (withRot.length === 0) return undefined;
-  if (timeOffsetSec <= withRot[0].timeOffsetSec) return withRot[0].rotation;
-  const last = withRot[withRot.length - 1];
-  if (timeOffsetSec >= last.timeOffsetSec) return last.rotation;
-  for (let i = 0; i < withRot.length - 1; i++) {
-    const a = withRot[i];
-    const b = withRot[i + 1];
-    if (timeOffsetSec >= a.timeOffsetSec && timeOffsetSec <= b.timeOffsetSec) {
-      const span = b.timeOffsetSec - a.timeOffsetSec;
-      const t = span > 1e-6 ? (timeOffsetSec - a.timeOffsetSec) / span : 0;
-      return Number(((a.rotation ?? 0) + ((b.rotation ?? 0) - (a.rotation ?? 0)) * t).toFixed(2));
+  const pts = [...existing]
+    .map((k) => ({t: k.timeOffsetSec, v: selector(k)}))
+    .filter((p): p is {t: number; v: number} => typeof p.v === 'number' && Number.isFinite(p.v))
+    .sort((a, b) => a.t - b.t);
+  if (pts.length === 0) return undefined;
+  if (timeOffsetSec <= pts[0].t) return pts[0].v;
+  const last = pts[pts.length - 1];
+  if (timeOffsetSec >= last.t) return last.v;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    if (timeOffsetSec >= a.t && timeOffsetSec <= b.t) {
+      const span = b.t - a.t;
+      const u = span > 1e-6 ? (timeOffsetSec - a.t) / span : 0;
+      return Number((a.v + (b.v - a.v) * u).toFixed(2));
     }
   }
-  return last.rotation;
+  return last.v;
 }
 
 /**
- * Converts normalized 2D tracking points (ROI top-left + optional w/h, or center) into PiP ClipKeyframe percent offsets,
- * preserving existing rotation keyframes when provided.
+ * Converts normalized 2D tracking points (ROI top-left + optional w/h) into relative PiP ClipKeyframe
+ * percent offsets (0,0 at frame 0 to prevent initial jump), preserving existing zoom/opacity/rotation curves.
  */
 export function buildPipKeyframesFromTrack(
   track: ReadonlyArray<{timeSec: number; x: number; y: number; w?: number; h?: number}>,
@@ -2855,20 +2869,26 @@ export function buildPipKeyframesFromTrack(
   if (!track || track.length === 0) return [];
   const safeDur = Math.max(0.1, clipDurationSec);
   const firstTime = track[0].timeSec;
+  const firstCx = track[0].x + (typeof track[0].w === 'number' ? track[0].w / 2 : 0);
+  const firstCy = track[0].y + (typeof track[0].h === 'number' ? track[0].h / 2 : 0);
+  const firstEasing = existingKeyframes?.[0]?.easing;
   return track.map((pt, idx) => {
     const localSec = Math.max(0, Math.min(safeDur, pt.timeSec - firstTime));
     const cx = pt.x + (typeof pt.w === 'number' ? pt.w / 2 : 0);
     const cy = pt.y + (typeof pt.h === 'number' ? pt.h / 2 : 0);
-    const rotation = interpolateExistingRotation(existingKeyframes, localSec);
+    const zoom = interpolateExistingChannel(existingKeyframes, localSec, (k) => k.zoom) ?? baseZoom;
+    const opacity =
+      interpolateExistingChannel(existingKeyframes, localSec, (k) => k.opacity) ?? baseOpacity;
+    const rotation = interpolateExistingChannel(existingKeyframes, localSec, (k) => k.rotation);
     return {
       id: `kf-track-${idx}-${Math.round(localSec * 1000)}`,
       timeOffsetSec: Number(localSec.toFixed(3)),
-      zoom: baseZoom,
-      opacity: baseOpacity,
-      posX: Number((((Math.max(0, Math.min(1, cx)) - 0.5) * 100)).toFixed(2)),
-      posY: Number((((Math.max(0, Math.min(1, cy)) - 0.5) * 100)).toFixed(2)),
+      zoom,
+      opacity,
+      posX: Number(((cx - firstCx) * 100).toFixed(2)),
+      posY: Number(((cy - firstCy) * 100).toFixed(2)),
       ...(typeof rotation === 'number' ? {rotation} : {}),
-      easing: 'linear',
+      easing: firstEasing ?? 'linear',
     };
   });
 }
@@ -4125,7 +4145,7 @@ export function exportProjectToOtioJson(project: NleProjectState): string {
     name: project.projectName || 'Morph Project',
     global_start_time: rt(0),
     metadata: {
-      morphVersion: '1.4.9-beta.3',
+      morphVersion: '1.4.9-beta.4',
       aspectRatio: project.aspectRatio,
       fps: rate,
     },

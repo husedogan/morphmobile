@@ -1,5 +1,22 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.4] - Pre-release
+
+### Fixed
+- **Round 8/9/10 QA Closure (`F-42`, `F-44`–`F-56`, `F-67`–`F-82`):**
+  - `focusTrap.ts`: `el.tabIndex >= 0` filter stops Tab escaping through `tabindex="-1"` inactive tabs (`F-42`).
+  - `ffmpegOps.ts`: PiP keyframe `posX/posY` bounds widened from `±50` to `±100` and movement threshold lowered from `0.3` to `0.05` (`F-77`).
+  - `videoTimelineEngine.ts`: `buildPipKeyframesFromTrack` produces relative offsets (`cx - firstCx`) and preserves existing `zoom`, `opacity`, `rotation`, and `easing` curves (`F-45`, `F-56`, `F-81`); `shiftMotionKeyframes` uses shared group clamping (`F-55`).
+  - `VideoEditor.tsx`: cleared stale `selectedShapeId` across all selection/popup/quick-add flows, matched `targetLayerLabel` with `selectedLayerType`, synchronized shape body and motion keyframe clamp deltas, and reverted preview shape drag on `pointercancel` (`F-44`, `F-74`, `F-76`, `F-82`).
+  - `VideoExtrasDrawer.tsx`: persistent in-drawer `aria-live` status feedback cleared on target change (`F-46`, `F-75`); removed no-op multicam apply button (`F-47`); added 20s analysis cap notice (`F-53`).
+  - `MultiTrackTimeline.tsx`: `pointercancel` reverts FX/keyframe/shape/anim drags (`F-51`).
+  - `DownloaderExtrasDrawer.tsx`: Android one-time `localStorage` → `AndroidKeyStore` migration wrapped in `try/catch` with error toast; plaintext fallback disabled on native (`F-54`, `F-78`).
+  - `MorphTabBar.tsx` & `GlobalSearchOverlay.tsx`: `idPrefix`/`aria-controls`/roving `tabIndex`/arrow keys (`F-48`) and `combobox`/`listbox`/`option`/`aria-activedescendant` (`F-52`).
+  - `SystemGuideFaqPanel.tsx`: `useModalFocusTrap` + `queryCollapsedIds` for collapsing FAQ rows while searching (`F-50`).
+  - `README.md`, `README.tr.md`, `scripts/check-version.mjs`: synced badges and enforced badge pattern check (`F-49`).
+- **PDF Editor Upgrade (`PdfDirectEditModal.tsx`, `PdfAdvancedToolsPanel.tsx`, `pdfTextEdit.ts`):**
+  - High-DPR rendering, `ResizeObserver` font scaling, multi-line export background height fix (`F-67`), draggable new text/stamp overlays with 4px threshold + pointer capture (`F-68`, `F-72`, `F-73`), eraser shape hit-test with `stopPropagation` (`F-69`, `F-79`), fixed zoom bar (`75%–250%`, `F-70`, `F-80`), synced dated stamp preview (`F-71`), and simplified Turkish `"Numara"` tab label.
+
 ## [1.4.9-beta.3] - Pre-release
 
 ### Added

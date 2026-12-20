@@ -13,7 +13,7 @@ const FOCUSABLE_SELECTOR = [
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => el.offsetParent !== null || el === document.activeElement
+    (el) => el.tabIndex >= 0 && (el.offsetParent !== null || el === document.activeElement)
   );
 }
 

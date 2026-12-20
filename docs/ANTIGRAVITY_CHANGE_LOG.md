@@ -111,3 +111,52 @@
 
 ### Açık Kalan (Büyük / Sonraki Tur)
 - **F-43 (Metin/şekil `motionKeyframes` FFmpeg export paritesi):** FFmpeg `overlay` ifade hattının genişletilmesi bir sonraki tur (`Round 9`) kapsamına bırakıldı.
+
+---
+
+## 6. Round 9.3 Düzeltmeleri + PDF Düzenleyici Yükseltmesi (`v1.4.9-beta.3`)
+
+**Tarih:** 2026-12-20  
+**Kapsam:** OpenCode Round 9.1 + Codex Round 9.2 bulguları (`F-42` regresyonu, `F-44/45/46/51/54/55/56` kısmi düzeltmeleri ve `F-67..F-71` PDF Düzenleyici sorunları).
+
+### Uygulanan Düzeltmeler
+1. **`F-42` (Kritik regresyon — `src/utils/focusTrap.ts`):** `getFocusableElements` içine `el.tabIndex >= 0` filtresi eklendi; `tabindex="-1"` pasif sekmeler artık Tab döngüsüne girip arka plana kaçmıyor.
+2. **`F-54` (`DownloaderExtrasDrawer.tsx`):** Android açılışında eski düz metin `localStorage` kaydı yalnızca tek seferlik `AndroidKeyStore` migrasyonu için okunup başarılı kayıt sonrası siliniyor.
+3. **`F-44` (`VideoEditor.tsx`):** `onOpenItemPopup` ve `onOpenSeamTransition` içinde `setSelectedShapeId(null)` eklendi; `targetLayerLabel` artık `selectedLayerType` ile birebir eşleşiyor.
+4. **`F-45` & `F-56` (`videoTimelineEngine.ts`):** `buildPipKeyframesFromTrack` ilk kareye göre **göreli offset (`cx - firstCx`)** üretiyor (başlangıç sıçraması bitti) ve mevcut **`zoom`, `opacity`, `rotation`** keyframe eğrilerini zaman bazında enterpole edip koruyor.
+5. **`F-55` (`videoTimelineEngine.ts`):** `shiftMotionKeyframes` artık tüm noktaları **ortak grup clamp** deltasıyla kaydırıyor (sınırda göreli hareket bozulmuyor).
+6. **`F-46` (`VideoExtrasDrawer.tsx`):** Uygulama başarı/hata mesajı `z-50` drawer içindeki `role="status" aria-live="polite"` satırında kalıcı gösteriliyor.
+7. **`F-51` (`MultiTrackTimeline.tsx`):** `fxDrag` `onCancel` artık `moved` ise `initStart`/`initFxRow`/`initEnd` değerlerini geri yüklüyor.
+8. **`F-67`–`F-71` (`PdfDirectEditModal.tsx`, `pdfTextEdit.ts`):**
+   - `F-67`: `whiteSpace: 'pre-wrap'`, `wordBreak: 'break-word'`, `lineHeight: 1.22` ve sistem fontuyla çok satırlı metin önizleme düzeni iyileştirildi.
+   - `F-68`: Yerleştirilen yeni metin kutusu ve kaşelere dokunmatik sürükleyip taşıma (`draggingOverlay`) eklendi.
+   - `F-69`: Silgi moduna şekil hit-test (`distToSegment` / kutu sınırı) eklendi.
+   - `F-70`: PDF sahnesine sade `− / % / + / Sığdır` yakınlaştırma (`75%–250%`) eklendi.
+   - `F-71`: `formatStampDisplayText` ortak yardımcısıyla tarihli kaşe önizlemesi ve PDF çıktısı eşitlendi.
+
+### Açık Kalan
+- **`F-43` (Büyük):** Metin/şekil `motionKeyframes` FFmpeg export paritesi.
+
+---
+
+## 7. Round 10.3 Düzeltmeleri (`F-67`, `F-72`–`F-82`, `v1.4.9-beta.3`)
+
+**Tarih:** 2026-12-20  
+**Kapsam:** OpenCode Round 10 + Codex Round 10.2 kalan tüm pürüzler (sürüm `v1.4.9-beta.3` sabit, henüz commit/push edilmedi).
+
+### Uygulanan Düzeltmeler
+1. **`F-77` (`ffmpegOps.ts`):** PiP keyframe `posX/posY` ayrıştırıcı kırpması `±50` → **`±100`** yapıldı; küçük hareket eşiği `0.3` → **`0.05`** yapıldı (önizlemeyle tam uyum).
+2. **`F-74` (`VideoEditor.tsx`):** `onQuickAddText`, `onQuickAddAudio`, `onOpenWatermarkTab` içinde `setSelectedShapeId(null)` eklendi.
+3. **`F-76` & `F-82` (`VideoEditor.tsx`):** Önizleme şekil sürüklemesi `pointercancel` olayında `init` snapshot'ına geri dönüyor; şekil gövdesi ve `motionKeyframes` grubu aynı ortak clamp deltasını kullanıyor.
+4. **`F-81` (`videoTimelineEngine.ts`):** `buildPipKeyframesFromTrack` ilk mevcut keyframe'in `easing` değerini koruyor.
+5. **`F-75` (`VideoExtrasDrawer.tsx`):** Hedef katman değiştiğinde `drawerNotice` sıfırlanıyor ve `!targetLayerLabel` durumunda `"Hedef yok"` mesajı önceliklendiriliyor.
+6. **`F-78` (`DownloaderExtrasDrawer.tsx`):** Android çerez migrasyon `async` bloğu `try/catch` ile sarıldı; başarısız migrasyonda kullanıcıya toast bildirimi veriliyor.
+7. **`F-67` (`pdfTextEdit.ts`):** Çok satırlı PDF metin export zemin yüksekliği `Math.max(boxH + 3, lines.length * lineStep + 4)` ve satır kırma genişliği `boxW` olarak düzeltildi.
+8. **`F-72`, `F-73`, `F-79`, `F-80` (`PdfDirectEditModal.tsx`):**
+   - `F-72`: `4px` sürükleme eşiği ve `suppressNextClickRef` ile sürükle-bırak sonrası yanlışlıkla metin editörü açılması engellendi.
+   - `F-73`: `setPointerCapture` + `onLostPointerCapture` ile sahne dışı bırakmada takılma önlendi.
+   - `F-79`: Silgi modunda metin/damga `onPointerDown` `e.stopPropagation()` çağırıyor (altındaki şekil aynı olayda silinmiyor).
+   - `F-80`: Zoom kontrol çubuğu `overflow-auto` kapsayıcısının dışına sabitlendi.
+
+### Açık Kalan
+- **`F-43` (Büyük):** Metin/şekil `motionKeyframes` FFmpeg export paritesi.

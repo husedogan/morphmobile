@@ -6115,14 +6115,32 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             }
             const nx = Math.max(0, Math.min(1 - init.w, init.x + dx));
             const ny = Math.max(0, Math.min(1 - init.h, init.y + dy));
-            const actualDx = nx - init.x;
-            const actualDy = ny - init.y;
+            const clampedDx = init.motionKeyframes
+              ? Math.max(
+                  ...init.motionKeyframes.map((k) => -k.x),
+                  Math.min(
+                    ...init.motionKeyframes.map((k) => 1 - k.x),
+                    nx - init.x
+                  )
+                )
+              : nx - init.x;
+            const clampedDy = init.motionKeyframes
+              ? Math.max(
+                  ...init.motionKeyframes.map((k) => -k.y),
+                  Math.min(
+                    ...init.motionKeyframes.map((k) => 1 - k.y),
+                    ny - init.y
+                  )
+                )
+              : ny - init.y;
+            const syncedX = Math.max(0, Math.min(1 - init.w, init.x + clampedDx));
+            const syncedY = Math.max(0, Math.min(1 - init.h, init.y + clampedDy));
             return {
               ...s,
-              x: Number(nx.toFixed(4)),
-              y: Number(ny.toFixed(4)),
+              x: Number(syncedX.toFixed(4)),
+              y: Number(syncedY.toFixed(4)),
               ...(init.motionKeyframes
-                ? {motionKeyframes: shiftMotionKeyframes(init.motionKeyframes, actualDx, actualDy)}
+                ? {motionKeyframes: shiftMotionKeyframes(init.motionKeyframes, syncedX - init.x, syncedY - init.y)}
                 : {}),
             };
           }),
@@ -6131,15 +6149,31 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         return updated;
       });
     };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      if (didMove) commitDragSnapshot();
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+            const cleanupShapeDrag = () => {
+              window.removeEventListener('pointermove', onMove);
+              window.removeEventListener('pointerup', onUp);
+              window.removeEventListener('pointercancel', onCancel);
+            };
+            const onCancel = () => {
+              cleanupShapeDrag();
+              if (didMove) {
+                setProject((prev) => {
+                  const reverted = {
+                    ...prev,
+                    shapeClips: (prev.shapeClips || []).map((s) => (s.id === shapeId ? init : s)),
+                  };
+                  projectRef.current = reverted;
+                  return reverted;
+                });
+              }
+            };
+            const onUp = () => {
+              cleanupShapeDrag();
+              if (didMove) commitDragSnapshot();
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+            window.addEventListener('pointercancel', onCancel);
   };
 
   // [VE-14] Add / Move / Delete Shape & Blur-Box Censor layers
@@ -15987,6 +16021,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         setSelectedLayerType('watermark');
       }}
       onOpenItemPopup={(type, id) => {
+        setSelectedShapeId(null);
         if (type === 'video') {
           setSelectedClipId(id);
           setSelectedLayerType('video');
@@ -16009,6 +16044,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         }
       }}
       onOpenSeamTransition={(type, id) => {
+        setSelectedShapeId(null);
         if (type === 'video') {
           setSelectedClipId(id);
           setSelectedLayerType('video');
@@ -16022,18 +16058,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         setSeamTransition({type, id});
       }}
       onQuickAddText={(targetRow) => {
+        setSelectedShapeId(null);
         handleAddTextClip(targetRow);
         setSelectedLayerType('text');
         setActiveTab('text');
         if (isPortraitMode) setIsInspectorOpen(true);
       }}
       onQuickAddAudio={(targetRow) => {
+        setSelectedShapeId(null);
         preferredAudioRowRef.current = targetRow ?? null;
         setSelectedLayerType('audio');
         setActiveTab('audio');
         if (isPortraitMode) setIsInspectorOpen(true);
       }}
       onOpenWatermarkTab={() => {
+        setSelectedShapeId(null);
         setSelectedLayerType('watermark');
         openEditorTab('watermark');
       }}
@@ -17313,16 +17352,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 const tClip = project.textClips.find((t) => t.id === selectedTextId);
                 return tClip ? (lang === 'tr' ? `Metin: ${tClip.text.slice(0, 16)}` : `Text: ${tClip.text.slice(0, 16)}`) : null;
               }
+              if (selectedLayerType === 'video') {
+                const pip = project.videoClips.find(
+                  (c) => c.id === selectedClipId && isClipPipOverlay(c)
+                );
+                if (pip) {
+                  const pipLabel = pip.label ? pip.label.slice(0, 16) : pip.id.slice(0, 12);
+                  return lang === 'tr' ? `PiP: ${pipLabel}` : `PiP: ${pipLabel}`;
+                }
+                return null;
+              }
               if (selectedShapeId) {
                 const sClip = (project.shapeClips ?? []).find((s) => s.id === selectedShapeId);
                 return sClip ? (lang === 'tr' ? `Şekil: ${sClip.label}` : `Shape: ${sClip.label}`) : null;
-              }
-              const pip = project.videoClips.find(
-                (c) => c.id === selectedClipId && isClipPipOverlay(c)
-              );
-              if (pip) {
-                const pipLabel = pip.label ? pip.label.slice(0, 16) : pip.id.slice(0, 12);
-                return lang === 'tr' ? `PiP: ${pipLabel}` : `PiP: ${pipLabel}`;
               }
               return null;
             })()}

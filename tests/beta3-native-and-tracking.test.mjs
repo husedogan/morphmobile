@@ -119,16 +119,16 @@ test('2D motion tracking: PiP ClipKeyframe mapping, interpolation, rebase, and s
   assert.ok(Math.abs(split.textClips[1].motionKeyframes[0].x - 0.4) < 1e-6);
 });
 
-test('Round 8.1/8.2 fixes: PiP rotation preservation, ROI center, shape drag shift, a11y & README badges', () => {
-  // F-45 & F-56: ROI top-left + w/h converts to center and preserves rotation channel
+test('Round 9.3 fixes: focusTrap tabIndex>=0, relative PiP offset + zoom/opacity/rotation curves, group clamp, PDF editor', () => {
+  // F-45 & F-56: relative PiP offset (0,0 at frame 0) + preserve zoom/opacity/rotation curves
   const existing = [
-    {id: 'r0', timeOffsetSec: 0, zoom: 1, opacity: 100, rotation: 10},
-    {id: 'r1', timeOffsetSec: 4, zoom: 1, opacity: 100, rotation: 50},
+    {id: 'r0', timeOffsetSec: 0, zoom: 1.0, opacity: 80, rotation: 10},
+    {id: 'r1', timeOffsetSec: 4, zoom: 1.4, opacity: 100, rotation: 50},
   ];
   const pipKfs = buildPipKeyframesFromTrack(
     [
-      {timeSec: 0, x: 0.4, y: 0.4, w: 0.2, h: 0.2}, // center = 0.5, 0.5
-      {timeSec: 2, x: 0.6, y: 0.2, w: 0.2, h: 0.2}, // center = 0.7, 0.3
+      {timeSec: 0, x: 0.4, y: 0.4, w: 0.2, h: 0.2}, // first center = 0.5, 0.5
+      {timeSec: 2, x: 0.6, y: 0.2, w: 0.2, h: 0.2}, // delta = +0.2, -0.2 => +20, -20
     ],
     5,
     1.1,
@@ -137,12 +137,16 @@ test('Round 8.1/8.2 fixes: PiP rotation preservation, ROI center, shape drag shi
   );
   assert.equal(pipKfs[0].posX, 0);
   assert.equal(pipKfs[0].posY, 0);
+  assert.equal(pipKfs[0].zoom, 1);
+  assert.equal(pipKfs[0].opacity, 80);
   assert.equal(pipKfs[0].rotation, 10);
   assert.equal(pipKfs[1].posX, 20);
   assert.equal(pipKfs[1].posY, -20);
+  assert.equal(pipKfs[1].zoom, 1.2);
+  assert.equal(pipKfs[1].opacity, 90);
   assert.equal(pipKfs[1].rotation, 30);
 
-  // F-55: shiftMotionKeyframes moves all tracking points with clamping
+  // F-55: shiftMotionKeyframes uses shared group clamp so relative distance stays identical
   const shifted = shiftMotionKeyframes(
     [
       {timeOffsetSec: 0, x: 0.2, y: 0.3},
@@ -152,16 +156,17 @@ test('Round 8.1/8.2 fixes: PiP rotation preservation, ROI center, shape drag shi
     -0.1
   );
   assert.ok(shifted);
-  assert.equal(shifted[0].x, 0.3);
-  assert.equal(shifted[0].y, 0.2);
-  assert.equal(shifted[1].x, 1);
-  assert.equal(shifted[1].y, 0);
+  assert.ok(Math.abs(shifted[1].x - shifted[0].x - 0.75) < 1e-6);
+  assert.ok(Math.abs(shifted[0].y - shifted[1].y - 0.25) < 1e-6);
 
-  // F-42, F-52, F-48, F-54 source contracts
+  // F-42, F-52, F-48, F-54, F-67..F-71 source contracts
+  const trapSrc = fs.readFileSync(path.resolve('src/utils/focusTrap.ts'), 'utf8');
   const guideSrc = fs.readFileSync(path.resolve('src/components/SystemGuideFaqPanel.tsx'), 'utf8');
   const searchSrc = fs.readFileSync(path.resolve('src/components/GlobalSearchOverlay.tsx'), 'utf8');
   const tabBarSrc = fs.readFileSync(path.resolve('src/components/MorphTabBar.tsx'), 'utf8');
   const dlDrawerSrc = fs.readFileSync(path.resolve('src/components/DownloaderExtrasDrawer.tsx'), 'utf8');
+  const pdfEditSrc = fs.readFileSync(path.resolve('src/components/PdfDirectEditModal.tsx'), 'utf8');
+  assert.ok(trapSrc.includes('el.tabIndex >= 0'));
   assert.ok(guideSrc.includes('useModalFocusTrap'));
   assert.ok(guideSrc.includes('queryCollapsedIds'));
   assert.ok(searchSrc.includes('role="combobox"'));
@@ -169,5 +174,9 @@ test('Round 8.1/8.2 fixes: PiP rotation preservation, ROI center, shape drag shi
   assert.ok(searchSrc.includes('aria-activedescendant'));
   assert.ok(tabBarSrc.includes('idPrefix'));
   assert.ok(tabBarSrc.includes('ArrowRight'));
-  assert.ok(dlDrawerSrc.includes('isNativeApp()'));
+  assert.ok(dlDrawerSrc.includes('One-time migration'));
+  assert.ok(pdfEditSrc.includes('zoomPct'));
+  assert.ok(pdfEditSrc.includes('draggingOverlay'));
+  assert.ok(pdfEditSrc.includes('distToSegment'));
+  assert.ok(pdfEditSrc.includes('includeDate'));
 });
