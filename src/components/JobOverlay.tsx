@@ -138,7 +138,7 @@ export const BottomProgressBarCard: React.FC<BottomProgressBarCardProps> = ({
         type="button"
         onClick={onExpand}
         aria-label={lang === 'tr' ? 'İlerleme ayrıntılarını aç' : 'Open progress details'}
-        className="flex min-w-0 flex-1 flex-col text-left transition-opacity active:opacity-90"
+        className="flex min-w-0 flex-1 flex-col rounded-xl text-left transition-opacity active:opacity-90"
       >
         {sourceDomain && (
           <div className="mb-1 flex items-center justify-end px-2.5">

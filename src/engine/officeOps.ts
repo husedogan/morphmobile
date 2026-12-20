@@ -344,21 +344,11 @@ export async function extractDocumentText(file: PickedFile): Promise<string> {
       throw new Error('Bu XLSX dosyasında çıkarılabilir metin bulunamadı.');
     }
     if (ext === 'pptx') {
-      const zip = await JSZip.loadAsync(await file.file.arrayBuffer());
-      const slides = Object.keys(zip.files)
-        .filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k))
-        .sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
-      const blocks: string[] = [];
-      for (const s of slides) {
-        const xml = await zip.files[s].async('text');
-        if (typeof DOMParser !== 'undefined') {
-          const doc = new DOMParser().parseFromString(xml, 'application/xml');
-          const txt = Array.from(doc.getElementsByTagName('a:t'))
-            .map((t) => t.textContent ?? '')
-            .join(' ');
-          if (txt.trim()) blocks.push(txt.trim());
-        }
-      }
+      const {extractOrderedPptxSlides} = await import('./docOfficeExtras');
+      const cards = await extractOrderedPptxSlides(new Uint8Array(await file.file.arrayBuffer()));
+      const blocks = cards
+        .map((c) => [`[${c.slideNumber}] ${c.title}`, ...c.paragraphs].filter(Boolean).join('\n'))
+        .filter((s) => s.trim().length > 0);
       if (blocks.length > 0) return blocks.join('\n\n');
       throw new Error('Bu PPTX dosyasında çıkarılabilir metin bulunamadı (yalnızca görsel içeriyor olabilir).');
     }

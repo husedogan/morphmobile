@@ -7,6 +7,7 @@ import {
   ArrowUp,
   BarChart3,
   Bell,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -183,6 +184,12 @@ import {
 } from './wheelShapeGeometry';
 const AdminPanel = React.lazy(() =>
   import('./AdminPanel').then((mod) => ({default: mod.AdminPanel}))
+);
+const SystemGuideFaqPanel = React.lazy(() =>
+  import('./SystemGuideFaqPanel').then((mod) => ({default: mod.SystemGuideFaqPanel}))
+);
+const LocalAiModelsPanel = React.lazy(() =>
+  import('./LocalAiModelsPanel').then((mod) => ({default: mod.LocalAiModelsPanel}))
 );
 import {
   SettingsAccordionCard,
@@ -444,7 +451,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const handleExportSettingsBackup = async () => {
     try {
-      const secretKeys = new Set(['serverToken', 'cobaltApiKey', 'proDlDebridApiKey']);
+      const secretKeys = new Set(['serverToken', 'cobaltApiKey', 'proDlDebridApiKey', 'dlSiteHeaders']);
       const safePrefs: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(prefs)) {
         if (k.startsWith('dev') || k.startsWith('exp') || secretKeys.has(k)) continue;
@@ -487,7 +494,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         return;
       }
       if (parsed.prefs && typeof parsed.prefs === 'object' && !Array.isArray(parsed.prefs)) {
-        const secretKeys = new Set(['serverToken', 'cobaltApiKey', 'proDlDebridApiKey']);
+        const secretKeys = new Set(['serverToken', 'cobaltApiKey', 'proDlDebridApiKey', 'dlSiteHeaders']);
         const boolKeySet = new Set<string>(PREF_BOOL_KEYS as readonly string[]);
         const allowedNonBoolKeys = new Set<string>([
           'theme',
@@ -519,6 +526,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           'dlProxyUrl',
           'defaultFilenameTemplate',
           'libraryAutoCleanDays',
+          'trashRetentionDays',
+          'dlScheduleStart',
+          'dlScheduleEnd',
           'defaultOcrLang',
           'qrDefaultEcc',
           'veDefaultBitrateMbps',
@@ -5084,6 +5094,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expAudioLiveDspPreview === false ||
                 prefs.expAudioMultiFormatExport === false ||
                 prefs.expSettingsSearch === false ||
+                prefs.expGlobalSearch ||
                 prefs.expDlSmartDetect === false ||
                 prefs.expDlErrorAdvisor === false ||
                 prefs.expArmadilloReel ||
@@ -5166,6 +5177,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expAudioLiveDspPreview: true,
                       expAudioMultiFormatExport: true,
                       expSettingsSearch: true,
+                      expGlobalSearch: false,
                       expArmadilloReel: false,
                       expArmadilloHideOnFullPreview: true,
                       expArmadilloHideOnPlay: true,
@@ -6362,6 +6374,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   'Ayarlar üstünde arama kutusu gösterir; tüm sekmelerdeki ayarları isimle bulur.',
                 descEn:
                   'Shows a search box at the top of Settings to find any control across all tabs.',
+              },
+              {
+                key: 'expGlobalSearch' as const,
+                Icon: Search,
+                titleTr: 'Uygulama İçi Hızlı Arama',
+                titleEn: 'Quick App Search',
+                descTr:
+                  'Üst çubuğa arama düğmesi ve Ctrl/Cmd+K kısayolu ekler; araçlar, kitaplık ve ayarlar içinde hızlı arama yapar (varsayılan kapalı).',
+                descEn:
+                  'Adds a header search button and Ctrl/Cmd+K overlay across tools, library, and settings (off by default).',
               },
               {
                 key: 'expArmadilloReel' as const,
@@ -7846,6 +7868,93 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             );
           })()}
 
+          {/* Compact Collapsible Privacy, OCR, QR & Auto-Clean Defaults (in Experimental) */}
+          <SettingsAccordionCard
+            settingId="experimental-quick-defaults"
+            forceOpenSignal={accordionSignals['experimental-quick-defaults'] || 0}
+            icon={<SlidersHorizontal className="h-4 w-4" />}
+            title={lang === 'tr' ? 'Hızlı Araç & Gizlilik Varsayılanları' : 'Quick Tool & Privacy Defaults'}
+            subtitle={
+              lang === 'tr'
+                ? 'EXIF/GPS temizliği, otomatik kitaplık temizliği, OCR dili ve QR düzeyi'
+                : 'EXIF/GPS stripping, auto-clean retention, OCR language, and QR ECC'
+            }
+            badge={`${(prefs.defaultOcrLang ?? 'tur+eng').toUpperCase().replace('TUR+ENG', 'TR+EN')} · QR ${prefs.qrDefaultEcc ?? 'M'}`}
+            defaultOpen={false}
+          >
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(prefs.autoStripExifOnExport)}
+                onClick={() => onChangePrefs((p) => ({...p, autoStripExifOnExport: !p.autoStripExifOnExport}))}
+                className="flex min-h-[38px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 text-left"
+              >
+                <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
+                  {lang === 'tr' ? 'Çıktıda EXIF/GPS Temizle' : 'Auto-Strip EXIF/GPS'}
+                </span>
+                <span className="morph-switch shrink-0" data-checked={prefs.autoStripExifOnExport ? 'true' : 'false'}>
+                  <span className="morph-switch-thumb" />
+                </span>
+              </button>
+              <div className="flex min-h-[38px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
+                <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
+                  {lang === 'tr' ? 'Kitaplık Oto Temizle' : 'Library Auto-Clean'}
+                </span>
+                <select
+                  value={prefs.libraryAutoCleanDays ?? 0}
+                  onChange={(e) => onChangePrefs((p) => ({...p, libraryAutoCleanDays: Number(e.target.value)}))}
+                  className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]"
+                >
+                  <option value={0}>{lang === 'tr' ? 'Kapalı' : 'Off'}</option>
+                  <option value={7}>{lang === 'tr' ? '7 gün' : '7 days'}</option>
+                  <option value={14}>{lang === 'tr' ? '14 gün' : '14 days'}</option>
+                  <option value={30}>{lang === 'tr' ? '30 gün' : '30 days'}</option>
+                </select>
+              </div>
+              <div className="flex min-h-[38px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
+                <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
+                  {lang === 'tr' ? 'Varsayılan OCR Dili' : 'Default OCR Lang'}
+                </span>
+                <select
+                  value={prefs.defaultOcrLang ?? 'tur+eng'}
+                  onChange={(e) => onChangePrefs((p) => ({...p, defaultOcrLang: e.target.value as Prefs['defaultOcrLang']}))}
+                  className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]"
+                >
+                  <option value="tur+eng">TR + EN</option>
+                  <option value="tur">TR</option>
+                  <option value="eng">EN</option>
+                  <option value="deu">DE</option>
+                  <option value="fra">FR</option>
+                  <option value="spa">ES</option>
+                  <option value="ara">AR</option>
+                  <option value="rus">RU</option>
+                </select>
+              </div>
+              <div className="flex min-h-[38px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
+                <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
+                  {lang === 'tr' ? 'QR Hata Düzeltme' : 'QR Error Correction'}
+                </span>
+                <div className="inline-flex gap-0.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-0.5">
+                  {(['L', 'M', 'Q', 'H'] as const).map((ecc) => (
+                    <button
+                      key={ecc}
+                      type="button"
+                      onClick={() => onChangePrefs((p) => ({...p, qrDefaultEcc: ecc}))}
+                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                        (prefs.qrDefaultEcc ?? 'M') === ecc
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                          : 'text-[var(--muted)]'
+                      }`}
+                    >
+                      {ecc}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </SettingsAccordionCard>
+
           {/* OTHER (PIN-LOCKED LAB — 6 STYLE & FX FEATURES) */}
           {(() => {
             const otherFeatures = [
@@ -7992,6 +8101,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Shows the quick-send chaining card (Studio, Audio Studio, Video Editor) on the Result screen (off by default).',
               },
+              {
+                slot: 14,
+                key: 'expSystemGuideFaq' as const,
+                Icon: BookOpen,
+                titleTr: '14 · Uygulama Rehberi & SSS (Sistem)',
+                titleEn: '14 · App Guide & FAQ (System)',
+                descTr:
+                  'Ayarlar → Sistem sekmesine uygulamanın neler yaptığını, sınırlarını ve Sık Sorulan Soruları gösteren rehber kartı ekler.',
+                descEn:
+                  'Adds a detailed Capabilities, Limits & searchable FAQ card inside Settings → System.',
+              },
+              {
+                slot: 15,
+                key: 'expLocalAiModels' as const,
+                Icon: Cpu,
+                titleTr: '15 · İsteğe Bağlı Yerel AI Modelleri',
+                titleEn: '15 · Optional Local AI Models',
+                descTr:
+                  'Ayarlar → Sistem sekmesine isteğe bağlı cihaz içi AI model yöneticisi ekler (varsayılan 0 MB / kapalı).',
+                descEn:
+                  'Adds the optional on-device AI model manager card inside Settings → System (default 0 MB / off).',
+              },
             ] as const;
 
             const activeOtherCount = otherFeatures.filter((item) => Boolean(prefs[item.key])).length;
@@ -8005,8 +8136,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 subtitle={
                   expOtherUnlocked
                     ? lang === 'tr'
-                      ? 'Video Düzenleyici, Sonuç & İndirici deneme özellikleri (1–13)'
-                      : 'Video Editor, Result & Downloader staged features (1–13)'
+                      ? 'Video Düzenleyici, Sonuç, Sistem & İndirici deneme özellikleri (1–15)'
+                      : 'Video Editor, Result, System & Downloader staged features (1–15)'
                     : lang === 'tr'
                       ? 'Şifre korumalı deneme bölümü'
                       : 'PIN-protected test section'
@@ -8466,15 +8597,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
               <div
                 role="group"
-                aria-label={lang === 'tr' ? 'Yedeği indir veya yükle' : 'Export or restore backup'}
-                className="inline-flex shrink-0 flex-col items-stretch overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--inset)] divide-y divide-[var(--line)]"
+                aria-label={lang === 'tr' ? 'Yedeği indir, yükle veya sıfırla' : 'Export, restore or reset settings'}
+                className="inline-flex shrink-0 items-center overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--inset)] divide-x divide-[var(--line)]"
               >
                 <button
                   type="button"
                   onClick={() => void handleExportSettingsBackup()}
                   title={lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
                   aria-label={lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
-                  className="flex h-9 w-10 items-center justify-center text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] active:scale-95"
+                  className="flex h-9 w-9 items-center justify-center text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] active:scale-95"
                 >
                   <Download className="h-4 w-4 shrink-0" />
                 </button>
@@ -8483,116 +8614,65 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   onClick={() => backupFileInputRef.current?.click()}
                   title={lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
                   aria-label={lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
-                  className="flex h-9 w-10 items-center justify-center text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] active:scale-95"
+                  className="flex h-9 w-9 items-center justify-center text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] active:scale-95"
                 >
                   <Upload className="h-4 w-4 shrink-0" />
                 </button>
-              </div>
-            </div>
-
-            <div className="mt-3.5 space-y-2.5 border-t border-[var(--line)]/60 pt-3">
-              {/* [Roadmap SET-07..09] Privacy, OCR, QR & Auto-Clean Defaults */}
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <button
                   type="button"
-                  role="switch"
-                  aria-checked={Boolean(prefs.autoStripExifOnExport)}
-                  onClick={() => onChangePrefs((p) => ({...p, autoStripExifOnExport: !p.autoStripExifOnExport}))}
-                  className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-left"
+                  onClick={() => {
+                    const ok = window.confirm(
+                      lang === 'tr'
+                        ? 'Tüm uygulama ayarları varsayılan değerlere sıfırlansın mı? (Kitaplık dosyalarınız ve video projeleriniz silinmez.)'
+                        : 'Reset all app settings to defaults? (Your library files and video projects will not be deleted.)'
+                    );
+                    if (!ok) return;
+                    onChangePrefs((prev) => ({
+                      ...DEFAULT_PREFS,
+                      lang: prev.lang,
+                      devCloudEasterEggEnabled: prev.devCloudEasterEggEnabled,
+                    }));
+                    onShowToast?.(
+                      lang === 'tr'
+                        ? 'Ayarlar varsayılanlara sıfırlandı.'
+                        : 'Settings reset to defaults.'
+                    );
+                  }}
+                  title={lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
+                  aria-label={lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
+                  className="flex h-9 w-9 items-center justify-center text-[var(--danger)] transition-colors hover:bg-rose-500/10 active:scale-95"
                 >
-                  <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
-                    {lang === 'tr' ? 'Çıktıda EXIF/GPS Temizle' : 'Auto-Strip EXIF/GPS'}
-                  </span>
-                  <span className="morph-switch shrink-0" data-checked={prefs.autoStripExifOnExport ? 'true' : 'false'}>
-                    <span className="morph-switch-thumb" />
-                  </span>
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
                 </button>
-                <div className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3">
-                  <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
-                    {lang === 'tr' ? 'Kitaplık Oto Temizle' : 'Library Auto-Clean'}
-                  </span>
-                  <select
-                    value={prefs.libraryAutoCleanDays ?? 0}
-                    onChange={(e) => onChangePrefs((p) => ({...p, libraryAutoCleanDays: Number(e.target.value)}))}
-                    className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-[11px] font-bold text-[var(--ink)]"
-                  >
-                    <option value={0}>{lang === 'tr' ? 'Kapalı' : 'Off'}</option>
-                    <option value={7}>{lang === 'tr' ? '7 gün' : '7 days'}</option>
-                    <option value={14}>{lang === 'tr' ? '14 gün' : '14 days'}</option>
-                    <option value={30}>{lang === 'tr' ? '30 gün' : '30 days'}</option>
-                  </select>
-                </div>
-                <div className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3">
-                  <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
-                    {lang === 'tr' ? 'Varsayılan OCR Dili' : 'Default OCR Lang'}
-                  </span>
-                  <select
-                    value={prefs.defaultOcrLang ?? 'tur+eng'}
-                    onChange={(e) => onChangePrefs((p) => ({...p, defaultOcrLang: e.target.value as Prefs['defaultOcrLang']}))}
-                    className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-[11px] font-bold text-[var(--ink)]"
-                  >
-                    <option value="tur+eng">TR + EN</option>
-                    <option value="tur">TR</option>
-                    <option value="eng">EN</option>
-                    <option value="deu">DE</option>
-                    <option value="fra">FR</option>
-                    <option value="spa">ES</option>
-                    <option value="ara">AR</option>
-                    <option value="rus">RU</option>
-                  </select>
-                </div>
-                <div className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3">
-                  <span className="break-normal text-[11px] font-semibold text-[var(--ink)]">
-                    {lang === 'tr' ? 'QR Hata Düzeltme' : 'QR Error Correction'}
-                  </span>
-                  <div className="inline-flex gap-0.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-0.5">
-                    {(['L', 'M', 'Q', 'H'] as const).map((ecc) => (
-                      <button
-                        key={ecc}
-                        type="button"
-                        onClick={() => onChangePrefs((p) => ({...p, qrDefaultEcc: ecc}))}
-                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                          (prefs.qrDefaultEcc ?? 'M') === ecc
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                            : 'text-[var(--muted)]'
-                        }`}
-                      >
-                        {ecc}
-                      </button>
-                    ))}
-                  </div>
-                </div>
               </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const ok = window.confirm(
-                    lang === 'tr'
-                      ? 'Tüm uygulama ayarları varsayılan değerlere sıfırlansın mı? (Kitaplık dosyalarınız ve video projeleriniz silinmez.)'
-                      : 'Reset all app settings to defaults? (Your library files and video projects will not be deleted.)'
-                  );
-                  if (!ok) return;
-                  onChangePrefs((prev) => ({
-                    ...DEFAULT_PREFS,
-                    lang: prev.lang,
-                    devCloudEasterEggEnabled: prev.devCloudEasterEggEnabled,
-                  }));
-                  onShowToast?.(
-                    lang === 'tr'
-                      ? 'Ayarlar varsayılanlara sıfırlandı.'
-                      : 'Settings reset to defaults.'
-                  );
-                }}
-                className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-[0.98]"
-              >
-                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                <span className="break-normal">
-                  {lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
-                </span>
-              </button>
             </div>
           </section>
+
+          {/* Optional App Guide & FAQ (enabled via Settings -> Experimental -> Other #14) */}
+          {Boolean(prefs.expSystemGuideFaq) && (
+            <React.Suspense
+              fallback={
+                <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 text-xs text-[var(--muted)]">
+                  {lang === 'tr' ? 'Uygulama Rehberi yükleniyor…' : 'Loading App Guide…'}
+                </div>
+              }
+            >
+              <SystemGuideFaqPanel lang={lang} />
+            </React.Suspense>
+          )}
+
+          {/* Optional On-Demand Local AI Model Manager (enabled via Settings -> Experimental -> Other #15) */}
+          {Boolean(prefs.expLocalAiModels) && (
+            <React.Suspense
+              fallback={
+                <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 text-xs text-[var(--muted)]">
+                  {lang === 'tr' ? 'Yerel AI Yöneticisi yükleniyor…' : 'Loading Local AI Manager…'}
+                </div>
+              }
+            >
+              <LocalAiModelsPanel lang={lang} onShowToast={onShowToast} />
+            </React.Suspense>
+          )}
 
           {/* Equal-Width Developer Card with permanent 8s Cloud Easter Egg */}
           <div

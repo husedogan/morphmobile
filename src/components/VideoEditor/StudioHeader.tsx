@@ -46,6 +46,7 @@ interface StudioHeaderProps {
   onToggleOrientation: () => void;
   onOpenShortcuts?: () => void;
   onOpenCascadingLauncher?: () => void;
+  onOpenVideoExtras?: () => void;
   onExport: () => void;
 }
 
@@ -84,6 +85,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   onToggleOrientation,
   onOpenShortcuts,
   onOpenCascadingLauncher,
+  onOpenVideoExtras,
   onExport,
 }) => {
   const tr = (t: string, e: string) => (isTr ? t : e);
@@ -245,6 +247,21 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
                     <span>{tr('Projeler & .morph', 'Projects & .morph')}</span>
                   </span>
                 </button>
+                {onOpenVideoExtras && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenVideoExtras();
+                      setMoreOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-white/85 transition-colors hover:bg-white/[0.07]"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#FB7185]" />
+                      <span>{tr('Kinetik & SFX & Reframe', 'Kinetic & SFX & Reframe')}</span>
+                    </span>
+                  </button>
+                )}
                 <div className="my-1 h-px bg-white/[0.08]" />
                 <button
                   type="button"
@@ -454,6 +471,17 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           >
             <FolderOpen className="h-4 w-4" />
           </StudioTooltipBtn>
+
+          {onOpenVideoExtras && (
+            <StudioTooltipBtn
+              tooltip={tr('Kinetik Altyazı, SFX, Beat-Sync & Auto-Reframe', 'Kinetic Captions, SFX, Beat-Sync & Auto-Reframe')}
+              placement="bottom"
+              onClick={onOpenVideoExtras}
+              className="flex h-[var(--ve-btn-size,38px)] w-[var(--ve-btn-size,38px)] shrink-0 items-center justify-center rounded-xl text-[#FB7185] transition-colors hover:bg-white/[0.07] hover:text-white"
+            >
+              <Sparkles className="h-4 w-4" />
+            </StudioTooltipBtn>
+          )}
 
           {onToggleSplitCompare && (
             <StudioTooltipBtn

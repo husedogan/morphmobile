@@ -1,0 +1,646 @@
+/**
+ * PDF-11 & Extended PDF Editor Engine (Zero-Breakage Vector Text Editing)
+ * - Unedited pages & regions stay 100% untouched original PDF vector bytes (never rasterizes pages for text edits).
+ * - Samples true background color (median of border pixels) & foreground text color from rendered canvas.
+ * - Uses lazy `@pdf-lib/fontkit` + `loadBundledUnicodeTtf()` for full Turkish/Unicode selectable PDF text.
+ * - Supports: tap-to-edit existing text, whiteout + free text boxes, vector shapes (rect/circle/line/arrow),
+ *   ready stamps (ONAYLANDI/GİZLİ/TASLAK + date) & image overlays, blank/lined note page insertion,
+ *   and optional OCR bounding-box extraction for scanned PDFs via lazy `tesseract.js`.
+ */
+
+import {PDFDocument, StandardFonts, rgb} from 'pdf-lib';
+
+export interface NormRect {
+  x: number; // 0..1 from left
+  y: number; // 0..1 from top
+  w: number; // 0..1
+  h: number; // 0..1
+}
+
+export interface PdfTextBlock {
+  id: string;
+  pageNumber: number; // 1-based
+  text: string;
+  rect: NormRect; // normalized top-left coords for UI overlay
+  pdfX: number; // PDF points from left
+  pdfY: number; // PDF points baseline from bottom
+  pdfW: number;
+  pdfH: number;
+  fontSize: number;
+  fontFamily: 'sans' | 'serif' | 'mono';
+  bold: boolean;
+  italic: boolean;
+  fromOcr?: boolean;
+}
+
+export interface PdfTextEditItem {
+  id: string;
+  pageNumber: number; // 1-based
+  rect: NormRect;
+  originalText: string;
+  newText: string; // empty string = whiteout/delete only
+  bgColor: string; // hex #rrggbb
+  textColor: string; // hex #rrggbb
+  fontSize: number; // PDF pt
+  bold?: boolean;
+  italic?: boolean;
+  isNewBox?: boolean;
+  whiteoutOnly?: boolean;
+}
+
+export type PdfShapeKind = 'rect' | 'circle' | 'line' | 'arrow';
+
+export interface PdfShapeOverlay {
+  id: string;
+  pageNumber: number;
+  kind: PdfShapeKind;
+  x1: number; // 0..1 from left
+  y1: number; // 0..1 from top
+  x2: number;
+  y2: number;
+  strokeColor: string;
+  fillColor?: string;
+  strokeWidth: number; // px/pt scale 1..10
+  opacity?: number;
+}
+
+export interface PdfStampOverlay {
+  id: string;
+  pageNumber: number;
+  rect: NormRect;
+  kind: 'text_stamp' | 'image';
+  label?: string;
+  includeDate?: boolean;
+  color?: string;
+  imageBytes?: Uint8Array;
+  imageMime?: 'image/png' | 'image/jpeg';
+  opacity?: number;
+}
+
+export interface PdfBlankPageInsert {
+  afterPageNumber: number; // 0 = before page 1, N = after page N
+  style: 'blank' | 'lined';
+  width?: number;
+  height?: number;
+}
+
+export interface PdfEditorApplyPayload {
+  textEdits?: PdfTextEditItem[];
+  shapes?: PdfShapeOverlay[];
+  stamps?: PdfStampOverlay[];
+  blankPages?: PdfBlankPageInsert[];
+}
+
+export interface RawPdfJsTextItem {
+  str?: string;
+  transform?: number[]; // [a, b, c, d, e(x), f(y)]
+  width?: number;
+  height?: number;
+  fontName?: string;
+}
+
+export function hexToRgbTuple(hex: string, fallback: [number, number, number] = [0.07, 0.09, 0.15]): [number, number, number] {
+  const clean = (hex || '').trim().replace(/^#/, '');
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return fallback;
+  return [
+    parseInt(clean.slice(0, 2), 16) / 255,
+    parseInt(clean.slice(2, 4), 16) / 255,
+    parseInt(clean.slice(4, 6), 16) / 255,
+  ];
+}
+
+function rgbBytesToHex(r: number, g: number, b: number): string {
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  return (
+    '#' +
+    clamp(r).toString(16).padStart(2, '0') +
+    clamp(g).toString(16).padStart(2, '0') +
+    clamp(b).toString(16).padStart(2, '0')
+  );
+}
+
+function median(vals: number[]): number {
+  if (vals.length === 0) return 255;
+  const sorted = [...vals].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
+
+/**
+ * Groups pdfjs-dist `page.getTextContent()` items on the same visual baseline into clickable editable lines.
+ */
+export function extractEditableTextLines(
+  items: RawPdfJsTextItem[],
+  pageWidth: number,
+  pageHeight: number,
+  pageNumber: number,
+  styles?: Record<string, {fontFamily?: string}>
+): PdfTextBlock[] {
+  if (!pageWidth || !pageHeight) return [];
+
+  interface Run {
+    str: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    fontSize: number;
+    fontName: string;
+  }
+
+  const runs: Run[] = [];
+  for (const it of items) {
+    const str = typeof it.str === 'string' ? it.str : '';
+    if (!str.trim() || !Array.isArray(it.transform) || it.transform.length < 6) continue;
+    const [a, b, c, d, tx, ty] = it.transform;
+    const fontSize = Math.max(6, Math.hypot(c, d) || Math.hypot(a, b) || it.height || 12);
+    const w = Math.max(fontSize * 0.4, it.width || str.length * fontSize * 0.52);
+    const h = Math.max(fontSize * 1.15, it.height || fontSize * 1.15);
+    runs.push({
+      str,
+      x: tx,
+      y: ty,
+      w,
+      h,
+      fontSize,
+      fontName: it.fontName || '',
+    });
+  }
+
+  // Sort top-to-bottom (higher PDF y first), then left-to-right
+  runs.sort((r1, r2) => {
+    const dy = r2.y - r1.y;
+    if (Math.abs(dy) > Math.max(r1.fontSize, r2.fontSize) * 0.42) return dy;
+    return r1.x - r2.x;
+  });
+
+  const groups: Run[][] = [];
+  for (const run of runs) {
+    const lastGroup = groups[groups.length - 1];
+    if (lastGroup) {
+      const prev = lastGroup[lastGroup.length - 1];
+      const sameBaseline = Math.abs(prev.y - run.y) <= Math.max(prev.fontSize, run.fontSize) * 0.42;
+      const gap = run.x - (prev.x + prev.w);
+      const reasonableGap = gap >= -prev.fontSize * 0.5 && gap <= prev.fontSize * 2.4;
+      if (sameBaseline && reasonableGap) {
+        lastGroup.push(run);
+        continue;
+      }
+    }
+    groups.push([run]);
+  }
+
+  return groups.map((grp, idx) => {
+    grp.sort((a, b) => a.x - b.x);
+    let text = '';
+    for (let i = 0; i < grp.length; i++) {
+      if (i > 0) {
+        const gap = grp[i].x - (grp[i - 1].x + grp[i - 1].w);
+        if (gap > grp[i].fontSize * 0.18 && !text.endsWith(' ') && !grp[i].str.startsWith(' ')) {
+          text += ' ';
+        }
+      }
+      text += grp[i].str;
+    }
+    const minX = grp[0].x;
+    const maxX = Math.max(...grp.map((r) => r.x + r.w));
+    const avgY = grp.reduce((s, r) => s + r.y, 0) / grp.length;
+    const maxFont = Math.max(...grp.map((r) => r.fontSize));
+    const maxH = Math.max(...grp.map((r) => r.h), maxFont * 1.2);
+    const pdfW = Math.max(12, maxX - minX);
+    const fontName = grp[0].fontName || '';
+    const familyRaw = `${fontName} ${styles?.[fontName]?.fontFamily || ''}`.toLowerCase();
+    const fontFamily: 'sans' | 'serif' | 'mono' =
+      familyRaw.includes('mono') || familyRaw.includes('courier')
+        ? 'mono'
+        : familyRaw.includes('serif') || familyRaw.includes('times') || familyRaw.includes('georgia')
+          ? 'serif'
+          : 'sans';
+    const bold = /bold|black|heavy|semibold|700|800/i.test(familyRaw);
+    const italic = /italic|oblique/i.test(familyRaw);
+
+    // Convert PDF bottom-left baseline to normalized top-left box (with slight vertical padding)
+    const padX = Math.min(4, maxFont * 0.18);
+    const descender = maxFont * 0.24;
+    const topFromBottom = avgY + maxH * 0.92;
+    const bottomFromBottom = Math.max(0, avgY - descender);
+    const boxTop = Math.max(0, pageHeight - topFromBottom);
+    const boxH = Math.max(8, topFromBottom - bottomFromBottom);
+
+    return {
+      id: `p${pageNumber}-line-${idx}`,
+      pageNumber,
+      text: text.trim(),
+      rect: {
+        x: Math.max(0, Math.min(0.98, (minX - padX) / pageWidth)),
+        y: Math.max(0, Math.min(0.98, boxTop / pageHeight)),
+        w: Math.max(0.02, Math.min(1, (pdfW + padX * 2) / pageWidth)),
+        h: Math.max(0.014, Math.min(1, boxH / pageHeight)),
+      },
+      pdfX: minX,
+      pdfY: avgY,
+      pdfW,
+      pdfH: boxH,
+      fontSize: Math.round(maxFont * 10) / 10,
+      fontFamily,
+      bold,
+      italic,
+    };
+  });
+}
+
+/**
+ * Samples the true background color (median of outer border pixels) and foreground ink color
+ * (pixels with highest contrast against background) from a rendered PDF canvas.
+ */
+export function sampleCanvasBoxColors(
+  canvas: HTMLCanvasElement | null | undefined,
+  rect: NormRect
+): {bgColor: string; textColor: string} {
+  if (!canvas || canvas.width < 4 || canvas.height < 4) {
+    return {bgColor: '#ffffff', textColor: '#111827'};
+  }
+  const ctx = canvas.getContext('2d', {willReadFrequently: true});
+  if (!ctx) return {bgColor: '#ffffff', textColor: '#111827'};
+
+  const x0 = Math.max(0, Math.floor(rect.x * canvas.width) - 2);
+  const y0 = Math.max(0, Math.floor(rect.y * canvas.height) - 2);
+  const x1 = Math.min(canvas.width - 1, Math.ceil((rect.x + rect.w) * canvas.width) + 2);
+  const y1 = Math.min(canvas.height - 1, Math.ceil((rect.y + rect.h) * canvas.height) + 2);
+  const w = Math.max(1, x1 - x0 + 1);
+  const h = Math.max(1, y1 - y0 + 1);
+
+  try {
+    const img = ctx.getImageData(x0, y0, w, h).data;
+    const bgR: number[] = [];
+    const bgG: number[] = [];
+    const bgB: number[] = [];
+
+    for (let px = 0; px < w; px++) {
+      const topIdx = px * 4;
+      const botIdx = ((h - 1) * w + px) * 4;
+      bgR.push(img[topIdx], img[botIdx]);
+      bgG.push(img[topIdx + 1], img[botIdx + 1]);
+      bgB.push(img[topIdx + 2], img[botIdx + 2]);
+    }
+    for (let py = 0; py < h; py++) {
+      const leftIdx = py * w * 4;
+      const rightIdx = (py * w + (w - 1)) * 4;
+      bgR.push(img[leftIdx], img[rightIdx]);
+      bgG.push(img[leftIdx + 1], img[rightIdx + 1]);
+      bgB.push(img[leftIdx + 2], img[rightIdx + 2]);
+    }
+
+    const mr = median(bgR);
+    const mg = median(bgG);
+    const mb = median(bgB);
+
+    // Sample highest-contrast interior pixels for ink color
+    let bestDist = -1;
+    let inkR = mr > 128 ? 17 : 248;
+    let inkG = mg > 128 ? 24 : 250;
+    let inkB = mb > 128 ? 39 : 252;
+    const step = Math.max(1, Math.floor((w * h) / 600));
+    for (let i = 0; i < w * h; i += step) {
+      const idx = i * 4;
+      const r = img[idx];
+      const g = img[idx + 1];
+      const b = img[idx + 2];
+      const dist = Math.abs(r - mr) + Math.abs(g - mg) + Math.abs(b - mb);
+      if (dist > bestDist && dist > 60) {
+        bestDist = dist;
+        inkR = r;
+        inkG = g;
+        inkB = b;
+      }
+    }
+
+    return {
+      bgColor: rgbBytesToHex(mr, mg, mb),
+      textColor: rgbBytesToHex(inkR, inkG, inkB),
+    };
+  } catch {
+    return {bgColor: '#ffffff', textColor: '#111827'};
+  }
+}
+
+/**
+ * Optional scanned-PDF fallback: lazy-loads tesseract.js to turn image-only PDF pages into clickable text blocks.
+ */
+export async function extractOcrEditableBlocks(
+  canvas: HTMLCanvasElement,
+  pageWidth: number,
+  pageHeight: number,
+  pageNumber: number,
+  lang = 'tur+eng'
+): Promise<PdfTextBlock[]> {
+  const Tesseract = await import('tesseract.js');
+  const dataUrl = canvas.toDataURL('image/png');
+  const res = await Tesseract.recognize(dataUrl, lang);
+  const lines = (res?.data as {lines?: Array<{text?: string; bbox?: {x0: number; y0: number; x1: number; y1: number}}>})?.lines || [];
+  const cw = Math.max(1, canvas.width);
+  const ch = Math.max(1, canvas.height);
+
+  const blocks: PdfTextBlock[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const txt = (line.text || '').trim();
+    const bb = line.bbox;
+    if (!txt || !bb) continue;
+    const nx = Math.max(0, bb.x0 / cw);
+    const ny = Math.max(0, bb.y0 / ch);
+    const nw = Math.max(0.02, Math.min(1 - nx, (bb.x1 - bb.x0) / cw));
+    const nh = Math.max(0.015, Math.min(1 - ny, (bb.y1 - bb.y0) / ch));
+    const pdfH = nh * pageHeight;
+    blocks.push({
+      id: `p${pageNumber}-ocr-${i}`,
+      pageNumber,
+      text: txt,
+      rect: {x: nx, y: ny, w: nw, h: nh},
+      pdfX: nx * pageWidth,
+      pdfY: pageHeight - (ny + nh) * pageHeight + pdfH * 0.2,
+      pdfW: nw * pageWidth,
+      pdfH,
+      fontSize: Math.max(8, Math.round(pdfH * 0.78)),
+      fontFamily: 'sans',
+      bold: false,
+      italic: false,
+      fromOcr: true,
+    });
+  }
+  return blocks;
+}
+
+function wrapTextToWidth(
+  text: string,
+  maxWidth: number,
+  measure: (s: string) => number
+): string[] {
+  const paragraphs = text.split(/\r?\n/);
+  const lines: string[] = [];
+  for (const para of paragraphs) {
+    if (!para.trim()) {
+      lines.push('');
+      continue;
+    }
+    const words = para.split(/\s+/);
+    let current = '';
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (!current || measure(candidate) <= maxWidth) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = word;
+      }
+    }
+    if (current) lines.push(current);
+  }
+  return lines;
+}
+
+/**
+ * Applies PDF-11 text edits, whiteouts, vector shapes, stamps/images, and blank/lined note pages
+ * directly onto the original PDF vector bytes without rasterizing untouched pages.
+ */
+export async function applyPdfTextAndOverlayEdits(
+  pdfBytes: Uint8Array | ArrayBuffer,
+  payload: PdfEditorApplyPayload
+): Promise<Uint8Array> {
+  const doc = await PDFDocument.load(pdfBytes, {ignoreEncryption: true});
+
+  // Lazy-load fontkit + bundled Unicode TTF only when text/stamp glyphs are actually written
+  const needsTextFont =
+    (payload.textEdits?.some((e) => !e.whiteoutOnly && e.newText.trim().length > 0) ?? false) ||
+    (payload.stamps?.some((s) => s.kind === 'text_stamp') ?? false);
+
+  let unicodeFont = await doc.embedFont(StandardFonts.Helvetica);
+  let boldFallbackFont = await doc.embedFont(StandardFonts.HelveticaBold);
+  let hasUnicodeFont = false;
+
+  if (needsTextFont) {
+    try {
+      const [{default: fontkit}, {loadBundledUnicodeTtf}] = await Promise.all([
+        import('@pdf-lib/fontkit'),
+        import('./pdfProExtras'),
+      ]);
+      const ttfBytes = await loadBundledUnicodeTtf();
+      if (ttfBytes && ttfBytes.length > 0) {
+        doc.registerFontkit(fontkit);
+        unicodeFont = await doc.embedFont(ttfBytes, {subset: true});
+        boldFallbackFont = unicodeFont;
+        hasUnicodeFont = true;
+      }
+    } catch {
+      // Fall back to StandardFonts + ASCII transliteration only if TTF unavailable
+    }
+  }
+
+  const safeEncodeText = async (raw: string): Promise<string> => {
+    if (hasUnicodeFont) return raw;
+    try {
+      const {toAsciiSafePdfText} = await import('./pdfProExtras');
+      return toAsciiSafePdfText(raw);
+    } catch {
+      return raw.replace(/[^\x20-\x7E]/g, '?');
+    }
+  };
+
+  // 1. Apply PDF-11 text edits & whiteouts on original pages
+  for (const edit of payload.textEdits || []) {
+    const pageIdx = edit.pageNumber - 1;
+    if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
+    const page = doc.getPage(pageIdx);
+    const {width: pw, height: ph} = page.getSize();
+
+    const boxX = Math.max(0, edit.rect.x * pw);
+    const boxW = Math.max(10, edit.rect.w * pw);
+    const boxH = Math.max(10, edit.rect.h * ph);
+    const boxTopY = ph - edit.rect.y * ph;
+    const boxBottomY = Math.max(0, boxTopY - boxH);
+
+    // Cover old text area cleanly with border-sampled background color (unless transparent free box)
+    if (!edit.isNewBox || edit.whiteoutOnly || edit.bgColor !== 'transparent') {
+      const [br, bg, bb] = hexToRgbTuple(edit.bgColor, [1, 1, 1]);
+      page.drawRectangle({
+        x: Math.max(0, boxX - 1.5),
+        y: Math.max(0, boxBottomY - 1.5),
+        width: Math.min(pw - Math.max(0, boxX - 1.5), boxW + 3),
+        height: boxH + 3,
+        color: rgb(br, bg, bb),
+        borderWidth: 0,
+      });
+    }
+
+    if (!edit.whiteoutOnly && edit.newText.trim().length > 0) {
+      const font = edit.bold && !hasUnicodeFont ? boldFallbackFont : unicodeFont;
+      const fontSize = Math.max(6, Math.min(96, edit.fontSize || 12));
+      const encoded = await safeEncodeText(edit.newText);
+      const maxLineW = Math.max(boxW, pw - boxX - 12);
+      const lines = wrapTextToWidth(encoded, maxLineW, (s) => font.widthOfTextAtSize(s, fontSize));
+      const [tr, tg, tb] = hexToRgbTuple(edit.textColor, [0.07, 0.09, 0.15]);
+      const lineStep = fontSize * 1.22;
+      let cursorY = boxTopY - fontSize * 0.92;
+
+      for (const line of lines) {
+        if (cursorY < 4) break;
+        if (line.length > 0) {
+          page.drawText(line, {
+            x: boxX + 1,
+            y: cursorY,
+            size: fontSize,
+            font,
+            color: rgb(tr, tg, tb),
+          });
+          // Faux bold stroke pass when using single bundled Unicode TTF weight
+          if (edit.bold && hasUnicodeFont) {
+            page.drawText(line, {
+              x: boxX + 1.35,
+              y: cursorY,
+              size: fontSize,
+              font,
+              color: rgb(tr, tg, tb),
+            });
+          }
+        }
+        cursorY -= lineStep;
+      }
+    }
+  }
+
+  // 2. Apply vector shapes (rect, circle, line, arrow)
+  for (const shape of payload.shapes || []) {
+    const pageIdx = shape.pageNumber - 1;
+    if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
+    const page = doc.getPage(pageIdx);
+    const {width: pw, height: ph} = page.getSize();
+    const x1 = shape.x1 * pw;
+    const y1 = ph - shape.y1 * ph;
+    const x2 = shape.x2 * pw;
+    const y2 = ph - shape.y2 * ph;
+    const [sr, sg, sb] = hexToRgbTuple(shape.strokeColor, [0.86, 0.15, 0.15]);
+    const sw = Math.max(1, Math.min(12, shape.strokeWidth || 2));
+    const opacity = shape.opacity ?? 0.95;
+
+    if (shape.kind === 'rect') {
+      const fillTuple = shape.fillColor ? hexToRgbTuple(shape.fillColor) : null;
+      page.drawRectangle({
+        x: Math.min(x1, x2),
+        y: Math.min(y1, y2),
+        width: Math.max(4, Math.abs(x2 - x1)),
+        height: Math.max(4, Math.abs(y2 - y1)),
+        borderColor: rgb(sr, sg, sb),
+        borderWidth: sw,
+        borderOpacity: opacity,
+        ...(fillTuple ? {color: rgb(fillTuple[0], fillTuple[1], fillTuple[2]), opacity: Math.min(0.35, opacity)} : {}),
+      });
+    } else if (shape.kind === 'circle') {
+      page.drawEllipse({
+        x: (x1 + x2) / 2,
+        y: (y1 + y2) / 2,
+        xScale: Math.max(4, Math.abs(x2 - x1) / 2),
+        yScale: Math.max(4, Math.abs(y2 - y1) / 2),
+        borderColor: rgb(sr, sg, sb),
+        borderWidth: sw,
+        borderOpacity: opacity,
+      });
+    } else if (shape.kind === 'line' || shape.kind === 'arrow') {
+      page.drawLine({
+        start: {x: x1, y: y1},
+        end: {x: x2, y: y2},
+        thickness: sw,
+        color: rgb(sr, sg, sb),
+        opacity,
+      });
+      if (shape.kind === 'arrow') {
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const headLen = Math.max(10, sw * 4.5);
+        for (const delta of [Math.PI / 6, -Math.PI / 6]) {
+          page.drawLine({
+            start: {x: x2, y: y2},
+            end: {
+              x: x2 - headLen * Math.cos(angle + delta),
+              y: y2 - headLen * Math.sin(angle + delta),
+            },
+            thickness: sw,
+            color: rgb(sr, sg, sb),
+            opacity,
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Apply stamps (ready stamps + date + image/logo overlays)
+  for (const stamp of payload.stamps || []) {
+    const pageIdx = stamp.pageNumber - 1;
+    if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
+    const page = doc.getPage(pageIdx);
+    const {width: pw, height: ph} = page.getSize();
+    const sx = stamp.rect.x * pw;
+    const sw = Math.max(24, stamp.rect.w * pw);
+    const sh = Math.max(20, stamp.rect.h * ph);
+    const sy = Math.max(0, ph - (stamp.rect.y + stamp.rect.h) * ph);
+
+    if (stamp.kind === 'image' && stamp.imageBytes && stamp.imageBytes.length > 0) {
+      const embedded =
+        stamp.imageMime === 'image/jpeg'
+          ? await doc.embedJpg(stamp.imageBytes)
+          : await doc.embedPng(stamp.imageBytes);
+      page.drawImage(embedded, {
+        x: sx,
+        y: sy,
+        width: sw,
+        height: sh,
+        opacity: stamp.opacity ?? 1,
+      });
+    } else if (stamp.kind === 'text_stamp') {
+      const [cr, cg, cb] = hexToRgbTuple(stamp.color || '#DC2626', [0.86, 0.15, 0.15]);
+      const dateStr = stamp.includeDate ? new Date().toISOString().slice(0, 10) : '';
+      const rawText = [stamp.label || 'ONAYLANDI', dateStr].filter(Boolean).join(' · ');
+      const text = await safeEncodeText(rawText);
+      const fontSize = Math.max(9, Math.min(24, sh * 0.44));
+      page.drawRectangle({
+        x: sx,
+        y: sy,
+        width: sw,
+        height: sh,
+        borderColor: rgb(cr, cg, cb),
+        borderWidth: 2,
+        borderOpacity: stamp.opacity ?? 0.9,
+      });
+      const tw = unicodeFont.widthOfTextAtSize(text, fontSize);
+      page.drawText(text, {
+        x: sx + Math.max(6, (sw - tw) / 2),
+        y: sy + (sh - fontSize) / 2 + fontSize * 0.15,
+        size: fontSize,
+        font: unicodeFont,
+        color: rgb(cr, cg, cb),
+        opacity: stamp.opacity ?? 0.9,
+      });
+    }
+  }
+
+  // 4. Insert blank or lined note pages (sorted descending so indices don't shift earlier inserts)
+  const inserts = [...(payload.blankPages || [])].sort((a, b) => b.afterPageNumber - a.afterPageNumber);
+  for (const ins of inserts) {
+    const refPage = doc.getPageCount() > 0 ? doc.getPage(Math.max(0, Math.min(doc.getPageCount() - 1, ins.afterPageNumber - 1))) : null;
+    const size = refPage ? refPage.getSize() : {width: 595.28, height: 841.89};
+    const w = ins.width || size.width;
+    const h = ins.height || size.height;
+    const insertIdx = Math.max(0, Math.min(doc.getPageCount(), ins.afterPageNumber));
+    const newPage = doc.insertPage(insertIdx, [w, h]);
+    if (ins.style === 'lined') {
+      const step = 26;
+      for (let y = h - 64; y >= 48; y -= step) {
+        newPage.drawLine({
+          start: {x: 42, y},
+          end: {x: w - 42, y},
+          thickness: 0.6,
+          color: rgb(0.82, 0.85, 0.9),
+        });
+      }
+    }
+  }
+
+  return doc.save({useObjectStreams: true});
+}

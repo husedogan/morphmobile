@@ -3,6 +3,7 @@ import {Share} from '@capacitor/share';
 import {MorphEnginesNative} from './morphEnginesBridge';
 import {ensureStoragePermission, isNativeApp, triggerWebDownload, writeBlobToNativeChunked} from './nativeBridge';
 import {getOwnApiHeaders} from './serverApi';
+import {extractGithubAssetDigest} from './downloadIntegrity';
 
 declare const __MORPH_VERSION__: string;
 
@@ -96,6 +97,8 @@ export interface GithubUpdateInfo {
   releasesUrl: string;
   apkDownloadUrl: string | null;
   apkSizeBytes: number | null;
+  apkSha256?: string | null;
+  apkIntegrityStatus?: 'verified' | 'unverified';
   releaseTag: string | null;
   releaseChannel: VersionChannel | null;
   commitMessage: string | null;
@@ -111,6 +114,7 @@ interface GithubReleaseAsset {
   name?: string;
   browser_download_url?: string;
   size?: number;
+  digest?: string | null;
 }
 
 interface GithubReleaseEntry {
@@ -158,6 +162,7 @@ export async function checkGithubUpdates(githubToken?: string): Promise<GithubUp
 
   let apkDownloadUrl: string | null = null;
   let apkSizeBytes: number | null = null;
+  let apkSha256: string | null = null;
   let releaseTag: string | null = null;
   let releaseChannel: VersionChannel | null = null;
   const commitMessage: string | null = null;
@@ -210,6 +215,7 @@ export async function checkGithubUpdates(githubToken?: string): Promise<GithubUp
         if (apkAsset?.browser_download_url) {
           apkDownloadUrl = normalizeMorphRepoUrl(apkAsset.browser_download_url);
           apkSizeBytes = typeof apkAsset.size === 'number' ? apkAsset.size : null;
+          apkSha256 = extractGithubAssetDigest(apkAsset) ?? null;
         }
       } else if (sorted[0]?.tag_name) {
         releaseTag = sorted[0].tag_name;
@@ -252,6 +258,8 @@ export async function checkGithubUpdates(githubToken?: string): Promise<GithubUp
     releasesUrl,
     apkDownloadUrl,
     apkSizeBytes,
+    apkSha256,
+    apkIntegrityStatus: apkSha256 ? 'verified' : 'unverified',
     releaseTag,
     releaseChannel,
     commitMessage,

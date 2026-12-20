@@ -227,7 +227,7 @@ export const SettingsAccordionCard: React.FC<{
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left transition-opacity hover:opacity-90"
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 rounded-2xl text-left transition-opacity hover:opacity-90"
         >
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent-soft)]/70 text-[var(--accent-text)]">
             {icon}

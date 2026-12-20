@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import React, {Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowUp,
   ArrowUpDown,
@@ -294,6 +294,10 @@ import {
   MediaLayerQuickPopup,
   TransitionPickerPopup,
 } from './VideoEditor/EditorPopups';
+
+const LazyVideoExtrasDrawer = lazy(() =>
+  import('./VideoExtrasDrawer').then((m) => ({default: m.VideoExtrasDrawer}))
+);
 
 export type VideoEditorTab =
   | 'trim'
@@ -1133,6 +1137,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     id: string;
   } | null>(null);
   const [showExportConfirm, setShowExportConfirm] = useState(false);
+  const [showVideoExtras, setShowVideoExtras] = useState(false);
   const [isPreparingExport, setIsPreparingExport] = useState(false);
   const [wheelMenuOpen, setWheelMenuOpen] = useState(false);
   const [expEditorLauncherOpen, setExpEditorLauncherOpen] = useState(false);
@@ -15729,6 +15734,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           ? () => setExpEditorLauncherOpen(true)
           : undefined
       }
+      onOpenVideoExtras={() => setShowVideoExtras(true)}
       onExport={() => setShowExportConfirm(true)}
     />
   );
@@ -17270,8 +17276,27 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           setActiveTab('export');
           if (isPortraitMode) setIsInspectorOpen(true);
         }}
+        onCapTo1080p={() => {
+          setProject((prev) => ({
+            ...prev,
+            exportSettings: {...prev.exportSettings, resolution: '1080'},
+          }));
+        }}
         onConfirmExport={() => void executeExport('export')}
       />
+
+      {showVideoExtras && (
+        <Suspense fallback={null}>
+          <LazyVideoExtrasDrawer
+            open={showVideoExtras}
+            lang={lang}
+            videoWidth={targetDimensions.w}
+            videoHeight={targetDimensions.h}
+            durationSec={totalTimelineDur}
+            onClose={() => setShowVideoExtras(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Safe Unsaved-Changes Exit Confirmation Dialog */}
       {showUnsavedExitDialog && (

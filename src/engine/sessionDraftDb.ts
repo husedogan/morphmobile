@@ -271,3 +271,12 @@ export async function clearActiveNleDraft(): Promise<void> {
     // Ignore storage errors
   }
 }
+
+export {
+  clearWorkDraft,
+  loadLatestWorkDraft,
+  saveWorkDraft,
+  type WorkDraftKind,
+  type WorkDraftSnapshot,
+} from './workDraftStore';
+

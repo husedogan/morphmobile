@@ -48,7 +48,7 @@ interface QrStudioModalProps {
 }
 
 type QrTab = 'generate' | 'scan';
-type QrContentMode = 'text' | 'wifi' | 'contact';
+type QrContentMode = 'text' | 'wifi' | 'contact' | 'batch';
 
 // [Roadmap Stage 3C] Smart QR payload parser types & helpers
 type ParsedQrPayload =
@@ -339,6 +339,8 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
   const [qrSvg, setQrSvg] = useState<string>('');
   const [qrError, setQrError] = useState<string>('');
   const [exporting, setExporting] = useState(false);
+  const [batchQrLines, setBatchQrLines] = useState('');
+  const [batchQrBusy, setBatchQrBusy] = useState(false);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Scan state
@@ -897,6 +899,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
                     {id: 'text', label: isTr ? 'Metin / Link' : 'Text / URL'},
                     {id: 'wifi', label: 'Wi-Fi'},
                     {id: 'contact', label: isTr ? 'Kişi Kartı' : 'Contact'},
+                    {id: 'batch', label: isTr ? 'Toplu ZIP' : 'Batch ZIP'},
                   ] as const
                 ).map((m) => (
                   <button
@@ -913,6 +916,89 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
                   </button>
                 ))}
               </div>
+
+              {contentMode === 'batch' && (
+                <div className="space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                  <p className="text-xs text-[var(--muted)]">
+                    {isTr
+                      ? 'Her satıra bir bağlantı/metin veya "etiket,değer" (CSV) yazın. Tümü tek ZIP içinde SVG QR + manifest.csv olarak indirilir.'
+                      : 'Enter one URL/text per line or "label,value" CSV rows. All QR codes export as one ZIP with SVG files + manifest.csv.'}
+                  </p>
+                  <textarea
+                    rows={5}
+                    value={batchQrLines}
+                    onChange={(e) => setBatchQrLines(e.target.value)}
+                    placeholder={
+                      isTr
+                        ? 'urun_1,https://ornek.com/1\nurun_2,https://ornek.com/2'
+                        : 'item_1,https://example.com/1\nitem_2,https://example.com/2'
+                    }
+                    className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5 font-mono text-xs text-[var(--ink)]"
+                  />
+                  <button
+                    type="button"
+                    disabled={batchQrBusy || !batchQrLines.trim()}
+                    onClick={async () => {
+                      setBatchQrBusy(true);
+                      try {
+                        const entries = batchQrLines
+                          .split(/\r?\n/)
+                          .map((l) => l.trim())
+                          .filter(Boolean)
+                          .map((line, i) => {
+                            const comma = line.indexOf(',');
+                            if (comma > 0 && !line.slice(0, comma).includes('://')) {
+                              return {
+                                label: line.slice(0, comma).trim(),
+                                payload: line.slice(comma + 1).trim(),
+                              };
+                            }
+                            return {label: `qr_${i + 1}`, payload: line};
+                          })
+                          .filter((e) => e.payload.length > 0);
+                        if (entries.length === 0) return;
+                        const {generateBatchQrZip} = await import('../engine/docOfficeExtras');
+                        const {zipBytes, count} = await generateBatchQrZip(entries, {
+                          errorCorrectionLevel: eccLevel,
+                          width: qrSize,
+                        });
+                        const ab = zipBytes.buffer.slice(
+                          zipBytes.byteOffset,
+                          zipBytes.byteOffset + zipBytes.byteLength
+                        ) as ArrayBuffer;
+                        const blob = new Blob([ab], {type: 'application/zip'});
+                        const zipName = `morph-batch-qr-${count}.zip`;
+                        if (onExportBlob) {
+                          await onExportBlob(blob, zipName, 'application/zip', 'batch_qr_zip');
+                        } else {
+                          const {saveOrDownloadBlob} = await import('../engine/nativeBridge');
+                          await saveOrDownloadBlob(blob, zipName);
+                        }
+                        onShowToast?.(
+                          isTr
+                            ? `${count} adet QR kod ZIP olarak oluşturuldu.`
+                            : `Generated ${count} QR code(s) as ZIP.`
+                        );
+                      } catch {
+                        onShowToast?.(isTr ? 'Toplu QR ZIP oluşturulamadı.' : 'Batch QR ZIP failed.');
+                      } finally {
+                        setBatchQrBusy(false);
+                      }
+                    }}
+                    className="morph-accent-btn flex h-10 w-full items-center justify-center gap-2 rounded-xl text-xs font-bold disabled:opacity-40"
+                  >
+                    <span>
+                      {batchQrBusy
+                        ? isTr
+                          ? 'ZIP Hazırlanıyor...'
+                          : 'Building ZIP...'
+                        : isTr
+                          ? 'Toplu QR ZIP İndir'
+                          : 'Download Batch QR ZIP'}
+                    </span>
+                  </button>
+                </div>
+              )}
 
               {contentMode === 'text' && (
                 <textarea

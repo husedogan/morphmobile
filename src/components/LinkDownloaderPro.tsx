@@ -48,6 +48,10 @@ import {
 } from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {DownloadEngineId, Prefs, formatBytes} from '../data/models';
+
+const LazyDownloaderExtrasDrawer = React.lazy(() =>
+  import('./DownloaderExtrasDrawer').then((m) => ({default: m.DownloaderExtrasDrawer}))
+);
 import {
   DownloadHistoryEntry,
   DownloadQueueItem,
@@ -67,7 +71,6 @@ import {
   fetchSponsorBlockSegments,
   isGenericMediaLabel,
   loadDownloadHistory,
-  loadDownloadQueue,
   loadSavedCookieProfile,
   probeSniffedStreamInfo,
   resolveSniffedMediaTitle,
@@ -82,6 +85,17 @@ import {MorphEnginesNative, PartialDownloadEntry} from '../engine/morphEnginesBr
 import {isNativeApp} from '../engine/nativeBridge';
 import {WebIdmBrowserModal} from './WebIdmBrowserModal';
 import {resolveAutoCategoryForFile} from '../engine/workspaceProStore';
+import {
+  clearQueue as clearPersistentQueue,
+  getDownloadQueueSnapshot,
+  setQueueConcurrencyPref,
+  setQueueItems,
+  startPersistentQueue,
+  stopQueue as stopPersistentQueue,
+  subscribeDownloadQueue,
+  toggleQueuePause,
+} from '../engine/downloadQueueStore';
+import {expandUrlPattern} from '../engine/urlBatchGenerator';
 
 export interface LinkDownloadFailureState {
   url: string;
@@ -458,6 +472,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [advisorSnifferActive, setAdvisorSnifferActive] = useState(false);
   const [activeTab, setActiveTab] = useState<DownloaderTab>('single');
   const [qualitySheetOpen, setQualitySheetOpen] = useState(false);
+  const [showExtrasDrawer, setShowExtrasDrawer] = useState(false);
   const [thumbFailed, setThumbFailed] = useState(false);
 
   useEffect(() => {
@@ -605,21 +620,28 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     }, 2400);
   };
 
-  // Queue State
-  const [queue, setQueue] = useState<DownloadQueueItem[]>(() => loadDownloadQueue());
+  // Queue State (DL-01: backed by persistent downloadQueueStore so background queue survives unmount)
+  const [queueSnap, setQueueSnap] = useState(() => getDownloadQueueSnapshot());
+  useEffect(() => subscribeDownloadQueue(() => setQueueSnap(getDownloadQueueSnapshot())), []);
+  const queue = queueSnap.items;
+  const queueRunning = queueSnap.running;
+  const queuePaused = queueSnap.paused;
+  const queueConcurrency = queueSnap.concurrency;
+  const setQueue = (
+    updater: DownloadQueueItem[] | ((prev: DownloadQueueItem[]) => DownloadQueueItem[])
+  ) => {
+    setQueueItems((prev) => (typeof updater === 'function' ? updater(prev) : updater));
+  };
+  const setQueueConcurrency = (n: 1 | 2 | 3) => {
+    setQueueConcurrencyPref(n);
+  };
   const [queuePasteText, setQueuePasteText] = useState('');
-  const [queueRunning, setQueueRunning] = useState(false);
-  const queueRunningRef = useRef(false);
-  const queuePausedRef = useRef(false);
-  const queueStoppedRef = useRef(false);
   const onCancelQueueRef = useRef(onCancelQueue);
   onCancelQueueRef.current = onCancelQueue;
-  const [queuePaused, setQueuePaused] = useState(false);
-  const [queueConcurrency, setQueueConcurrency] = useState<1 | 2 | 3>(() => prefs?.proDlQueueConcurrency ?? 2);
 
   useEffect(() => {
     if (prefs?.proDlQueueConcurrency) {
-      setQueueConcurrency(prefs.proDlQueueConcurrency);
+      setQueueConcurrencyPref(prefs.proDlQueueConcurrency);
     }
   }, [prefs?.proDlQueueConcurrency]);
 
@@ -1240,9 +1262,21 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     setActiveTab('queue');
   };
 
-  // Queue helpers
+  // Queue helpers (supports DL-03 batch pattern expansion like [001-020], [a-z], {720p,1080p})
   const handleAddQueueUrls = () => {
-    const extractedUrls = extractAllUrlsFromPastedText(queuePasteText);
+    const rawLines = queuePasteText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const expandedFromPatterns: string[] = [];
+    for (const line of rawLines) {
+      if (/^https?:\/\//i.test(line) && (/\[\d+-\d+\]|\[[a-z]-[a-z]\]|\[[A-Z]-[A-Z]\]|\{[^{}]+\}/.test(line))) {
+        expandedFromPatterns.push(...expandUrlPattern(line));
+      } else {
+        expandedFromPatterns.push(...extractAllUrlsFromPastedText(line));
+      }
+    }
+    const extractedUrls = Array.from(new Set(expandedFromPatterns));
     if (extractedUrls.length === 0) return;
     setQueue((prev) => {
       const existing = new Set(prev.map((q) => queueDedupKey(q.url, q.format, q.quality)));
@@ -1277,36 +1311,15 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   };
 
   const handleRunQueue = async () => {
-    const targets = queue.filter((q) => q.selected && q.status !== 'done');
-    if (targets.length === 0) return;
-    setQueueRunning(true);
-    queueRunningRef.current = true;
-    setQueuePaused(false);
-    queuePausedRef.current = false;
-    queueStoppedRef.current = false;
-
-    const updateQueueState = (updater: (prev: DownloadQueueItem[]) => DownloadQueueItem[]) => {
-      setQueue((prev) => {
-        const next = updater(prev);
-        saveDownloadQueue(next);
-        return next;
-      });
-    };
-
-    const pendingWork: DownloadQueueItem[] = [...targets];
-    const workerCount = Math.min(queueConcurrency, targets.length);
-    const runWorker = async () => {
-      while (!queueStoppedRef.current) {
-        while (queuePausedRef.current && !queueStoppedRef.current) {
-          await new Promise((r) => setTimeout(r, 250));
-        }
-        if (queueStoppedRef.current) break;
-        const item = pendingWork.shift();
-        if (!item) break;
-
-        updateQueueState((prev) =>
-          prev.map((q) => (q.id === item.id ? {...q, status: 'downloading' as const, error: undefined} : q))
-        );
+    await startPersistentQueue({
+      concurrency: queueConcurrency,
+      prefs,
+      lang,
+      onCancel: () => onCancelQueueRef.current?.(),
+      onFinished: () => {
+        if (isNativeApp()) void refreshPartialDownloads();
+      },
+      runner: async (item) => {
         recordHistoryEntry({
           url: item.url,
           title: item.title,
@@ -1317,52 +1330,23 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         const cleanQueueTitle = item.title ? cleanMediaPageTitle(item.title) : '';
         const passQueueTitle =
           cleanQueueTitle && !isGenericMediaLabel(cleanQueueTitle) ? cleanQueueTitle : '';
-        try {
-          await Promise.resolve(
-            onRun(item.url, {
-              ...buildDownloadOptions(item.format, item.quality),
-              ...(passQueueTitle ? {title: passQueueTitle, filename: passQueueTitle} : {}),
-              ...(item.referer || item.isHls || item.audioUrl || item.pairedAudioUrl ? {engine: 'builtin'} : {}),
-              ...(item.referer ? {referer: item.referer} : {}),
-              ...(item.origin ? {origin: item.origin} : {}),
-              ...(item.cookie ? {cookie: item.cookie} : {}),
-              ...(item.userAgent ? {userAgent: item.userAgent} : {}),
-              ...(item.audioUrl ? {audioUrl: item.audioUrl} : {}),
-              ...(item.pairedAudioUrl ? {pairedAudioUrl: item.pairedAudioUrl} : {}),
-              ...(item.isHls ? {hlsMux: '1', forceHls: '1'} : {}),
-              queueMode: '1',
-            })
-          );
-          updateQueueState((prev) =>
-            prev.map((q) => (q.id === item.id ? {...q, status: 'done' as const, error: undefined} : q))
-          );
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : 'Failed';
-          const wasPaused = queuePausedRef.current && !queueStoppedRef.current;
-          const wasStopped = queueStoppedRef.current || msg === 'Cancelled';
-          if (wasPaused) {
-            pendingWork.unshift(item);
-          }
-          updateQueueState((prev) =>
-            prev.map((q) =>
-              q.id === item.id
-                ? wasPaused || wasStopped
-                  ? {...q, status: 'pending' as const, error: undefined}
-                  : {...q, status: 'error' as const, error: msg}
-                : q
-            )
-          );
-        }
-      }
-    };
-
-    await Promise.all(Array.from({length: workerCount}, () => runWorker()));
-    queueRunningRef.current = false;
-    setQueueRunning(false);
-    setQueuePaused(false);
-    queuePausedRef.current = false;
-    queueStoppedRef.current = false;
-    if (isNativeApp()) void refreshPartialDownloads();
+        await Promise.resolve(
+          onRun(item.url, {
+            ...buildDownloadOptions(item.format, item.quality),
+            ...(passQueueTitle ? {title: passQueueTitle, filename: passQueueTitle} : {}),
+            ...(item.referer || item.isHls || item.audioUrl || item.pairedAudioUrl ? {engine: 'builtin'} : {}),
+            ...(item.referer ? {referer: item.referer} : {}),
+            ...(item.origin ? {origin: item.origin} : {}),
+            ...(item.cookie ? {cookie: item.cookie} : {}),
+            ...(item.userAgent ? {userAgent: item.userAgent} : {}),
+            ...(item.audioUrl ? {audioUrl: item.audioUrl} : {}),
+            ...(item.pairedAudioUrl ? {pairedAudioUrl: item.pairedAudioUrl} : {}),
+            ...(item.isHls ? {hlsMux: '1', forceHls: '1'} : {}),
+            queueMode: '1',
+          })
+        );
+      },
+    });
   };
 
   const resolvePairedAudioForStream = (s: SniffedMediaItem, list: SniffedMediaItem[]): string => {
@@ -2343,6 +2327,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {!simpleMode && (
+            <button
+              type="button"
+              onClick={() => setShowExtrasDrawer(true)}
+              className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+              aria-label={isTr ? 'Kurtarma, Çerez & Kurallar' : 'Recovery, Cookies & Rules'}
+              title={isTr ? 'Kurtarma, Çerez & Kurallar' : 'Recovery, Cookies & Rules'}
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+            </button>
+          )}
           {!simpleMode && showHistoryBtn && (
             <button
               type="button"
@@ -3748,14 +3743,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (queueRunningRef.current || queueRunning) {
-                      queueStoppedRef.current = true;
-                      queuePausedRef.current = false;
-                      setQueuePaused(false);
-                      onCancelQueue?.();
-                    }
-                    setQueue([]);
-                    saveDownloadQueue([]);
+                    clearPersistentQueue(() => onCancelQueue?.());
                   }}
                   className="flex h-[42px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--danger)]"
                 >
@@ -3865,10 +3853,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          const nextPaused = !queuePausedRef.current;
-                          queuePausedRef.current = nextPaused;
-                          setQueuePaused(nextPaused);
-                          if (nextPaused) {
+                          toggleQueuePause();
+                          if (!queuePaused) {
                             onCancelQueue?.();
                           }
                         }}
@@ -3882,10 +3868,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          queueStoppedRef.current = true;
-                          queuePausedRef.current = false;
-                          setQueuePaused(false);
-                          onCancelQueue?.();
+                          stopPersistentQueue(() => onCancelQueue?.());
                         }}
                         className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--danger)]/50 bg-[var(--danger)]/12 px-3 text-xs font-bold text-[var(--danger)]"
                       >
@@ -4902,6 +4885,22 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             runSniffedStreamDownload(stream, overrideUrl, forceHls, variantAudioUrl);
           }}
         />
+      )}
+      {showExtrasDrawer && prefs && (
+        <React.Suspense fallback={null}>
+          <LazyDownloaderExtrasDrawer
+            open={showExtrasDrawer}
+            lang={lang}
+            prefs={prefs}
+            onUpdatePrefs={(patch) => onChangePrefs?.((prev) => ({...prev, ...patch}))}
+            partialDownloads={partialDownloads}
+            onApplyVerifiedResumeUrl={(_part, freshUrl) => {
+              setUrl(freshUrl);
+              setActiveTab('single');
+            }}
+            onClose={() => setShowExtrasDrawer(false)}
+          />
+        </React.Suspense>
       )}
     </div>
   );

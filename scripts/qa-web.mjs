@@ -9,9 +9,9 @@ async function run() {
     puppeteer = require('puppeteer');
   } catch {
     console.log(
-      '[qa-web] NO_BROWSER_QA_DEPS: Puppeteer/Chromium not installed in this environment. Install puppeteer locally to run live headless DOM viewport checks.'
+      '[qa-web] SKIPPED (browser deps missing): Puppeteer/Chromium not installed in this environment. Install puppeteer locally to run live headless DOM viewport checks.'
     );
-    process.exit(0);
+    process.exit(2);
   }
 
   const baseUrl = process.env.MORPH_QA_URL || 'http://127.0.0.1:3000';

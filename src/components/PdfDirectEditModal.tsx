@@ -1,0 +1,785 @@
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {
+  ArrowRight,
+  Check,
+  Circle,
+  Eraser,
+  FilePlus2,
+  ImagePlus,
+  Loader2,
+  Minus,
+  Plus,
+  Save,
+  ScanText,
+  Square,
+  Stamp,
+  Type,
+  Undo2,
+  X,
+} from 'lucide-react';
+import type {Lang} from '../data/i18n';
+import type {
+  NormRect,
+  PdfBlankPageInsert,
+  PdfShapeKind,
+  PdfShapeOverlay,
+  PdfStampOverlay,
+  PdfTextBlock,
+  PdfTextEditItem,
+} from '../engine/pdfTextEdit';
+
+export interface PdfDirectEditModalProps {
+  pdfDoc: unknown;
+  sourceBytes: Uint8Array;
+  fileName: string;
+  initialPage: number;
+  totalPages: number;
+  lang: Lang;
+  defaultOcrLang?: string;
+  onClose: () => void;
+  onSavedPdf: (blob: Blob, name: string) => void;
+}
+
+type EditorToolMode = 'edit_text' | 'new_box' | 'whiteout' | 'shape' | 'stamp' | 'eraser';
+
+const STAMP_PRESETS = [
+  {labelTr: 'ONAYLANDI', labelEn: 'APPROVED', color: '#16A34A'},
+  {labelTr: 'GİZLİ', labelEn: 'CONFIDENTIAL', color: '#DC2626'},
+  {labelTr: 'TASLAK', labelEn: 'DRAFT', color: '#D97706'},
+  {labelTr: 'KOPYA', labelEn: 'COPY', color: '#2563EB'},
+] as const;
+
+export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
+  pdfDoc,
+  sourceBytes,
+  fileName,
+  initialPage,
+  totalPages,
+  lang,
+  defaultOcrLang = 'tur+eng',
+  onClose,
+  onSavedPdf,
+}) => {
+  const isTr = lang === 'tr';
+  const [pageNumber, setPageNumber] = useState(Math.max(1, Math.min(totalPages, initialPage)));
+  const [toolMode, setToolMode] = useState<EditorToolMode>('edit_text');
+  const [shapeKind, setShapeKind] = useState<PdfShapeKind>('arrow');
+  const [stampPresetIdx, setStampPresetIdx] = useState(0);
+  const [stampWithDate, setStampWithDate] = useState(true);
+  const [strokeColor, setStrokeColor] = useState('#DC2626');
+
+  const [blocks, setBlocks] = useState<PdfTextBlock[]>([]);
+  const [loadingPage, setLoadingPage] = useState(true);
+  const [runningOcr, setRunningOcr] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const [textEdits, setTextEdits] = useState<PdfTextEditItem[]>([]);
+  const [shapes, setShapes] = useState<PdfShapeOverlay[]>([]);
+  const [stamps, setStamps] = useState<PdfStampOverlay[]>([]);
+  const [blankPages, setBlankPages] = useState<PdfBlankPageInsert[]>([]);
+  const [undoStack, setUndoStack] = useState<Array<{kind: 'text' | 'shape' | 'stamp' | 'blank'; id: string}>>([]);
+
+  // Active inline text editing state
+  const [activeEdit, setActiveEdit] = useState<PdfTextEditItem | null>(null);
+  const [dragStart, setDragStart] = useState<{x: number; y: number} | null>(null);
+  const [dragNow, setDragNow] = useState<{x: number; y: number} | null>(null);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const pageSizeRef = useRef<{w: number; h: number}>({w: 595, h: 842});
+
+  const renderPage = useCallback(async () => {
+    const doc = pdfDoc as {getPage?: (n: number) => Promise<unknown>} | null;
+    if (!doc?.getPage || !canvasRef.current) return;
+    setLoadingPage(true);
+    setActiveEdit(null);
+    try {
+      const page = (await doc.getPage(pageNumber)) as {
+        getViewport: (o: {scale: number}) => {width: number; height: number};
+        render: (o: {canvasContext: CanvasRenderingContext2D; viewport: {width: number; height: number}}) => {promise: Promise<void>};
+        getTextContent: () => Promise<{items: unknown[]; styles?: Record<string, {fontFamily?: string}>}>;
+      };
+      const baseVp = page.getViewport({scale: 1});
+      pageSizeRef.current = {w: baseVp.width, h: baseVp.height};
+      const targetScale = Math.min(2.0, Math.max(1.1, 900 / Math.max(1, baseVp.width)));
+      const vp = page.getViewport({scale: targetScale});
+      const canvas = canvasRef.current;
+      canvas.width = Math.round(vp.width);
+      canvas.height = Math.round(vp.height);
+      const ctx = canvas.getContext('2d', {willReadFrequently: true});
+      if (ctx) {
+        await page.render({canvasContext: ctx, viewport: vp}).promise;
+      }
+      const textContent = await page.getTextContent();
+      const {extractEditableTextLines} = await import('../engine/pdfTextEdit');
+      const extracted = extractEditableTextLines(
+        textContent.items as Parameters<typeof extractEditableTextLines>[0],
+        baseVp.width,
+        baseVp.height,
+        pageNumber,
+        textContent.styles
+      );
+      setBlocks(extracted);
+    } catch {
+      setBlocks([]);
+    } finally {
+      setLoadingPage(false);
+    }
+  }, [pdfDoc, pageNumber]);
+
+  useEffect(() => {
+    void renderPage();
+  }, [renderPage]);
+
+  const handleRunOcr = async () => {
+    if (!canvasRef.current || runningOcr) return;
+    setRunningOcr(true);
+    setStatusMsg(isTr ? 'Taranmış sayfa OCR ile okunuyor…' : 'Scanning page with OCR…');
+    try {
+      const {extractOcrEditableBlocks} = await import('../engine/pdfTextEdit');
+      const ocrBlocks = await extractOcrEditableBlocks(
+        canvasRef.current,
+        pageSizeRef.current.w,
+        pageSizeRef.current.h,
+        pageNumber,
+        defaultOcrLang
+      );
+      setBlocks(ocrBlocks);
+      setStatusMsg(
+        ocrBlocks.length > 0
+          ? isTr
+            ? `${ocrBlocks.length} düzenlenebilir satır bulundu.`
+            : `Found ${ocrBlocks.length} editable lines.`
+          : isTr
+            ? 'OCR metin bulamadı.'
+            : 'OCR found no text.'
+      );
+    } catch {
+      setStatusMsg(isTr ? 'OCR çalıştırılamadı.' : 'Could not run OCR.');
+    } finally {
+      setRunningOcr(false);
+    }
+  };
+
+  const openBlockEditor = async (block: PdfTextBlock) => {
+    const existing = textEdits.find((e) => e.id === block.id);
+    if (existing) {
+      setActiveEdit({...existing});
+      return;
+    }
+    const {sampleCanvasBoxColors} = await import('../engine/pdfTextEdit');
+    const sampled = sampleCanvasBoxColors(canvasRef.current, block.rect);
+    setActiveEdit({
+      id: block.id,
+      pageNumber,
+      rect: block.rect,
+      originalText: block.text,
+      newText: block.text,
+      bgColor: sampled.bgColor,
+      textColor: sampled.textColor,
+      fontSize: Math.max(8, Math.min(48, Math.round(block.fontSize))),
+      bold: block.bold,
+      italic: block.italic,
+      isNewBox: false,
+    });
+  };
+
+  const commitActiveEdit = () => {
+    if (!activeEdit) return;
+    setTextEdits((prev) => {
+      const exists = prev.some((e) => e.id === activeEdit.id);
+      if (exists) return prev.map((e) => (e.id === activeEdit.id ? activeEdit : e));
+      return [...prev, activeEdit];
+    });
+    setUndoStack((prev) => [...prev.filter((u) => u.id !== activeEdit.id), {kind: 'text', id: activeEdit.id}]);
+    setActiveEdit(null);
+  };
+
+  const getNormPoint = (e: React.PointerEvent<HTMLDivElement>): {x: number; y: number} | null => {
+    const el = stageRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+    };
+  };
+
+  const handleStagePointerDown = async (e: React.PointerEvent<HTMLDivElement>) => {
+    if (toolMode === 'edit_text' || toolMode === 'eraser') return;
+    const pt = getNormPoint(e);
+    if (!pt) return;
+
+    if (toolMode === 'new_box') {
+      const rect: NormRect = {x: Math.min(0.7, pt.x), y: Math.min(0.92, pt.y), w: 0.28, h: 0.045};
+      const {sampleCanvasBoxColors} = await import('../engine/pdfTextEdit');
+      const sampled = sampleCanvasBoxColors(canvasRef.current, rect);
+      setActiveEdit({
+        id: `newbox-${Date.now()}`,
+        pageNumber,
+        rect,
+        originalText: '',
+        newText: '',
+        bgColor: sampled.bgColor,
+        textColor: sampled.textColor,
+        fontSize: 13,
+        isNewBox: true,
+      });
+      return;
+    }
+
+    if (toolMode === 'stamp') {
+      const preset = STAMP_PRESETS[stampPresetIdx] || STAMP_PRESETS[0];
+      const id = `stamp-${Date.now()}`;
+      const stamp: PdfStampOverlay = {
+        id,
+        pageNumber,
+        rect: {x: Math.max(0.02, Math.min(0.68, pt.x - 0.14)), y: Math.max(0.02, Math.min(0.9, pt.y - 0.03)), w: 0.3, h: 0.06},
+        kind: 'text_stamp',
+        label: isTr ? preset.labelTr : preset.labelEn,
+        includeDate: stampWithDate,
+        color: preset.color,
+        opacity: 0.9,
+      };
+      setStamps((prev) => [...prev, stamp]);
+      setUndoStack((prev) => [...prev, {kind: 'stamp', id}]);
+      return;
+    }
+
+    if (toolMode === 'shape' || toolMode === 'whiteout') {
+      setDragStart(pt);
+      setDragNow(pt);
+    }
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStart) return;
+    const pt = getNormPoint(e);
+    if (pt) setDragNow(pt);
+  };
+
+  const handleStagePointerUp = () => {
+    if (!dragStart || !dragNow) return;
+    const x1 = dragStart.x;
+    const y1 = dragStart.y;
+    const x2 = dragNow.x;
+    const y2 = dragNow.y;
+    setDragStart(null);
+    setDragNow(null);
+    if (Math.hypot(x2 - x1, y2 - y1) < 0.015) return;
+
+    if (toolMode === 'whiteout') {
+      const id = `whiteout-${Date.now()}`;
+      const edit: PdfTextEditItem = {
+        id,
+        pageNumber,
+        rect: {x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1)},
+        originalText: '',
+        newText: '',
+        bgColor: '#ffffff',
+        textColor: '#111827',
+        fontSize: 12,
+        whiteoutOnly: true,
+      };
+      setTextEdits((prev) => [...prev, edit]);
+      setUndoStack((prev) => [...prev, {kind: 'text', id}]);
+    } else if (toolMode === 'shape') {
+      const id = `shape-${Date.now()}`;
+      setShapes((prev) => [
+        ...prev,
+        {id, pageNumber, kind: shapeKind, x1, y1, x2, y2, strokeColor, strokeWidth: 2.5},
+      ]);
+      setUndoStack((prev) => [...prev, {kind: 'shape', id}]);
+    }
+  };
+
+  const handleAddImageStamp = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    const mime = f.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const id = `imgstamp-${Date.now()}`;
+    setStamps((prev) => [
+      ...prev,
+      {
+        id,
+        pageNumber,
+        rect: {x: 0.35, y: 0.35, w: 0.28, h: 0.16},
+        kind: 'image',
+        imageBytes: bytes,
+        imageMime: mime,
+        opacity: 1,
+      },
+    ]);
+    setUndoStack((prev) => [...prev, {kind: 'stamp', id}]);
+  };
+
+  const handleInsertBlankPage = (style: 'blank' | 'lined') => {
+    const id = `blank-${Date.now()}`;
+    setBlankPages((prev) => [...prev, {afterPageNumber: pageNumber, style}]);
+    setUndoStack((prev) => [...prev, {kind: 'blank', id}]);
+    setStatusMsg(
+      isTr
+        ? `Sayfa ${pageNumber} sonrasına ${style === 'lined' ? 'çizgili' : 'boş'} sayfa kuyruğa eklendi.`
+        : `Queued ${style} page after page ${pageNumber}.`
+    );
+  };
+
+  const handleUndo = () => {
+    const last = undoStack[undoStack.length - 1];
+    if (!last) return;
+    setUndoStack((prev) => prev.slice(0, -1));
+    if (last.kind === 'text') setTextEdits((prev) => prev.filter((x) => x.id !== last.id));
+    else if (last.kind === 'shape') setShapes((prev) => prev.filter((x) => x.id !== last.id));
+    else if (last.kind === 'stamp') setStamps((prev) => prev.filter((x) => x.id !== last.id));
+    else if (last.kind === 'blank') setBlankPages((prev) => prev.slice(0, -1));
+  };
+
+  const totalPendingChanges = textEdits.length + shapes.length + stamps.length + blankPages.length;
+
+  const handleSave = async () => {
+    if (totalPendingChanges === 0 || saving) return;
+    setSaving(true);
+    try {
+      const {applyPdfTextAndOverlayEdits} = await import('../engine/pdfTextEdit');
+      const outBytes = await applyPdfTextAndOverlayEdits(sourceBytes, {
+        textEdits,
+        shapes,
+        stamps,
+        blankPages,
+      });
+      const blob = new Blob([new Uint8Array(outBytes)], {type: 'application/pdf'});
+      const base = fileName.replace(/\.pdf$/i, '') || 'document';
+      onSavedPdf(blob, `${base}_duzenli.pdf`);
+      onClose();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : isTr ? 'PDF kaydedilemedi.' : 'Could not save PDF.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const pageEdits = textEdits.filter((e) => e.pageNumber === pageNumber);
+  const pageShapes = shapes.filter((s) => s.pageNumber === pageNumber);
+  const pageStamps = stamps.filter((s) => s.pageNumber === pageNumber);
+
+  return (
+    <div className="fixed inset-0 z-[80] flex flex-col bg-[var(--surface)] text-[var(--ink)]">
+      {/* Top Bar */}
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2.5 pt-[calc(var(--morph-safe-top,0px)+0.5rem)]">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={isTr ? 'Kapat' : 'Close'}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+          <div className="min-w-0">
+            <p className="truncate text-xs font-bold">{isTr ? 'Doğrudan PDF Düzenleyici' : 'Direct PDF Editor'}</p>
+            <p className="truncate text-[11px] text-[var(--muted)]">
+              {isTr ? `Sayfa ${pageNumber}/${totalPages}` : `Page ${pageNumber}/${totalPages}`}
+              {totalPendingChanges > 0 ? ` · ${totalPendingChanges} ${isTr ? 'değişiklik' : 'edits'}` : ''}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {undoStack.length > 0 && (
+            <button
+              type="button"
+              onClick={handleUndo}
+              aria-label={isTr ? 'Geri Al' : 'Undo'}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]"
+            >
+              <Undo2 className="h-4 w-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={totalPendingChanges === 0 || saving}
+            onClick={() => void handleSave()}
+            className="morph-accent-btn flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap disabled:opacity-40"
+          >
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+            <span>{isTr ? 'PDF Kaydet' : 'Save PDF'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Mode Strip (361px-safe horizontal scroll) */}
+      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-b border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
+        {(
+          [
+            {id: 'edit_text', icon: Type, tr: 'Metin Düzenle', en: 'Edit Text'},
+            {id: 'new_box', icon: Plus, tr: 'Metin Ekle', en: 'Add Text'},
+            {id: 'whiteout', icon: Square, tr: 'Daksil', en: 'Whiteout'},
+            {id: 'shape', icon: ArrowRight, tr: 'Şekil', en: 'Shape'},
+            {id: 'stamp', icon: Stamp, tr: 'Kaşe', en: 'Stamp'},
+            {id: 'eraser', icon: Eraser, tr: 'Silgi', en: 'Eraser'},
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = toolMode === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setToolMode(item.id)}
+              className={`flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold whitespace-nowrap ${
+                active ? 'morph-accent-btn' : 'border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span>{isTr ? item.tr : item.en}</span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={() => handleInsertBlankPage('lined')}
+          className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)] whitespace-nowrap"
+        >
+          <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
+          <span>{isTr ? '+ Sayfa' : '+ Page'}</span>
+        </button>
+
+        {blocks.length === 0 && !loadingPage && (
+          <button
+            type="button"
+            disabled={runningOcr}
+            onClick={() => void handleRunOcr()}
+            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 text-[11px] font-bold text-[var(--accent)] whitespace-nowrap"
+          >
+            {runningOcr ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanText className="h-3.5 w-3.5" />}
+            <span>{isTr ? 'OCR ile Metin Bul' : 'Find Text via OCR'}</span>
+          </button>
+        )}
+      </div>
+
+      {/* Secondary Sub-Options for Shape / Stamp */}
+      {toolMode === 'shape' && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-[11px]">
+          {(
+            [
+              {id: 'arrow', icon: ArrowRight, label: isTr ? 'Ok' : 'Arrow'},
+              {id: 'rect', icon: Square, label: isTr ? 'Kutu' : 'Rect'},
+              {id: 'circle', icon: Circle, label: isTr ? 'Daire' : 'Circle'},
+              {id: 'line', icon: Minus, label: isTr ? 'Çizgi' : 'Line'},
+            ] as const
+          ).map((s) => {
+            const Icon = s.icon;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setShapeKind(s.id)}
+                className={`flex h-8 items-center gap-1 rounded-lg px-2 font-semibold ${
+                  shapeKind === s.id ? 'morph-accent-btn' : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{s.label}</span>
+              </button>
+            );
+          })}
+          {['#DC2626', '#2563EB', '#16A34A', '#111827'].map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-label={c}
+              onClick={() => setStrokeColor(c)}
+              className={`h-6 w-6 rounded-full border-2 ${strokeColor === c ? 'border-[var(--ink)] scale-110' : 'border-transparent'}`}
+              style={{backgroundColor: c}}
+            />
+          ))}
+        </div>
+      )}
+
+      {toolMode === 'stamp' && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-[11px]">
+          {STAMP_PRESETS.map((p, idx) => (
+            <button
+              key={p.labelEn}
+              type="button"
+              onClick={() => setStampPresetIdx(idx)}
+              className={`h-8 rounded-lg px-2 font-bold ${
+                stampPresetIdx === idx ? 'morph-accent-btn' : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+              }`}
+            >
+              {isTr ? p.labelTr : p.labelEn}
+            </button>
+          ))}
+          <label className="flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 font-semibold text-[var(--ink)]">
+            <input type="checkbox" checked={stampWithDate} onChange={(e) => setStampWithDate(e.target.checked)} />
+            <span>{isTr ? 'Tarih' : 'Date'}</span>
+          </label>
+          <label className="flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 font-semibold text-[var(--ink)]">
+            <ImagePlus className="h-3.5 w-3.5" />
+            <span>{isTr ? 'Logo/Görsel' : 'Image'}</span>
+            <input type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e) => void handleAddImageStamp(e)} />
+          </label>
+        </div>
+      )}
+
+      {statusMsg && (
+        <div className="border-b border-[var(--line)] bg-[var(--inset)] px-3 py-1 text-center text-[11px] font-medium text-[var(--muted)]">
+          {statusMsg}
+        </div>
+      )}
+
+      {/* Interactive PDF Canvas Stage */}
+      <div className="flex-1 overflow-auto bg-[var(--inset)] p-3">
+        <div className="mx-auto flex max-w-3xl flex-col items-center">
+          <div
+            ref={stageRef}
+            onPointerDown={(e) => void handleStagePointerDown(e)}
+            onPointerMove={handleStagePointerMove}
+            onPointerUp={handleStagePointerUp}
+            className="relative w-full select-none overflow-hidden rounded-xl border border-[var(--line)] bg-white shadow-md"
+          >
+            <canvas ref={canvasRef} className="block h-auto w-full" />
+
+            {/* Clickable detected PDF text lines */}
+            {toolMode === 'edit_text' &&
+              blocks.map((block) => {
+                const edited = pageEdits.find((e) => e.id === block.id);
+                return (
+                  <button
+                    key={block.id}
+                    type="button"
+                    onClick={() => void openBlockEditor(block)}
+                    title={block.text}
+                    className={`absolute rounded-sm border transition-colors ${
+                      edited
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/15'
+                        : 'border-dashed border-sky-500/45 bg-sky-400/5 hover:border-sky-500 hover:bg-sky-400/15'
+                    }`}
+                    style={{
+                      left: `${block.rect.x * 100}%`,
+                      top: `${block.rect.y * 100}%`,
+                      width: `${block.rect.w * 100}%`,
+                      height: `${block.rect.h * 100}%`,
+                    }}
+                  />
+                );
+              })}
+
+            {/* Live Preview of Committed Text Edits & Whiteouts */}
+            {pageEdits.map((ed) => (
+              <div
+                key={ed.id}
+                onClick={() => {
+                  if (toolMode === 'eraser') {
+                    setTextEdits((prev) => prev.filter((x) => x.id !== ed.id));
+                  } else if (toolMode === 'edit_text') {
+                    setActiveEdit({...ed});
+                  }
+                }}
+                className={`absolute overflow-hidden leading-tight ${
+                  toolMode === 'eraser' ? 'cursor-pointer ring-2 ring-rose-500' : 'cursor-pointer ring-1 ring-[var(--accent)]'
+                }`}
+                style={{
+                  left: `${ed.rect.x * 100}%`,
+                  top: `${ed.rect.y * 100}%`,
+                  width: `${ed.rect.w * 100}%`,
+                  minHeight: `${ed.rect.h * 100}%`,
+                  backgroundColor: ed.bgColor,
+                  color: ed.textColor,
+                  fontSize: `${Math.max(9, ed.fontSize * 0.85)}px`,
+                  fontWeight: ed.bold ? 700 : 400,
+                }}
+              >
+                {!ed.whiteoutOnly ? ed.newText : ''}
+              </div>
+            ))}
+
+            {/* Live Preview of Vector Shapes */}
+            <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
+              {pageShapes.map((s) => {
+                const x1 = s.x1 * 100;
+                const y1 = s.y1 * 100;
+                const x2 = s.x2 * 100;
+                const y2 = s.y2 * 100;
+                if (s.kind === 'rect') {
+                  return (
+                    <rect
+                      key={s.id}
+                      x={Math.min(x1, x2)}
+                      y={Math.min(y1, y2)}
+                      width={Math.abs(x2 - x1)}
+                      height={Math.abs(y2 - y1)}
+                      fill="none"
+                      stroke={s.strokeColor}
+                      strokeWidth="0.6"
+                    />
+                  );
+                }
+                if (s.kind === 'circle') {
+                  return (
+                    <ellipse
+                      key={s.id}
+                      cx={(x1 + x2) / 2}
+                      cy={(y1 + y2) / 2}
+                      rx={Math.abs(x2 - x1) / 2}
+                      ry={Math.abs(y2 - y1) / 2}
+                      fill="none"
+                      stroke={s.strokeColor}
+                      strokeWidth="0.6"
+                    />
+                  );
+                }
+                return <line key={s.id} x1={x1} y1={y1} x2={x2} y2={y2} stroke={s.strokeColor} strokeWidth="0.7" />;
+              })}
+              {dragStart && dragNow && (
+                <rect
+                  x={Math.min(dragStart.x, dragNow.x) * 100}
+                  y={Math.min(dragStart.y, dragNow.y) * 100}
+                  width={Math.abs(dragNow.x - dragStart.x) * 100}
+                  height={Math.abs(dragNow.y - dragStart.y) * 100}
+                  fill="rgba(56,189,248,0.12)"
+                  stroke="#0284C7"
+                  strokeWidth="0.5"
+                />
+              )}
+            </svg>
+
+            {/* Live Preview of Stamps */}
+            {pageStamps.map((st) => (
+              <div
+                key={st.id}
+                onClick={() => {
+                  if (toolMode === 'eraser') setStamps((prev) => prev.filter((x) => x.id !== st.id));
+                }}
+                className="absolute flex items-center justify-center rounded border-2 px-1 text-center text-[10px] font-extrabold"
+                style={{
+                  left: `${st.rect.x * 100}%`,
+                  top: `${st.rect.y * 100}%`,
+                  width: `${st.rect.w * 100}%`,
+                  height: `${st.rect.h * 100}%`,
+                  borderColor: st.color || '#DC2626',
+                  color: st.color || '#DC2626',
+                }}
+              >
+                {st.kind === 'image' ? (isTr ? 'Görsel' : 'Image') : st.label}
+              </div>
+            ))}
+          </div>
+
+          {/* Page Navigation */}
+          {totalPages > 1 && (
+            <div className="mt-3 flex items-center gap-2">
+              <button
+                type="button"
+                disabled={pageNumber <= 1}
+                onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
+                className="h-9 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold disabled:opacity-40"
+              >
+                {isTr ? 'Önceki' : 'Prev'}
+              </button>
+              <span className="text-xs font-bold">
+                {pageNumber} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={pageNumber >= totalPages}
+                onClick={() => setPageNumber((p) => Math.min(totalPages, p + 1))}
+                className="h-9 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold disabled:opacity-40"
+              >
+                {isTr ? 'Sonraki' : 'Next'}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Inline Text Block Editor Drawer */}
+      {activeEdit && (
+        <div className="border-t border-[var(--line)] bg-[var(--surface)] p-3 pb-[calc(var(--morph-safe-bottom,0px)+0.75rem)] shadow-xl">
+          <div className="mx-auto max-w-2xl space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold">
+                {activeEdit.isNewBox
+                  ? isTr
+                    ? 'Yeni Metin Kutusu'
+                    : 'New Text Box'
+                  : isTr
+                    ? 'Mevcut PDF Metnini Düzenle (boş bırak = sil)'
+                    : 'Edit Existing PDF Text (leave empty = delete)'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveEdit(null)}
+                className="text-xs font-semibold text-[var(--muted)]"
+              >
+                {isTr ? 'İptal' : 'Cancel'}
+              </button>
+            </div>
+            <textarea
+              rows={2}
+              value={activeEdit.newText}
+              onChange={(e) => setActiveEdit({...activeEdit, newText: e.target.value})}
+              placeholder={isTr ? 'Yeni metni yaz…' : 'Type replacement text…'}
+              className="w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label className="flex items-center gap-1">
+                  <span className="text-[var(--muted)]">{isTr ? 'Punto' : 'Size'}</span>
+                  <input
+                    type="number"
+                    min={6}
+                    max={72}
+                    value={activeEdit.fontSize}
+                    onChange={(e) => setActiveEdit({...activeEdit, fontSize: Math.max(6, Math.min(72, Number(e.target.value) || 12))})}
+                    className="w-14 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-1.5 py-1 text-center"
+                  />
+                </label>
+                <label className="flex items-center gap-1">
+                  <span className="text-[var(--muted)]">{isTr ? 'Yazı' : 'Ink'}</span>
+                  <input
+                    type="color"
+                    value={activeEdit.textColor}
+                    onChange={(e) => setActiveEdit({...activeEdit, textColor: e.target.value})}
+                    className="h-7 w-7 cursor-pointer rounded border border-[var(--line)]"
+                  />
+                </label>
+                <label className="flex items-center gap-1">
+                  <span className="text-[var(--muted)]">{isTr ? 'Zemin' : 'Bg'}</span>
+                  <input
+                    type="color"
+                    value={activeEdit.bgColor}
+                    onChange={(e) => setActiveEdit({...activeEdit, bgColor: e.target.value})}
+                    className="h-7 w-7 cursor-pointer rounded border border-[var(--line)]"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setActiveEdit({...activeEdit, bold: !activeEdit.bold})}
+                  className={`h-7 rounded-lg px-2 text-xs font-extrabold ${
+                    activeEdit.bold ? 'morph-accent-btn' : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                  }`}
+                >
+                  B
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={commitActiveEdit}
+                className="morph-accent-btn flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>{isTr ? 'Uygula' : 'Apply'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

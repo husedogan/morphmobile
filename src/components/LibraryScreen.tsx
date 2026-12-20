@@ -2,6 +2,11 @@ import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'reac
 import {Capacitor} from '@capacitor/core';
 import JSZip from 'jszip';
 import {MorphTabBar} from './MorphTabBar';
+import {StorageBreakdownReport, collectStorageBreakdown} from '../engine/storageMetrics';
+
+const LazyLibrarySmartDrawer = React.lazy(() =>
+  import('./LibrarySmartDrawer').then((m) => ({default: m.LibrarySmartDrawer}))
+);
 import {
   Archive,
   Award,
@@ -53,6 +58,7 @@ import {
   Share2,
   Shield,
   ShieldCheck,
+  Sparkles,
   ShoppingBag,
   Star,
   Tag,
@@ -343,6 +349,19 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [folderPickerTarget, setFolderPickerTarget] = useState<FolderPickerTarget | null>(null);
   const [previewItem, setPreviewItem] = useState<{item: ExportItem; url: string} | null>(null);
+  const [showSmartDrawer, setShowSmartDrawer] = useState(false);
+  const [storageEstimate, setStorageEstimate] = useState<StorageBreakdownReport | null>(null);
+
+  useEffect(() => {
+    if (!showStorageSummary || simpleMode) return;
+    let active = true;
+    void collectStorageBreakdown().then((rep) => {
+      if (active) setStorageEstimate(rep);
+    });
+    return () => {
+      active = false;
+    };
+  }, [showStorageSummary, simpleMode, items.length]);
   const [previewVideoError, setPreviewVideoError] = useState(false);
   const ownedPreviewUrlRef = useRef<string | null>(null);
   const prevCloseSignalRef = useRef<number>(closeSignal);
@@ -1071,8 +1090,20 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           )}
         </div>
 
+        <div className="flex shrink-0 items-center gap-2">
+          {!simpleMode && (
+            <button
+              type="button"
+              onClick={() => setShowSmartDrawer(true)}
+              aria-label={lang === 'tr' ? 'Çöp, Yinelenenler & Etiketler' : 'Trash, Duplicates & Tags'}
+              title={lang === 'tr' ? 'Çöp, Yinelenenler & Etiketler' : 'Trash, Duplicates & Tags'}
+              className="flex min-h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+            >
+              <Sparkles className="h-4 w-4 text-[var(--accent-text)]" />
+            </button>
+          )}
         {items.length > 0 && (
-          <div className="flex shrink-0 items-center gap-2">
+          <>
             {!simpleMode && (
               <button
                 type="button"
@@ -1102,8 +1133,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               <Trash2 className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden min-[380px]:inline">{t('ClearLibrary', lang)}</span>
             </button>
-          </div>
+          </>
         )}
+        </div>
       </div>
 
       {/* [Roadmap Stage 3D] Visual Storage Breakdown (Multi-Hue) & Old/100MB+ 1-Tap Cleanup + Project Folders Strip */}
@@ -1215,6 +1247,22 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                     </span>
                   )}
                 </div>
+                {storageEstimate && (
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--line)]/60 pt-1.5 text-[10px] font-semibold text-[var(--muted)]">
+                    {storageEstimate.estimatedSupported && storageEstimate.quotaBytes > 0 && (
+                      <span>
+                        {lang === 'tr' ? 'Kota:' : 'Quota:'}{' '}
+                        {formatBytes(storageEstimate.usageBytes)} / {formatBytes(storageEstimate.quotaBytes)} ({storageEstimate.usedPercent}%)
+                      </span>
+                    )}
+                    <span>
+                      {lang === 'tr' ? 'SW Önbellek:' : 'SW Caches:'} {storageEstimate.cacheNames.length}
+                    </span>
+                    <span>
+                      {lang === 'tr' ? 'Ayar/Yerel:' : 'Prefs/Local:'} {formatBytes(storageEstimate.localStorageBytes)}
+                    </span>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -2691,6 +2739,20 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </div>
         );
       })()}
+      {showSmartDrawer && (
+        <React.Suspense fallback={null}>
+          <LazyLibrarySmartDrawer
+            open={showSmartDrawer}
+            lang={lang}
+            items={items}
+            onChanged={() => {
+              // libraryDb notifyLibraryChanged triggers App refresh automatically
+            }}
+            onToast={onShowToast}
+            onClose={() => setShowSmartDrawer(false)}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 };

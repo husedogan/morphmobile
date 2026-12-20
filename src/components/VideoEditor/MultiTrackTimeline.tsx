@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {
+  AlertTriangle,
   ArrowUpDown,
   AudioLines,
   BookmarkPlus,
@@ -16,6 +17,7 @@ import {
   EyeOff,
   Film,
   FilePlus2,
+  GripVertical,
   Layers,
   Lock,
   Magnet,
@@ -37,6 +39,7 @@ import {
   Stamp,
   Trash2,
   Type,
+  Undo2,
   Unlock,
   VolumeX,
   X,
@@ -250,6 +253,8 @@ const ALL_TOOLBAR_TOOLS: TimelineToolbarToolId[] = [
   'multi_select',
 ];
 
+const FIXED_LEFT_TOOLBAR_TOOL: TimelineToolbarToolId = 'split_cut';
+
 const DEFAULT_PINNED_TOOLBAR_TOOLS: TimelineToolbarToolId[] = [
   'split_cut',
   'delete',
@@ -263,6 +268,25 @@ const TOOLBAR_PINNED_STORAGE_KEY = 'morph_nle_toolbar_pinned_v1';
 const TOOLBAR_RIGHT_PINNED_STORAGE_KEY = 'morph_nle_toolbar_right_pinned_v1';
 const QUICK_ADD_BAR_STORAGE_KEY = 'morph_nle_show_quick_add_v2';
 
+function enforceFixedToolbarLayout(
+  left: TimelineToolbarToolId[],
+  right: TimelineToolbarToolId[]
+): {left: TimelineToolbarToolId[]; right: TimelineToolbarToolId[]} {
+  const cleanLeft = Array.from(
+    new Set(
+      left.filter(
+        (id) => ALL_TOOLBAR_TOOLS.includes(id) && id !== FIXED_LEFT_TOOLBAR_TOOL
+      )
+    )
+  );
+  const nextLeft: TimelineToolbarToolId[] = [FIXED_LEFT_TOOLBAR_TOOL, ...cleanLeft];
+  const leftSet = new Set(nextLeft);
+  const nextRight = Array.from(
+    new Set(right.filter((id) => ALL_TOOLBAR_TOOLS.includes(id) && !leftSet.has(id)))
+  );
+  return {left: nextLeft, right: nextRight};
+}
+
 function loadPinnedToolbarTools(): TimelineToolbarToolId[] {
   if (typeof window === 'undefined') return DEFAULT_PINNED_TOOLBAR_TOOLS;
   try {
@@ -273,7 +297,11 @@ function loadPinnedToolbarTools(): TimelineToolbarToolId[] {
     const valid = parsed.filter((id): id is TimelineToolbarToolId =>
       ALL_TOOLBAR_TOOLS.includes(id as TimelineToolbarToolId)
     );
-    return valid.length > 0 ? Array.from(new Set(valid)) : DEFAULT_PINNED_TOOLBAR_TOOLS;
+    const normalized = enforceFixedToolbarLayout(
+      valid.length > 0 ? valid : DEFAULT_PINNED_TOOLBAR_TOOLS,
+      []
+    );
+    return normalized.left;
   } catch {
     return DEFAULT_PINNED_TOOLBAR_TOOLS;
   }
@@ -286,12 +314,10 @@ function loadRightPinnedToolbarTools(leftPinned: TimelineToolbarToolId[]): Timel
     if (!raw) return DEFAULT_RIGHT_PINNED_TOOLBAR_TOOLS;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return DEFAULT_RIGHT_PINNED_TOOLBAR_TOOLS;
-    const leftSet = new Set(leftPinned);
-    const valid = parsed.filter(
-      (id): id is TimelineToolbarToolId =>
-        ALL_TOOLBAR_TOOLS.includes(id as TimelineToolbarToolId) && !leftSet.has(id as TimelineToolbarToolId)
+    const valid = parsed.filter((id): id is TimelineToolbarToolId =>
+      ALL_TOOLBAR_TOOLS.includes(id as TimelineToolbarToolId)
     );
-    return Array.from(new Set(valid));
+    return enforceFixedToolbarLayout(leftPinned, valid).right;
   } catch {
     return DEFAULT_RIGHT_PINNED_TOOLBAR_TOOLS;
   }
@@ -703,6 +729,21 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
   const [rightPinnedTools, setRightPinnedTools] = useState<TimelineToolbarToolId[]>(() =>
     loadRightPinnedToolbarTools(loadPinnedToolbarTools())
   );
+  const [toolbarUndoStack, setToolbarUndoStack] = useState<
+    Array<{left: TimelineToolbarToolId[]; right: TimelineToolbarToolId[]}>
+  >([]);
+  const [pendingHideDeleteConfirm, setPendingHideDeleteConfirm] = useState(false);
+  const [toolbarDrag, setToolbarDrag] = useState<{
+    id: TimelineToolbarToolId;
+    sourceZone: 'left' | 'right' | 'hidden';
+    pointerY: number;
+    overZone: 'left' | 'right' | 'hidden';
+    overTargetId: TimelineToolbarToolId | null;
+    insertAfter: boolean;
+  } | null>(null);
+  const toolbarDragRef = useRef<typeof toolbarDrag>(null);
+  toolbarDragRef.current = toolbarDrag;
+  const editListRef = useRef<HTMLDivElement | null>(null);
   const [showQuickAddBar, setShowQuickAddBar] = useState<boolean>(loadShowQuickAddBar);
   const [trayAnchor, setTrayAnchor] = useState<{bottom: number; left: number} | null>(null);
   const [trayEditMode, setTrayEditMode] = useState(false);
@@ -740,16 +781,22 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       if (trayRef.current?.contains(target) || trayTriggerRef.current?.contains(target)) return;
       setTrayAnchor(null);
       setTrayEditMode(false);
+      setPendingHideDeleteConfirm(false);
+      setToolbarDrag(null);
     };
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         setTrayAnchor(null);
         setTrayEditMode(false);
+        setPendingHideDeleteConfirm(false);
+        setToolbarDrag(null);
       }
     };
     const onResize = () => {
       setTrayAnchor(null);
       setTrayEditMode(false);
+      setPendingHideDeleteConfirm(false);
+      setToolbarDrag(null);
     };
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown);
@@ -774,6 +821,8 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     if (trayAnchor) {
       setTrayAnchor(null);
       setTrayEditMode(false);
+      setPendingHideDeleteConfirm(false);
+      setToolbarDrag(null);
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
@@ -786,32 +835,188 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     setTrayAnchor({bottom, left});
   };
 
-  const pinToolToZone = (id: TimelineToolbarToolId, zone: 'left' | 'right' | 'hidden') => {
+  const commitToolbarLayout = (
+    nextLeftRaw: TimelineToolbarToolId[],
+    nextRightRaw: TimelineToolbarToolId[]
+  ) => {
+    const normalized = enforceFixedToolbarLayout(nextLeftRaw, nextRightRaw);
+    const sameLeft =
+      normalized.left.length === pinnedTools.length &&
+      normalized.left.every((id, i) => id === pinnedTools[i]);
+    const sameRight =
+      normalized.right.length === rightPinnedTools.length &&
+      normalized.right.every((id, i) => id === rightPinnedTools[i]);
+    if (sameLeft && sameRight) return;
+    setToolbarUndoStack((prev) => [...prev.slice(-19), {left: pinnedTools, right: rightPinnedTools}]);
+    setPinnedTools(normalized.left);
+    setRightPinnedTools(normalized.right);
+  };
+
+  const undoToolbarLayout = () => {
+    setPendingHideDeleteConfirm(false);
+    setToolbarUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      const normalized = enforceFixedToolbarLayout(last.left, last.right);
+      setPinnedTools(normalized.left);
+      setRightPinnedTools(normalized.right);
+      return prev.slice(0, -1);
+    });
+  };
+
+  const pinToolToZone = (
+    id: TimelineToolbarToolId,
+    zone: 'left' | 'right' | 'hidden',
+    opts?: {bypassDeleteWarning?: boolean}
+  ) => {
+    if (id === FIXED_LEFT_TOOLBAR_TOOL) return;
+    if (zone === 'hidden' && id === 'delete' && !opts?.bypassDeleteWarning) {
+      setPendingHideDeleteConfirm(true);
+      return;
+    }
+    if (id === 'delete' && zone !== 'hidden') {
+      setPendingHideDeleteConfirm(false);
+    }
     if (zone === 'left') {
-      setRightPinnedTools((prev) => prev.filter((item) => item !== id));
-      setPinnedTools((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      const nextRight = rightPinnedTools.filter((item) => item !== id);
+      const nextLeft = pinnedTools.includes(id) ? pinnedTools : [...pinnedTools, id];
+      commitToolbarLayout(nextLeft, nextRight);
     } else if (zone === 'right') {
-      setPinnedTools((prev) => prev.filter((item) => item !== id));
-      setRightPinnedTools((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      const nextLeft = pinnedTools.filter((item) => item !== id);
+      const nextRight = rightPinnedTools.includes(id) ? rightPinnedTools : [...rightPinnedTools, id];
+      commitToolbarLayout(nextLeft, nextRight);
     } else {
-      setPinnedTools((prev) => prev.filter((item) => item !== id));
-      setRightPinnedTools((prev) => prev.filter((item) => item !== id));
+      const nextLeft = pinnedTools.filter((item) => item !== id);
+      const nextRight = rightPinnedTools.filter((item) => item !== id);
+      commitToolbarLayout(nextLeft, nextRight);
     }
   };
 
-  const moveToolInZone = (id: TimelineToolbarToolId, zone: 'left' | 'right', dir: -1 | 1) => {
-    const updater = (prev: TimelineToolbarToolId[]) => {
-      const idx = prev.indexOf(id);
-      if (idx === -1) return prev;
-      const nextIdx = idx + dir;
-      if (nextIdx < 0 || nextIdx >= prev.length) return prev;
-      const next = [...prev];
-      const [moved] = next.splice(idx, 1);
-      next.splice(nextIdx, 0, moved);
-      return next;
+  const startToolbarDrag = (
+    e: React.PointerEvent,
+    id: TimelineToolbarToolId,
+    sourceZone: 'left' | 'right' | 'hidden'
+  ) => {
+    if (id === FIXED_LEFT_TOOLBAR_TOOL) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const initial = {
+      id,
+      sourceZone,
+      pointerY: e.clientY,
+      overZone: sourceZone,
+      overTargetId: id,
+      insertAfter: false,
     };
-    if (zone === 'left') setPinnedTools(updater);
-    else setRightPinnedTools(updater);
+    toolbarDragRef.current = initial;
+    setToolbarDrag(initial);
+
+    const handleMove = (ev: PointerEvent) => {
+      const container = editListRef.current;
+      if (!container) return;
+      const cRect = container.getBoundingClientRect();
+      if (ev.clientY < cRect.top + 28) {
+        container.scrollTop = Math.max(0, container.scrollTop - 10);
+      } else if (ev.clientY > cRect.bottom - 28) {
+        container.scrollTop += 10;
+      }
+
+      const zoneEls = Array.from(container.querySelectorAll<HTMLElement>('[data-toolbar-zone]'));
+      let overZone: 'left' | 'right' | 'hidden' = toolbarDragRef.current?.overZone ?? sourceZone;
+      let bestZoneDist = Number.POSITIVE_INFINITY;
+      for (const zEl of zoneEls) {
+        const zName = zEl.dataset.toolbarZone as 'left' | 'right' | 'hidden' | undefined;
+        if (!zName) continue;
+        const r = zEl.getBoundingClientRect();
+        if (ev.clientY >= r.top && ev.clientY <= r.bottom) {
+          overZone = zName;
+          bestZoneDist = 0;
+          break;
+        }
+        const dist = ev.clientY < r.top ? r.top - ev.clientY : ev.clientY - r.bottom;
+        if (dist < bestZoneDist) {
+          bestZoneDist = dist;
+          overZone = zName;
+        }
+      }
+
+      const rowEls = Array.from(
+        container.querySelectorAll<HTMLElement>(`[data-toolbar-row-zone="${overZone}"]`)
+      );
+      let overTargetId: TimelineToolbarToolId | null = null;
+      let insertAfter = true;
+      let bestRowDist = Number.POSITIVE_INFINITY;
+      for (const rEl of rowEls) {
+        const rowId = rEl.dataset.toolbarRowId as TimelineToolbarToolId | undefined;
+        if (!rowId) continue;
+        const r = rEl.getBoundingClientRect();
+        const mid = r.top + r.height / 2;
+        const dist = Math.abs(ev.clientY - mid);
+        if (dist < bestRowDist) {
+          bestRowDist = dist;
+          overTargetId = rowId;
+          insertAfter = ev.clientY >= mid;
+        }
+      }
+      if (overZone === 'left' && overTargetId === FIXED_LEFT_TOOLBAR_TOOL) {
+        insertAfter = true;
+      }
+
+      const nextState = {
+        id,
+        sourceZone,
+        pointerY: ev.clientY,
+        overZone,
+        overTargetId,
+        insertAfter,
+      };
+      toolbarDragRef.current = nextState;
+      setToolbarDrag(nextState);
+    };
+
+    const handleUp = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+      const finalDrag = toolbarDragRef.current;
+      toolbarDragRef.current = null;
+      setToolbarDrag(null);
+      if (!finalDrag) return;
+
+      const {overZone, overTargetId, insertAfter} = finalDrag;
+      if (overZone === 'hidden') {
+        if (finalDrag.sourceZone !== 'hidden') {
+          pinToolToZone(finalDrag.id, 'hidden');
+        }
+        return;
+      }
+
+      const baseLeft = pinnedTools.filter((item) => item !== finalDrag.id);
+      const baseRight = rightPinnedTools.filter((item) => item !== finalDrag.id);
+      const targetList = overZone === 'left' ? [...baseLeft] : [...baseRight];
+
+      let insertIdx = targetList.length;
+      if (overTargetId && overTargetId !== finalDrag.id) {
+        const tIdx = targetList.indexOf(overTargetId);
+        if (tIdx !== -1) {
+          insertIdx = insertAfter ? tIdx + 1 : tIdx;
+        }
+      }
+      if (overZone === 'left') {
+        insertIdx = Math.max(1, insertIdx);
+      }
+      targetList.splice(insertIdx, 0, finalDrag.id);
+
+      if (overZone === 'left') {
+        commitToolbarLayout(targetList, baseRight);
+      } else {
+        commitToolbarLayout(baseLeft, targetList);
+      }
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
   };
 
   useEffect(() => {
@@ -2484,8 +2689,8 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             style={{
               position: 'fixed',
               bottom: `${trayAnchor.bottom}px`,
-              left: `${Math.max(8, Math.min((typeof window !== 'undefined' ? window.innerWidth : 390) - (trayEditMode ? 276 : 232), trayAnchor.left))}px`,
-              width: trayEditMode ? '268px' : '224px',
+              left: `${Math.max(8, Math.min((typeof window !== 'undefined' ? window.innerWidth : 390) - (trayEditMode ? 292 : 232), trayAnchor.left))}px`,
+              width: trayEditMode ? 'min(284px, calc(100vw - 16px))' : '224px',
               maxHeight: `max(160px, calc(100dvh - var(--morph-safe-top, 0px) - 56px - ${trayAnchor.bottom}px))`,
               zIndex: 9998,
             }}
@@ -2493,19 +2698,33 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
           >
             {/* Tray Header */}
             <div className="mb-1.5 flex items-center justify-between gap-1.5 border-b border-white/[0.08] pb-1.5">
-              <span className="text-[10px] font-extrabold tracking-tight text-white/90">
+              <span className="truncate text-[10px] font-extrabold tracking-tight text-white/90">
                 {trayEditMode
-                  ? tr('Üst Barı Düzenle (Sol / Sağ)', 'Customize Top Bar (Left / Right)')
+                  ? tr('Üst Barı Düzenle', 'Customize Top Bar')
                   : tr('Gizli Öğeler', 'Hidden Tools')}
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1">
                 {trayEditMode ? (
                   <>
                     <button
                       type="button"
+                      disabled={toolbarUndoStack.length === 0}
+                      onClick={undoToolbarLayout}
+                      title={tr('Son değişikliği geri al', 'Undo last change')}
+                      aria-label={tr('Geri Al', 'Undo')}
+                      className="flex h-6 items-center gap-1 rounded border border-white/[0.1] bg-white/[0.04] px-1.5 text-[9px] font-bold text-white/75 transition-colors hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      <Undo2 className="h-3 w-3" />
+                      <span>{tr('Geri Al', 'Undo')}</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
-                        setPinnedTools(DEFAULT_PINNED_TOOLBAR_TOOLS);
-                        setRightPinnedTools(DEFAULT_RIGHT_PINNED_TOOLBAR_TOOLS);
+                        setPendingHideDeleteConfirm(false);
+                        commitToolbarLayout(
+                          DEFAULT_PINNED_TOOLBAR_TOOLS,
+                          DEFAULT_RIGHT_PINNED_TOOLBAR_TOOLS
+                        );
                       }}
                       title={tr('Varsayılana Sıfırla', 'Reset Default')}
                       aria-label={tr('Varsayılana Sıfırla', 'Reset Default')}
@@ -2515,10 +2734,13 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setTrayEditMode(false)}
+                      onClick={() => {
+                        setPendingHideDeleteConfirm(false);
+                        setTrayEditMode(false);
+                      }}
                       title={tr('Bitti', 'Done')}
                       aria-label={tr('Bitti', 'Done')}
-                      className="flex h-6 w-6 items-center justify-center rounded border border-[#38BDF8]/50 bg-[#38BDF8]/18 text-[#38BDF8] hover:bg-[#38BDF8]/25"
+                      className="flex h-6 w-6 items-center justify-center rounded border border-emerald-400/50 bg-emerald-500/18 text-emerald-300 hover:bg-emerald-500/28"
                     >
                       <Check className="h-3 w-3" />
                     </button>
@@ -2528,10 +2750,11 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                     type="button"
                     onClick={() => setTrayEditMode(true)}
                     title={tr('Üst Barı Düzenle (Sol / Sağ)', 'Customize Top Bar (Left / Right)')}
-                    aria-label={tr('Üst Barı Düzenle', 'Customize Top Bar')}
-                    className="flex h-6 w-6 items-center justify-center rounded border border-white/[0.1] bg-white/[0.05] text-white/75 transition-colors hover:border-[#38BDF8]/45 hover:text-[#38BDF8]"
+                    aria-label={tr('Düzenle', 'Edit')}
+                    className="flex h-6 items-center gap-1 rounded-md border border-rose-400/40 bg-rose-500/14 px-2 text-[9.5px] font-extrabold text-rose-200 transition-colors hover:border-rose-400/65 hover:bg-rose-500/24"
                   >
                     <SlidersHorizontal className="h-3 w-3" />
+                    <span>{tr('Düzenle', 'Edit')}</span>
                   </button>
                 )}
               </div>
@@ -2578,151 +2801,257 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                   <button
                     type="button"
                     onClick={() => setTrayEditMode(true)}
-                    className="rounded-md bg-white/[0.07] px-2.5 py-1 text-[10px] font-bold text-[#38BDF8] hover:bg-white/[0.12]"
+                    className="rounded-md bg-rose-500/16 px-2.5 py-1 text-[10px] font-bold text-rose-200 hover:bg-rose-500/25"
                   >
-                    {tr('Çubuğu Özelleştir', 'Customize Bar')}
+                    {tr('Düzenle', 'Edit')}
                   </button>
                 </div>
               )
             ) : (
-              <div className="morph-nle-scroll max-h-[300px] space-y-2.5 overflow-y-auto pr-0.5">
+              <div
+                ref={editListRef}
+                className="morph-nle-scroll max-h-[320px] space-y-2.5 overflow-y-auto pr-0.5"
+              >
+                <p className="px-1 text-[9.5px] leading-snug text-white/55">
+                  {tr(
+                    'Araçları sol tutamaçtan tutup kaydırarak sırala veya bölge değiştir. Böl / Kes her zaman sabittir.',
+                    'Drag the grip handle to reorder or move tools across zones. Split / Cut stays pinned.'
+                  )}
+                </p>
+
+                {/* Inline warning when hiding Delete ('Sil') */}
+                {pendingHideDeleteConfirm && (
+                  <div
+                    role="alert"
+                    className="space-y-2 rounded-xl border border-amber-400/45 bg-amber-500/14 p-2.5 text-amber-100"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      <p className="text-[10px] font-semibold leading-snug">
+                        {tr(
+                          'Sil aracını gizlemek üzeresin! Gizlendiğinde klipleri silmek için Gizli Öğeler tepsisini açman gerekir. Yine de gizlensin mi?',
+                          'You are about to hide Delete! You will need to open Hidden Tools to delete clips. Hide anyway?'
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setPendingHideDeleteConfirm(false)}
+                        className="rounded-lg border border-white/15 bg-white/[0.06] px-2 py-1 text-[9.5px] font-bold text-white/85 hover:bg-white/12"
+                      >
+                        {tr('Vazgeç', 'Cancel')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingHideDeleteConfirm(false);
+                          pinToolToZone('delete', 'hidden', {bypassDeleteWarning: true});
+                        }}
+                        className="rounded-lg border border-rose-400/50 bg-rose-500/25 px-2 py-1 text-[9.5px] font-extrabold text-rose-100 hover:bg-rose-500/35"
+                      >
+                        {tr('Yine de Gizle', 'Hide Anyway')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Notice when Delete is currently hidden */}
+                {!pendingHideDeleteConfirm && hiddenTools.includes('delete') && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1.5 text-[9.5px] text-amber-200">
+                    <span className="flex items-center gap-1.5 font-semibold">
+                      <AlertTriangle className="h-3 w-3 shrink-0 text-amber-300" />
+                      {tr('Sil aracı şu an gizli', 'Delete tool is hidden')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => pinToolToZone('delete', 'left')}
+                      className="shrink-0 rounded border border-amber-300/40 bg-amber-400/18 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-100 hover:bg-amber-400/28"
+                    >
+                      {tr('Geri Getir', 'Restore')}
+                    </button>
+                  </div>
+                )}
+
                 {/* Section 1: Left Upper Bar */}
-                <div className="space-y-1">
-                  <p className="px-1 text-[9.5px] font-extrabold uppercase tracking-wider text-[#38BDF8]">
+                <div
+                  data-toolbar-zone="left"
+                  className={`space-y-1 rounded-xl p-1 transition-colors ${
+                    toolbarDrag && toolbarDrag.overZone === 'left'
+                      ? 'bg-rose-500/[0.1] ring-1 ring-rose-400/45'
+                      : ''
+                  }`}
+                >
+                  <p className="px-1 text-[9.5px] font-extrabold uppercase tracking-wider text-rose-300">
                     {tr(`Sol Üst Bar (${pinnedTools.length})`, `Left Top Bar (${pinnedTools.length})`)}
                   </p>
-                  {pinnedTools.length === 0 ? (
-                    <p className="px-1.5 py-1 text-[10px] text-white/45">
-                      {tr('Aşağıdan "Sol" ile araç sabitle.', 'Tap "Left" below to pin tools.')}
-                    </p>
-                  ) : (
-                    pinnedTools.map((id, idx) => {
-                      const meta = toolMetaMap[id];
-                      const Icon = meta.icon;
-                      return (
+                  {pinnedTools.map((id) => {
+                    const meta = toolMetaMap[id];
+                    const Icon = meta.icon;
+                    const isFixed = id === FIXED_LEFT_TOOLBAR_TOOL;
+                    const isDragging = toolbarDrag?.id === id;
+                    const isDropTarget =
+                      toolbarDrag &&
+                      toolbarDrag.id !== id &&
+                      toolbarDrag.overZone === 'left' &&
+                      toolbarDrag.overTargetId === id;
+                    return (
+                      <div key={id} className="relative">
+                        {isDropTarget && !toolbarDrag.insertAfter && !isFixed && (
+                          <div className="mb-1 h-0.5 rounded-full bg-rose-400" />
+                        )}
                         <div
-                          key={id}
-                          className="flex items-center justify-between gap-1 rounded-lg border border-[#38BDF8]/25 bg-[#38BDF8]/[0.07] px-2 py-1"
+                          data-toolbar-row-zone="left"
+                          data-toolbar-row-id={id}
+                          className={`flex items-center justify-between gap-1 rounded-lg border px-1.5 py-1 transition-all ${
+                            isFixed
+                              ? 'border-rose-400/40 bg-rose-500/[0.12]'
+                              : isDragging
+                                ? 'scale-[0.98] border-rose-400 bg-rose-500/20 opacity-60'
+                                : 'border-rose-400/25 bg-rose-500/[0.07]'
+                          }`}
                         >
                           <div className="flex min-w-0 items-center gap-1.5">
+                            {isFixed ? (
+                              <span
+                                title={tr('Her zaman sabit', 'Always pinned')}
+                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-rose-300"
+                              >
+                                <Lock className="h-3 w-3" />
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onPointerDown={(e) => startToolbarDrag(e, id, 'left')}
+                                title={tr('Kaydırarak yer değiştir', 'Drag to reorder')}
+                                aria-label={tr('Kaydırarak yer değiştir', 'Drag to reorder')}
+                                className="flex h-6 w-6 shrink-0 touch-none cursor-grab items-center justify-center rounded text-white/55 hover:bg-white/10 hover:text-white active:cursor-grabbing"
+                              >
+                                <GripVertical className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                             <Icon className={`h-3.5 w-3.5 shrink-0 ${meta.accentClass}`} />
                             <span className="truncate text-[10px] font-bold text-white/90">
                               {tr(meta.shortTr, meta.shortEn)}
                             </span>
                           </div>
-                          <div className="flex shrink-0 items-center gap-0.5">
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => moveToolInZone(id, 'left', -1)}
-                              title={tr('Sola kaydır', 'Move left')}
-                              aria-label={tr('Sola kaydır', 'Move left')}
-                              className="flex h-7 w-7 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-25"
-                            >
-                              <ChevronLeft className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === pinnedTools.length - 1}
-                              onClick={() => moveToolInZone(id, 'left', 1)}
-                              title={tr('Sağa kaydır', 'Move right')}
-                              aria-label={tr('Sağa kaydır', 'Move right')}
-                              className="flex h-7 w-7 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-25"
-                            >
-                              <ChevronRight className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => pinToolToZone(id, 'right')}
-                              title={tr('Sağ üst bara taşı', 'Move to right top bar')}
-                              aria-label={tr('Sağ üst bara taşı', 'Move to right top bar')}
-                              className="rounded border border-amber-400/35 bg-amber-400/12 px-1.5 py-1 text-[9px] font-extrabold text-amber-200 hover:bg-amber-400/22"
-                            >
-                              {tr('Sağ', 'Right')}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => pinToolToZone(id, 'hidden')}
-                              title={tr('Gizli tepsiye al', 'Move to hidden tray')}
-                              aria-label={tr('Gizli tepsiye al', 'Move to hidden tray')}
-                              className="flex h-7 w-7 items-center justify-center rounded bg-white/[0.08] text-white/80 hover:bg-rose-500/25 hover:text-rose-300"
-                            >
-                              <EyeOff className="h-3 w-3" />
-                            </button>
-                          </div>
+                          {isFixed ? (
+                            <span className="shrink-0 rounded border border-rose-400/35 bg-rose-500/15 px-1.5 py-0.5 text-[8.5px] font-extrabold uppercase tracking-wide text-rose-200">
+                              {tr('Sabit', 'Fixed')}
+                            </span>
+                          ) : (
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => pinToolToZone(id, 'right')}
+                                title={tr('Sağ üst bara taşı', 'Move to right top bar')}
+                                aria-label={tr('Sağ üst bara taşı', 'Move to right top bar')}
+                                className="rounded border border-emerald-400/35 bg-emerald-500/14 px-1.5 py-1 text-[9px] font-extrabold text-emerald-200 hover:bg-emerald-500/24"
+                              >
+                                {tr('Sağ', 'Right')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => pinToolToZone(id, 'hidden')}
+                                title={tr('Gizli tepsiye al', 'Move to hidden tray')}
+                                aria-label={tr('Gizli tepsiye al', 'Move to hidden tray')}
+                                className="flex h-7 w-7 items-center justify-center rounded bg-white/[0.08] text-white/80 hover:bg-white/16 hover:text-white"
+                              >
+                                <EyeOff className="h-3 w-3" />
+                              </button>
+                            </div>
+                          )}
                         </div>
-                      );
-                    })
-                  )}
+                        {isDropTarget && toolbarDrag.insertAfter && (
+                          <div className="mt-1 h-0.5 rounded-full bg-rose-400" />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {/* Section 2: Right Upper Bar */}
-                <div className="space-y-1">
-                  <p className="px-1 text-[9.5px] font-extrabold uppercase tracking-wider text-amber-300">
+                <div
+                  data-toolbar-zone="right"
+                  className={`space-y-1 rounded-xl p-1 transition-colors ${
+                    toolbarDrag && toolbarDrag.overZone === 'right'
+                      ? 'bg-emerald-500/[0.11] ring-1 ring-emerald-400/45'
+                      : ''
+                  }`}
+                >
+                  <p className="px-1 text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-300">
                     {tr(`Sağ Üst Bar (${rightPinnedTools.length})`, `Right Top Bar (${rightPinnedTools.length})`)}
                   </p>
                   {rightPinnedTools.length === 0 ? (
-                    <p className="px-1.5 py-1 text-[10px] text-white/45">
+                    <p className="rounded-lg border border-dashed border-white/[0.1] px-2 py-2 text-[9.5px] text-white/45">
                       {tr(
-                        'Aşağıdan "Sağ" ile üst barın sağ tarafına araç ekle.',
-                        'Tap "Right" below to pin tools on the right side of the top bar.'
+                        'Aracı buraya sürükle veya aşağıdan "Sağ" ile ekle.',
+                        'Drag a tool here or tap "Right" below.'
                       )}
                     </p>
                   ) : (
-                    rightPinnedTools.map((id, idx) => {
+                    rightPinnedTools.map((id) => {
                       const meta = toolMetaMap[id];
                       const Icon = meta.icon;
+                      const isDragging = toolbarDrag?.id === id;
+                      const isDropTarget =
+                        toolbarDrag &&
+                        toolbarDrag.id !== id &&
+                        toolbarDrag.overZone === 'right' &&
+                        toolbarDrag.overTargetId === id;
                       return (
-                        <div
-                          key={id}
-                          className="flex items-center justify-between gap-1 rounded-lg border border-amber-400/25 bg-amber-400/[0.07] px-2 py-1"
-                        >
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <Icon className={`h-3.5 w-3.5 shrink-0 ${meta.accentClass}`} />
-                            <span className="truncate text-[10px] font-bold text-white/90">
-                              {tr(meta.shortTr, meta.shortEn)}
-                            </span>
+                        <div key={id} className="relative">
+                          {isDropTarget && !toolbarDrag.insertAfter && (
+                            <div className="mb-1 h-0.5 rounded-full bg-emerald-400" />
+                          )}
+                          <div
+                            data-toolbar-row-zone="right"
+                            data-toolbar-row-id={id}
+                            className={`flex items-center justify-between gap-1 rounded-lg border px-1.5 py-1 transition-all ${
+                              isDragging
+                                ? 'scale-[0.98] border-emerald-300 bg-emerald-500/20 opacity-60'
+                                : 'border-emerald-400/25 bg-emerald-500/[0.08]'
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onPointerDown={(e) => startToolbarDrag(e, id, 'right')}
+                                title={tr('Kaydırarak yer değiştir', 'Drag to reorder')}
+                                aria-label={tr('Kaydırarak yer değiştir', 'Drag to reorder')}
+                                className="flex h-6 w-6 shrink-0 touch-none cursor-grab items-center justify-center rounded text-white/55 hover:bg-white/10 hover:text-white active:cursor-grabbing"
+                              >
+                                <GripVertical className="h-3.5 w-3.5" />
+                              </button>
+                              <Icon className={`h-3.5 w-3.5 shrink-0 ${meta.accentClass}`} />
+                              <span className="truncate text-[10px] font-bold text-white/90">
+                                {tr(meta.shortTr, meta.shortEn)}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => pinToolToZone(id, 'left')}
+                                title={tr('Sol üst bara taşı', 'Move to left top bar')}
+                                aria-label={tr('Sol üst bara taşı', 'Move to left top bar')}
+                                className="rounded border border-rose-400/35 bg-rose-500/14 px-1.5 py-1 text-[9px] font-extrabold text-rose-200 hover:bg-rose-500/24"
+                              >
+                                {tr('Sol', 'Left')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => pinToolToZone(id, 'hidden')}
+                                title={tr('Gizli tepsiye al', 'Move to hidden tray')}
+                                aria-label={tr('Gizli tepsiye al', 'Move to hidden tray')}
+                                className="flex h-7 w-7 items-center justify-center rounded bg-white/[0.08] text-white/80 hover:bg-white/16 hover:text-white"
+                              >
+                                <EyeOff className="h-3 w-3" />
+                              </button>
+                            </div>
                           </div>
-                          <div className="flex shrink-0 items-center gap-0.5">
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => moveToolInZone(id, 'right', -1)}
-                              title={tr('Sola kaydır', 'Move left')}
-                              aria-label={tr('Sola kaydır', 'Move left')}
-                              className="flex h-7 w-7 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-25"
-                            >
-                              <ChevronLeft className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === rightPinnedTools.length - 1}
-                              onClick={() => moveToolInZone(id, 'right', 1)}
-                              title={tr('Sağa kaydır', 'Move right')}
-                              aria-label={tr('Sağa kaydır', 'Move right')}
-                              className="flex h-7 w-7 items-center justify-center rounded text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-25"
-                            >
-                              <ChevronRight className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => pinToolToZone(id, 'left')}
-                              title={tr('Sol üst bara taşı', 'Move to left top bar')}
-                              aria-label={tr('Sol üst bara taşı', 'Move to left top bar')}
-                              className="rounded border border-[#38BDF8]/35 bg-[#38BDF8]/12 px-1.5 py-1 text-[9px] font-extrabold text-[#7DD3FC] hover:bg-[#38BDF8]/22"
-                            >
-                              {tr('Sol', 'Left')}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => pinToolToZone(id, 'hidden')}
-                              title={tr('Gizli tepsiye al', 'Move to hidden tray')}
-                              aria-label={tr('Gizli tepsiye al', 'Move to hidden tray')}
-                              className="flex h-7 w-7 items-center justify-center rounded bg-white/[0.08] text-white/80 hover:bg-rose-500/25 hover:text-rose-300"
-                            >
-                              <EyeOff className="h-3 w-3" />
-                            </button>
-                          </div>
+                          {isDropTarget && toolbarDrag.insertAfter && (
+                            <div className="mt-1 h-0.5 rounded-full bg-emerald-400" />
+                          )}
                         </div>
                       );
                     })
@@ -2730,20 +3059,52 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                 </div>
 
                 {/* Section 3: In Hidden Tray */}
-                {hiddenTools.length > 0 && (
-                  <div className="space-y-1 pt-0.5">
-                    <p className="px-1 text-[9.5px] font-extrabold uppercase tracking-wider text-white/65">
-                      {tr(`Gizli Tepside (${hiddenTools.length})`, `In Hidden Tray (${hiddenTools.length})`)}
+                <div
+                  data-toolbar-zone="hidden"
+                  className={`space-y-1 rounded-xl p-1 pt-0.5 transition-colors ${
+                    toolbarDrag && toolbarDrag.overZone === 'hidden'
+                      ? 'bg-white/[0.08] ring-1 ring-white/25'
+                      : ''
+                  }`}
+                >
+                  <p className="px-1 text-[9.5px] font-extrabold uppercase tracking-wider text-white/65">
+                    {tr(`Gizli Tepside (${hiddenTools.length})`, `In Hidden Tray (${hiddenTools.length})`)}
+                  </p>
+                  {hiddenTools.length === 0 ? (
+                    <p className="rounded-lg border border-dashed border-white/[0.08] px-2 py-2 text-[9.5px] text-white/40">
+                      {tr(
+                        'Üst bardan bir aracı gizlemek için buraya sürükle.',
+                        'Drag a tool here to hide it from the top bar.'
+                      )}
                     </p>
-                    {hiddenTools.map((id) => {
+                  ) : (
+                    hiddenTools.map((id) => {
                       const meta = toolMetaMap[id];
                       const Icon = meta.icon;
+                      const isDragging = toolbarDrag?.id === id;
                       return (
                         <div
                           key={id}
-                          className="flex items-center justify-between gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.03] px-2 py-1"
+                          data-toolbar-row-zone="hidden"
+                          data-toolbar-row-id={id}
+                          className={`flex items-center justify-between gap-1.5 rounded-lg border px-1.5 py-1 transition-all ${
+                            isDragging
+                              ? 'scale-[0.98] border-white/30 bg-white/12 opacity-60'
+                              : id === 'delete'
+                                ? 'border-amber-400/30 bg-amber-500/[0.08]'
+                                : 'border-white/[0.06] bg-white/[0.03]'
+                          }`}
                         >
                           <div className="flex min-w-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onPointerDown={(e) => startToolbarDrag(e, id, 'hidden')}
+                              title={tr('Üst bara sürükle', 'Drag to top bar')}
+                              aria-label={tr('Üst bara sürükle', 'Drag to top bar')}
+                              className="flex h-6 w-6 shrink-0 touch-none cursor-grab items-center justify-center rounded text-white/45 hover:bg-white/10 hover:text-white active:cursor-grabbing"
+                            >
+                              <GripVertical className="h-3.5 w-3.5" />
+                            </button>
                             <Icon className={`h-3.5 w-3.5 shrink-0 ${meta.accentClass}`} />
                             <span className="truncate text-[10px] font-semibold text-white/75">
                               {tr(meta.shortTr, meta.shortEn)}
@@ -2755,7 +3116,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                               onClick={() => pinToolToZone(id, 'left')}
                               title={tr('Sol Üst Bara Ekle', 'Pin to Left Top Bar')}
                               aria-label={tr('Sol Üst Bara Ekle', 'Pin to Left Top Bar')}
-                              className="flex h-7 items-center gap-0.5 rounded border border-[#38BDF8]/35 bg-[#38BDF8]/12 px-1.5 text-[9px] font-extrabold text-[#7DD3FC] hover:bg-[#38BDF8]/22"
+                              className="flex h-7 items-center gap-0.5 rounded border border-rose-400/35 bg-rose-500/14 px-1.5 text-[9px] font-extrabold text-rose-200 hover:bg-rose-500/24"
                             >
                               <Pin className="h-2.5 w-2.5" />
                               <span>{tr('Sol', 'Left')}</span>
@@ -2765,7 +3126,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                               onClick={() => pinToolToZone(id, 'right')}
                               title={tr('Sağ Üst Bara Ekle', 'Pin to Right Top Bar')}
                               aria-label={tr('Sağ Üst Bara Ekle', 'Pin to Right Top Bar')}
-                              className="flex h-7 items-center gap-0.5 rounded border border-amber-400/35 bg-amber-400/12 px-1.5 text-[9px] font-extrabold text-amber-200 hover:bg-amber-400/22"
+                              className="flex h-7 items-center gap-0.5 rounded border border-emerald-400/35 bg-emerald-500/14 px-1.5 text-[9px] font-extrabold text-emerald-200 hover:bg-emerald-500/24"
                             >
                               <Pin className="h-2.5 w-2.5" />
                               <span>{tr('Sağ', 'Right')}</span>
@@ -2773,9 +3134,9 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                           </div>
                         </div>
                       );
-                    })}
-                  </div>
-                )}
+                    })
+                  )}
+                </div>
               </div>
             )}
 

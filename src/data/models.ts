@@ -96,6 +96,8 @@ export interface ExportItem {
   nativeDirectory?: string;
   qualityNotice?: string;
   starred?: boolean;
+  deletedAt?: number;
+  tags?: string[];
 }
 
 export interface ExportResult {
@@ -869,9 +871,13 @@ export interface Prefs {
   dlForceH264?: boolean;
   dlSkipDuplicates?: boolean;
   dlScheduleChargeWifiOnly?: boolean;
+  dlScheduleStart?: string;
+  dlScheduleEnd?: string;
+  dlSiteHeaders?: string;
   defaultFilenameTemplate?: string;
   autoStripExifOnExport?: boolean;
   libraryAutoCleanDays?: number;
+  trashRetentionDays?: number;
   defaultOcrLang?: 'tur' | 'eng' | 'tur+eng' | 'deu' | 'fra' | 'spa' | 'ara' | 'rus';
   qrDefaultEcc?: 'L' | 'M' | 'Q' | 'H';
   veDefaultBitrateMbps?: number;
@@ -1100,6 +1106,12 @@ export interface Prefs {
   expDedicatedStorageTab?: boolean;
   /** Experimental (default false): Show text labels next to folder icons in Library folder bar */
   expFolderLabels?: boolean;
+  /** Experimental (default false): Show App Guide & FAQ panel inside Settings -> System (toggled in Settings -> Other) */
+  expSystemGuideFaq?: boolean;
+  /** Experimental (default false): Enable Optional On-Demand Local AI Model Manager in Settings -> System (toggled in Settings -> Other) */
+  expLocalAiModels?: boolean;
+  /** Experimental (default false): Show Global Search button & Ctrl/Cmd+K overlay */
+  expGlobalSearch?: boolean;
   // Pro Modules & Features Settings (Visibility, Ordering, Defaults)
   proShowStudioSuitesBar?: boolean;
   proSuitesOrder?: Array<'audio_studio' | 'image_pro' | 'pdf_organize' | 'archive' | 'pipeline' | 'qr_studio'>;
@@ -1263,6 +1275,9 @@ export const PREF_BOOL_KEYS: ReadonlyArray<keyof Prefs> = [
   'expAudioMultiFormatExport',
   'expDedicatedStorageTab',
   'expFolderLabels',
+  'expSystemGuideFaq',
+  'expLocalAiModels',
+  'expGlobalSearch',
   'proShowStudioSuitesBar',
   'proShowPinnedRecentStrip',
   'proShowResultChainBar',

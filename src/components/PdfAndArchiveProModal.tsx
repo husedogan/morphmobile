@@ -67,6 +67,12 @@ import type {PdfFormFieldEntry, PdfSpaceAuditResult} from '../engine/pdfProExtra
 
 const loadPdfProExtras = () => import('../engine/pdfProExtras');
 const loadFontkit = () => import('@pdf-lib/fontkit').then((m) => m.default);
+const LazyPdfDirectEditModal = React.lazy(() =>
+  import('./PdfDirectEditModal').then((m) => ({default: m.PdfDirectEditModal}))
+);
+const LazyPdfAdvancedToolsPanel = React.lazy(() =>
+  import('./PdfAdvancedToolsPanel').then((m) => ({default: m.PdfAdvancedToolsPanel}))
+);
 
 export type PdfArchiveTab = 'pdf_organize' | 'pdf_sign' | 'pdf_security' | 'archive' | 'pipeline';
 
@@ -790,6 +796,12 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   const [addPageNumbers, setAddPageNumbers] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [readerPage, setReaderPage] = useState<number | null>(null);
+  const [directEditSession, setDirectEditSession] = useState<{
+    pdfDoc: pdfjsLib.PDFDocumentProxy;
+    sourceBytes: Uint8Array;
+    totalPages: number;
+  } | null>(null);
+  const [showAdvTools, setShowAdvTools] = useState(false);
   // [Roadmap 2 #19] Organizer multi-PDF merge, drag/drop reorder, move-to-position
   const [extraPdfSources, setExtraPdfSources] = useState<Record<string, File>>({});
   const [dragPageIdx, setDragPageIdx] = useState<number | null>(null);
@@ -1106,6 +1118,11 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   const [zipObj, setZipObj] = useState<JSZip | null>(null);
   const [zipEntries, setZipEntries] = useState<ZipEntryRow[]>([]);
   const [zipSearch, setZipSearch] = useState('');
+  const [archiveFormat, setArchiveFormat] = useState<'zip' | 'rar' | '7z'>('zip');
+  const [archivePassword, setArchivePassword] = useState('');
+  const [archiveReloadNonce, setArchiveReloadNonce] = useState(0);
+  const [archiveNeedsPassword, setArchiveNeedsPassword] = useState(false);
+  const [archiveLoading, setArchiveLoading] = useState(false);
   // [Roadmap 2 #19] Archive folder tree toggle & encrypted ZIP detection state
   const [zipViewMode, setZipViewMode] = useState<'flat' | 'tree'>('flat');
   const [collapsedZipFolders, setCollapsedZipFolders] = useState<Record<string, boolean>>({});
@@ -1177,7 +1194,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
       clearZipPreview();
       setZipFile(initialZipFile);
     } else if (!zipFile) {
-      const firstZip = studioFiles.find((f) => f.kind === 'archive' || /\.zip$/i.test(f.name));
+      const firstZip = studioFiles.find((f) => f.kind === 'archive' || /\.(zip|rar|7z)$/i.test(f.name));
       if (firstZip) setZipFile(firstZip.file);
     }
   }, [open, initialTab, initialZipFile, initialPdfFile, studioFiles]);
@@ -1329,12 +1346,14 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     };
   }, [open, tab, pdfFile, signPageNum, getCachedPdfDoc]);
 
-  // [Roadmap 2 #19] Load ZIP contents with raw header encrypted-ZIP detection
+  // [Roadmap 2 #19 + CV-10] Load ZIP, RAR, or 7z archive contents lazily with safe path filtering
   useEffect(() => {
     if (!open || !zipFile) return;
     let cancelled = false;
     setZipEncryptedWarning({hasEncrypted: false, encryptedCount: 0, loadBlocked: false});
+    setArchiveNeedsPassword(false);
     setCollapsedZipFolders({});
+    setArchiveLoading(true);
     (async () => {
       let rawScan: ReturnType<typeof inspectRawZipEntries> = {
         hasEncrypted: false,
@@ -1344,6 +1363,49 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
       try {
         const ab = await zipFile.arrayBuffer();
         if (cancelled) return;
+        const u8 = new Uint8Array(ab);
+        const {detectArchiveFormat, extractRarArchive, extractSevenZipArchive} = await import('../engine/archiveExtras');
+        const fmt = detectArchiveFormat(zipFile.name, u8);
+
+        if (fmt === 'rar' || fmt === '7z') {
+          setArchiveFormat(fmt);
+          const extracted =
+            fmt === 'rar'
+              ? await extractRarArchive(u8, archivePassword || undefined)
+              : await extractSevenZipArchive(u8, archivePassword || undefined);
+          if (cancelled) return;
+          const memZip = new JSZip();
+          const rows: ZipEntryRow[] = [];
+          for (const entry of extracted.entries) {
+            memZip.file(entry.path, entry.bytes);
+            rows.push({
+              path: entry.path,
+              dir: false,
+              size: entry.size,
+              selected: false,
+              encrypted: Boolean(entry.encrypted),
+            });
+          }
+          setZipObj(memZip);
+          setZipEntries(rows);
+          if (extracted.skippedUnsafeCount > 0) {
+            onShowToast?.(
+              isTr
+                ? `${extracted.skippedUnsafeCount} güvensiz dosya yolu güvenlik nedeniyle atlandı.`
+                : `Skipped ${extracted.skippedUnsafeCount} unsafe archive path(s) for security.`
+            );
+          }
+          if (extracted.truncatedByLimit) {
+            onShowToast?.(
+              isTr
+                ? 'Arşiv güvenlik sınırına ulaştığı için kısmi listelendi.'
+                : 'Archive listing truncated at safety limit.'
+            );
+          }
+          return;
+        }
+
+        setArchiveFormat('zip');
         rawScan = inspectRawZipEntries(ab);
         const z = await JSZip.loadAsync(ab);
         if (cancelled) return;
@@ -1370,9 +1432,12 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
       } catch (err) {
         if (!cancelled) {
           const msg = err instanceof Error ? err.message : String(err);
-          const isEncErr = rawScan.hasEncrypted || /encrypt|password|unsupported/i.test(msg);
+          const isEncErr = rawScan.hasEncrypted || /encrypt|password|unsupported|missing/i.test(msg);
           setZipObj(null);
-          if (isEncErr) {
+          if (isEncErr && /\.(rar|7z)$/i.test(zipFile.name)) {
+            setArchiveNeedsPassword(true);
+            setZipEntries([]);
+          } else if (isEncErr) {
             setZipEntries(rawScan.fallbackRows);
             const encCount =
               rawScan.fallbackRows.filter((r) => r.encrypted && !r.dir).length ||
@@ -1387,17 +1452,19 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
             setZipEntries([]);
             onShowToast?.(
               isTr
-                ? `ZIP arşivi açılamadı: ${msg}`
-                : `Failed to open ZIP archive: ${msg}`
+                ? `Arşiv açılamadı: ${msg}`
+                : `Failed to open archive: ${msg}`
             );
           }
         }
+      } finally {
+        if (!cancelled) setArchiveLoading(false);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [zipFile, open]);
+  }, [zipFile, open, archiveReloadNonce]);
 
   // [Roadmap 2 #19] Organizer helpers: insert blank page, merge external PDF, reorder, export subset/all
   const handleInsertBlankPage = () => {
@@ -2293,6 +2360,32 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     setZipEntries((prev) => prev.map((r) => (targetPaths.has(r.path) ? {...r, selected: nextVal} : r)));
   };
 
+  const handleSaveAsSevenZip = async () => {
+    if (!zipObj) return;
+    setBusy(true);
+    try {
+      const filesToPack: Array<{name: string; bytes: Uint8Array}> = [];
+      for (const row of zipEntries) {
+        if (row.dir) continue;
+        const entry = zipObj.file(row.path);
+        if (!entry) continue;
+        const bytes = await entry.async('uint8array');
+        filesToPack.push({name: row.path, bytes});
+      }
+      if (filesToPack.length === 0) return;
+      const {createSevenZipArchive} = await import('../engine/archiveExtras');
+      const outBytes = await createSevenZipArchive(filesToPack);
+      const ab = outBytes.buffer.slice(outBytes.byteOffset, outBytes.byteOffset + outBytes.byteLength) as ArrayBuffer;
+      const base = (zipFile?.name || 'morph-archive').replace(/\.(zip|rar|7z)$/i, '');
+      onExportBlobs([{blob: new Blob([ab], {type: 'application/x-7z-compressed'}), name: `${base}.7z`}], '7z Arşiv');
+      onClose();
+    } catch (err) {
+      onShowToast?.(err instanceof Error ? err.message : isTr ? '7z arşivi oluşturulamadı.' : 'Failed to create 7z archive.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleExtractSelectedZip = async () => {
     if (!zipObj) {
       if (zipEncryptedWarning.hasEncrypted) {
@@ -2593,11 +2686,15 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         <input
           ref={zipInputRef}
           type="file"
-          accept=".zip,application/zip"
+          accept=".zip,.rar,.7z,application/zip,application/x-rar-compressed,application/x-7z-compressed"
           className="hidden"
           onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) setZipFile(f);
+            if (f) {
+              setArchivePassword('');
+              setArchiveNeedsPassword(false);
+              setZipFile(f);
+            }
             e.target.value = '';
           }}
         />
@@ -2684,14 +2781,42 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                 </button>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {pdfFile && (
-                    <button
-                      type="button"
-                      onClick={() => setReaderPage(1)}
-                      className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
-                    >
-                      <Eye className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                      <span>{isTr ? 'Tam Görüntüle' : 'Full View'}</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setReaderPage(1)}
+                        className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                      >
+                        <Eye className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                        <span>{isTr ? 'Tam Görüntüle' : 'Full View'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!pdfFile) return;
+                          try {
+                            await ensurePdfWorker();
+                            const bytes = new Uint8Array(await pdfFile.arrayBuffer());
+                            const doc = await pdfjsLib.getDocument({data: bytes.slice()}).promise;
+                            setDirectEditSession({pdfDoc: doc, sourceBytes: bytes, totalPages: doc.numPages});
+                          } catch {
+                            onShowToast?.(isTr ? 'PDF metin düzenleyici açılamadı' : 'Could not open PDF text editor');
+                          }
+                        }}
+                        className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                      >
+                        <Pencil className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                        <span>{isTr ? 'Metni Düzenle' : 'Edit Text'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowAdvTools(true)}
+                        className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                        <span>{isTr ? 'Bates / Üstveri' : 'Bates / Meta'}</span>
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -4543,7 +4668,14 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                   className="flex min-h-[38px] min-w-0 max-w-full items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-xs font-bold text-[var(--ink)]"
                 >
                   <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                  <span className="truncate">{zipFile ? zipFile.name : isTr ? 'ZIP Arşivi Aç' : 'Open ZIP Archive'}</span>
+                  <span className="truncate">
+                    {zipFile ? zipFile.name : isTr ? 'ZIP / RAR / 7z Aç' : 'Open ZIP / RAR / 7z'}
+                  </span>
+                  {zipFile && (
+                    <span className="ml-1 rounded-md border border-[var(--line)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--accent-text)]">
+                      {archiveFormat}
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -4551,20 +4683,65 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                   className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--accent)]/12 px-3 py-1.5 text-xs font-bold text-[var(--accent-text)]"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>{isTr ? 'Arşive Dosya Ekle' : 'Add Files to ZIP'}</span>
+                  <span>{isTr ? 'Arşive Dosya Ekle' : 'Add Files'}</span>
                 </button>
                 {zipObj && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleSaveModifiedZip}
-                    className="morph-accent-btn ml-auto flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold shadow-xs"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>{isTr ? 'Güncel ZIP’i Kaydet' : 'Save Updated ZIP'}</span>
-                  </button>
+                  <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSaveAsSevenZip()}
+                      className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 text-xs font-bold text-[var(--ink)]"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                      <span>.7z</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleSaveModifiedZip}
+                      className="morph-accent-btn flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold shadow-xs"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{isTr ? 'ZIP Kaydet' : 'Save ZIP'}</span>
+                    </button>
+                  </div>
                 )}
               </div>
+
+              {archiveLoading && (
+                <div className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2.5 text-xs text-[var(--muted)]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-text)]" />
+                  <span>{isTr ? 'Arşiv motoru hazırlanıyor ve açılıyor…' : 'Loading archive engine & unpacking…'}</span>
+                </div>
+              )}
+
+              {zipFile && archiveFormat === 'rar' && zipObj && (
+                <p className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-[11px] text-[var(--muted)]">
+                  {isTr
+                    ? 'RAR arşivi salt-okunur çıkarıldı. Değişiklik yaparsan ZIP veya 7z olarak kaydedebilirsin.'
+                    : 'RAR archive unpacked read-only. Any edits can be exported as ZIP or 7z.'}
+                </p>
+              )}
+
+              {archiveNeedsPassword && (
+                <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3">
+                  <input
+                    type="password"
+                    value={archivePassword}
+                    onChange={(e) => setArchivePassword(e.target.value)}
+                    placeholder={isTr ? 'Şifreli RAR / 7z parolası' : 'Encrypted RAR / 7z password'}
+                    className="h-9 min-w-[160px] flex-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs text-[var(--ink)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setArchiveReloadNonce((n) => n + 1)}
+                    className="morph-accent-btn h-9 rounded-xl px-3 text-xs font-bold"
+                  >
+                    {isTr ? 'Kilidi Aç' : 'Unlock'}
+                  </button>
+                </div>
+              )}
 
               {zipObj && (
                 <>
@@ -5074,6 +5251,53 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
           setReaderPage(null);
         }}
       />
+
+      {directEditSession && pdfFile && (
+        <React.Suspense fallback={null}>
+          <LazyPdfDirectEditModal
+            pdfDoc={directEditSession.pdfDoc}
+            sourceBytes={directEditSession.sourceBytes}
+            fileName={pdfFile.name}
+            initialPage={1}
+            totalPages={directEditSession.totalPages}
+            lang={lang}
+            onClose={() => {
+              try {
+                directEditSession.pdfDoc.cleanup();
+              } catch {
+                // ignore
+              }
+              setDirectEditSession(null);
+            }}
+            onSavedPdf={(blob: Blob, name: string) => {
+              onExportBlobs([{blob, name}], isTr ? 'PDF Doğrudan Metin Düzenle' : 'Direct PDF Edit');
+              try {
+                directEditSession.pdfDoc.cleanup();
+              } catch {
+                // ignore
+              }
+              setDirectEditSession(null);
+            }}
+          />
+        </React.Suspense>
+      )}
+
+      {showAdvTools && pdfFile && (
+        <React.Suspense fallback={null}>
+          <LazyPdfAdvancedToolsPanel
+            open={showAdvTools}
+            file={pdfFile}
+            fileName={pdfFile.name}
+            lang={lang}
+            onClose={() => setShowAdvTools(false)}
+            onExportPdf={(blob, name, label) => {
+              onExportBlobs([{blob, name}], label);
+              setShowAdvTools(false);
+            }}
+            onToast={onShowToast}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 };

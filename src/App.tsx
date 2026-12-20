@@ -51,6 +51,7 @@ import {
   ScanLine,
   ScanText,
   Scissors,
+  Search,
   Settings,
   Share2,
   SlidersHorizontal,
@@ -86,7 +87,15 @@ import {
 } from './engine/linkMetadata';
 import {fileExtLower, isRichDocumentExt} from './engine/previewParsers';
 import {importMorphPackage} from './engine/projectStorage';
-import {loadSessionDraft, saveSessionDraft} from './engine/sessionDraftDb';
+import {
+  WorkDraftSnapshot,
+  clearWorkDraft,
+  loadLatestWorkDraft,
+  loadSessionDraft,
+  saveSessionDraft,
+} from './engine/sessionDraftDb';
+import {extractSharedUrls} from './engine/shareIntentParser';
+import {addQueueItems} from './engine/downloadQueueStore';
 import {NleProjectState} from './engine/videoTimelineEngine';
 import {
   QuickToolEntry,
@@ -197,16 +206,33 @@ import {
   syncDownloadedApkStatus,
 } from './engine/githubUpdater';
 import {
+  autoCleanLibrary,
   clearAllExports,
   deleteExportItem,
   loadLibraryItems,
   loadPrefs,
+  purgeExpiredTrash,
   reconcileLibraryWithDisk,
   renameExportItem,
   saveExportItems,
   savePrefs,
   subscribeLibraryChanges,
 } from './engine/libraryDb';
+import type {SearchableEntry} from './engine/globalSearch';
+
+const LazyGlobalSearchOverlay = lazy(() =>
+  import('./components/GlobalSearchOverlay').then((m) => ({default: m.GlobalSearchOverlay}))
+);
+const LazyDesignStudioModal = lazy(() =>
+  import('./components/DesignStudioModal').then((m) => ({default: m.DesignStudioModal}))
+);
+const LazySpreadsheetEditorModal = lazy(() =>
+  import('./components/SpreadsheetEditorModal').then((m) => ({default: m.SpreadsheetEditorModal}))
+);
+const LazyMediaConvertersDrawer = lazy(() =>
+  import('./components/MediaConvertersDrawer').then((m) => ({default: m.MediaConvertersDrawer}))
+);
+import type {ConverterTab} from './components/MediaConvertersDrawer';
 import {
   LinkDownloadError,
   downloadBuiltInLink,
@@ -375,6 +401,55 @@ export default function App() {
     open: false,
     tab: 'tools',
   });
+  const [showGlobalSearch, setShowGlobalSearch] = useState(false);
+  const [showDesignStudio, setShowDesignStudio] = useState(false);
+  const [showSpreadsheetStudio, setShowSpreadsheetStudio] = useState(false);
+  const [mediaConverterModal, setMediaConverterModal] = useState<{open: boolean; tab: ConverterTab}>({
+    open: false,
+    tab: 'subtitles',
+  });
+  const [pendingWorkDraft, setPendingWorkDraft] = useState<WorkDraftSnapshot | null>(() =>
+    loadLatestWorkDraft()
+  );
+
+  useEffect(() => {
+    if (!prefs.expGlobalSearch) return;
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowGlobalSearch((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [prefs.expGlobalSearch]);
+
+  const globalSearchEntries = useMemo<SearchableEntry[]>(() => {
+    const isTrLang = prefs.lang === 'tr';
+    const baseEntries: SearchableEntry[] = [
+      {id: 'nav:pdf_pro', kind: 'tool', title: isTrLang ? 'PDF Düzenleyici' : 'PDF Editor', subtitle: isTrLang ? 'Metin düzenleme · Kırpma · Üstveri · İmza · Kitapçık' : 'Text editing · Crop · Metadata · Sign · Booklet', keywords: 'pdf edit metin bates crop metadata booklet imza'},
+      {id: 'nav:web', kind: 'tool', title: isTrLang ? 'Bağlantı İndirici' : 'Link Downloader', subtitle: isTrLang ? 'Kuyruk · Zamanlayıcı · Toplu bağlantı · Çerez' : 'Queue · Schedule · Batch URL · Cookies', keywords: 'indir download link baglanti youtube instagram tiktok queue kuyruk'},
+      {id: 'studio:design', kind: 'tool', title: isTrLang ? 'Tasarım Stüdyosu' : 'Design Studio', subtitle: isTrLang ? 'Katmanlı düzenleme · Şablonlar · Marka kiti' : 'Layered canvas · Templates · Brand kit', keywords: 'tasarim design poster story slide sablon marka'},
+      {id: 'studio:spreadsheet', kind: 'tool', title: isTrLang ? 'Tablo Düzenleyici' : 'Spreadsheet Editor', subtitle: isTrLang ? 'XLSX ve CSV tabloları · Formüller' : 'XLSX & CSV sheets · Formulas', keywords: 'excel xlsx csv tablo sheet formul hesap'},
+      {id: 'conv:subtitles', kind: 'tool', title: isTrLang ? 'Altyazı Araçları' : 'Subtitle Tools', subtitle: isTrLang ? 'SRT · VTT · ASS · Zaman kaydırma ve hız' : 'SRT · VTT · ASS · Time shift & speed', keywords: 'altyazi subtitle srt vtt ass sbv shift senkron'},
+      {id: 'conv:data', kind: 'tool', title: isTrLang ? 'Veri Dönüştürücü' : 'Data Converter', subtitle: 'JSON · CSV · XML · YAML', keywords: 'json csv xml yaml veri data donustur convert'},
+      {id: 'conv:audio', kind: 'tool', title: isTrLang ? 'Ses Dönüştürücü' : 'Audio Converter', subtitle: isTrLang ? 'FLAC · Opus · ALAC · Ses seviyesi eşitleme' : 'FLAC · Opus · ALAC · Loudness normalize', keywords: 'flac opus alac lufs ses audio normalize'},
+      {id: 'conv:lossless', kind: 'tool', title: isTrLang ? 'Hızlı Kesme & Ses Eşleme' : 'Fast Trim & Audio Sync', subtitle: isTrLang ? 'Yeniden kodlamadan kesme ve ses değiştirme' : 'Lossless trim and audio track replace', keywords: 'kayipsiz lossless cut kes senkron av sync ses degistir'},
+      {id: 'nav:library', kind: 'library', title: isTrLang ? 'Kitaplık' : 'Library', subtitle: `${library.length} ${isTrLang ? 'dosya' : 'files'}`, keywords: 'kitaplik kutuphane library arsiv dosyalar'},
+      {id: 'nav:settings', kind: 'setting', title: isTrLang ? 'Ayarlar' : 'Settings', subtitle: isTrLang ? 'Tema · Otomatik temizlik · Yedek' : 'Theme · Auto clean · Backup', keywords: 'ayarlar settings tema temizlik yedek'},
+    ];
+    for (const item of library.slice(0, 60)) {
+      baseEntries.push({
+        id: `lib:${item.id}`,
+        kind: 'library',
+        title: item.name,
+        subtitle: item.tool,
+        badge: (item.name.split('.').pop() || '').toUpperCase(),
+        keywords: `${item.name} ${item.tool} ${(item.tags ?? []).join(' ')}`,
+      });
+    }
+    return baseEntries;
+  }, [prefs.lang, library]);
   const [showMainWheelCustomize, setShowMainWheelCustomize] = useState(false);
   const [showManageTools, setShowManageTools] = useState(false);
   const [showFileActions, setShowFileActions] = useState(false);
@@ -627,6 +702,12 @@ export default function App() {
     };
     refreshLibrary();
     reconcileInterruptedDownloads(loadPrefs().lang);
+    // [I-01 & UX-03] Run throttled auto-clean (never deletes starred items) & expired trash purge
+    const curPrefsOnMount = loadPrefs();
+    if ((curPrefsOnMount.libraryAutoCleanDays ?? 0) > 0) {
+      void autoCleanLibrary(curPrefsOnMount.libraryAutoCleanDays ?? 0).catch(() => {});
+    }
+    void purgeExpiredTrash(curPrefsOnMount.trashRetentionDays ?? 14).catch(() => {});
     try {
       if (localStorage.getItem('morph_aura_migrated_pending_v1331')) {
         localStorage.removeItem('morph_aura_migrated_pending_v1331');
@@ -1389,12 +1470,31 @@ export default function App() {
       files?: Array<{name: string; mimeType: string; size: number; uri: string}>;
     } | null) => {
       if (!active || !payload) return;
-      const sharedUrl =
-        payload.urls?.[0] ||
-        payload.text?.match(/https?:\/\/\S+/i)?.[0]?.replace(/[),.;!?\]]+$/, '') ||
-        '';
-      if (sharedUrl && (!payload.files || payload.files.length === 0)) {
-        setInitialLinkUrl(sharedUrl);
+      const rawShareInputs = [
+        ...(Array.isArray(payload.urls) ? payload.urls : []),
+        ...(typeof payload.text === 'string' ? [payload.text] : []),
+      ];
+      const sharedUrls = extractSharedUrls(rawShareInputs);
+      if (sharedUrls.length > 0 && (!payload.files || payload.files.length === 0)) {
+        if (sharedUrls.length > 1) {
+          addQueueItems(
+            sharedUrls.map((u, idx) => ({
+              id: `share-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+              url: u,
+              title: u,
+              format: 'video',
+              quality: 'best',
+              selected: true,
+              status: 'pending',
+            }))
+          );
+          showToast(
+            lang === 'tr'
+              ? `${sharedUrls.length} paylaşılan bağlantı indirme kuyruğuna eklendi.`
+              : `${sharedUrls.length} shared links added to download queue.`
+          );
+        }
+        setInitialLinkUrl(sharedUrls[0]);
         setToolMode('web');
         return;
       }
@@ -3988,6 +4088,20 @@ export default function App() {
                   </button>
                 )}
 
+                {prefs.expGlobalSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setShowGlobalSearch(true)}
+                    aria-label={lang === 'tr' ? 'Hızlı Arama (Ctrl+K)' : 'Quick Search (Ctrl+K)'}
+                    title={lang === 'tr' ? 'Araçlar, Kitaplık ve Ayarlarda Ara (Ctrl+K)' : 'Search Tools, Library & Settings (Ctrl+K)'}
+                    className="group flex h-[42px] w-[42px] shrink-0 items-center justify-center focus:outline-none"
+                  >
+                    <span className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] transition-colors group-hover:border-[var(--accent)]">
+                      <Search className="h-[17px] w-[17px]" />
+                    </span>
+                  </button>
+                )}
+
                 <div
                   className={`relative items-center shrink-0 ${
                     swapHeaderGearOnMobile ? 'hidden md:flex' : 'flex'
@@ -5449,6 +5563,140 @@ export default function App() {
         />
         </Suspense>
       )}
+      {/* [UX-01] Global Search Overlay (Experimental, default off) */}
+      {prefs.expGlobalSearch && showGlobalSearch && (
+        <Suspense fallback={null}>
+          <LazyGlobalSearchOverlay
+            open={showGlobalSearch}
+            lang={lang}
+            entries={globalSearchEntries}
+            onClose={() => setShowGlobalSearch(false)}
+            onSelect={(hit) => {
+              if (hit.id === 'studio:design') {
+                setShowDesignStudio(true);
+              } else if (hit.id === 'studio:spreadsheet') {
+                setShowSpreadsheetStudio(true);
+              } else if (hit.id === 'conv:subtitles') {
+                setMediaConverterModal({open: true, tab: 'subtitles'});
+              } else if (hit.id === 'conv:data') {
+                setMediaConverterModal({open: true, tab: 'data'});
+              } else if (hit.id === 'conv:audio') {
+                setMediaConverterModal({open: true, tab: 'audio'});
+              } else if (hit.id === 'conv:lossless') {
+                setMediaConverterModal({open: true, tab: 'lossless'});
+              } else if (hit.id === 'nav:library') {
+                setTab('library');
+              } else if (hit.id === 'nav:settings') {
+                setTab('settings');
+              } else if (hit.id === 'nav:web') {
+                openToolMode('web');
+              } else if (hit.id === 'nav:pdf_pro') {
+                setPdfArchiveModal({open: true, tab: 'pdf_organize'});
+              } else if (hit.kind === 'library') {
+                setTab('library');
+              } else if (hit.kind === 'setting') {
+                setTab('settings');
+              }
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* [DS-01..07] Isolated Lazy Design Studio Modal */}
+      {showDesignStudio && (
+        <Suspense fallback={null}>
+          <LazyDesignStudioModal
+            open={showDesignStudio}
+            lang={lang}
+            onClose={() => setShowDesignStudio(false)}
+            onExportFile={(blob, name, label) => {
+              void handleProExportBlobs([{blob, name}], label);
+              setShowDesignStudio(false);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* [OF-02] Isolated Lazy Spreadsheet Editor Modal */}
+      {showSpreadsheetStudio && (
+        <Suspense fallback={null}>
+          <LazySpreadsheetEditorModal
+            open={showSpreadsheetStudio}
+            lang={lang}
+            onClose={() => setShowSpreadsheetStudio(false)}
+            onSaveExport={(blob, name) => {
+              void handleProExportBlobs([{blob, name}], lang === 'tr' ? 'Tablo Düzenleyici' : 'Spreadsheet');
+              setShowSpreadsheetStudio(false);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* [CV-01/02/04/08 & N-01/02] Isolated Lazy Media & Data Converters Drawer */}
+      {mediaConverterModal.open && (
+        <Suspense fallback={null}>
+          <LazyMediaConvertersDrawer
+            open={mediaConverterModal.open}
+            lang={lang}
+            initialTab={mediaConverterModal.tab}
+            onExportBlob={(blob, name) => {
+              void handleProExportBlobs([{blob, name}], lang === 'tr' ? 'Medya & Veri Dönüştürücü' : 'Media & Data Converter');
+            }}
+            onToast={showToast}
+            onClose={() => setMediaConverterModal((prev) => ({...prev, open: false}))}
+          />
+        </Suspense>
+      )}
+
+      {/* [N-10] Lightweight Work-In-Progress Draft Recovery Banner (only visible when an unsaved draft exists) */}
+      {pendingWorkDraft && !docViewerModal.open && (
+        <div
+          role="status"
+          className="fixed bottom-[calc(4.75rem+var(--morph-safe-bottom))] left-1/2 z-[72] flex w-[min(94vw,26rem)] -translate-x-1/2 items-center justify-between gap-2 rounded-2xl border border-[var(--accent)]/45 bg-[var(--surface)]/95 px-3 py-2 text-xs shadow-xl backdrop-blur-md"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-extrabold text-[var(--ink)]">
+              {lang === 'tr' ? 'Kaldığın Yerden Devam Et' : 'Resume Unsaved Draft'}
+            </p>
+            <p className="truncate text-[10.5px] text-[var(--muted)]">{pendingWorkDraft.title}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const draft = pendingWorkDraft;
+              setPendingWorkDraft(null);
+              if (draft.kind === 'document') {
+                const name = draft.fileName || draft.title || 'taslak.txt';
+                const restoredBlob = new Blob([draft.content], {type: 'text/plain;charset=utf-8'});
+                setDocViewerModal({
+                  open: true,
+                  file: restoredBlob,
+                  name,
+                  size: restoredBlob.size,
+                  mime: 'text/plain',
+                });
+              } else {
+                setMediaConverterModal({open: true, tab: 'subtitles'});
+              }
+            }}
+            className="morph-accent-btn shrink-0 rounded-xl px-2.5 py-1.5 text-[11px] font-bold"
+          >
+            {lang === 'tr' ? 'Aç' : 'Resume'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              clearWorkDraft();
+              setPendingWorkDraft(null);
+            }}
+            aria-label={lang === 'tr' ? 'Taslağı Sil' : 'Dismiss Draft'}
+            className="shrink-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 py-1.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+          >
+            {lang === 'tr' ? 'Sil' : 'Dismiss'}
+          </button>
+        </div>
+      )}
+
       {/* [SUNSET] Global 5-fail 30-second lockout overlay */}
       <AdminSunsetLockoutOverlay lang={lang} />
     </div>

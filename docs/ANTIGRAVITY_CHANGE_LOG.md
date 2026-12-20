@@ -1,4 +1,4 @@
-# Morph Mobile — Antigravity Değişiklik Kaydı (`1.4.9-beta.1`)
+# Morph Mobile — Antigravity Değişiklik Kaydı (`1.4.9-beta.1` dönemi — tarihsel kayıt)
 
 **Son Güncelleme:** 2026-12-20  
 **Taban Commit:** `b64bf8a` (AI Studio çıktıları `docs/AI_STUDIO_CHANGE_LOG.md` içinde ayrı tutulur)  

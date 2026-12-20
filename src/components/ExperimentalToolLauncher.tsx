@@ -1778,7 +1778,7 @@ export const ExperimentalToolLauncher: React.FC<ExperimentalToolLauncherProps> =
         {/* Live Search + Breadcrumb Bar */}
         <div className={`border-b px-3.5 py-2.5 ${dividerBorder}`}>
           <div
-            className={`flex min-h-[40px] items-center gap-2 rounded-xl border px-3 ${
+            className={`flex min-h-[40px] items-center gap-2 rounded-xl border px-3 transition-colors focus-within:border-[var(--accent)] ${
               isStudio
                 ? 'border-white/12 bg-white/[0.06]'
                 : 'border-[var(--line)] bg-[var(--inset)]'

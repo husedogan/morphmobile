@@ -456,6 +456,13 @@ export interface MorphEnginesPlugin {
     eventName: 'apkProgress',
     listenerFunc: (event: {progress: number; downloadedBytes: number; totalBytes: number}) => void
   ): Promise<PluginListenerHandle>;
+  hashFile?(options: {
+    filePath: string;
+    algorithm?: 'SHA-256' | 'SHA-512' | 'MD5';
+  }): Promise<{hex: string; size: number}>;
+  saveVaultSecret?(options: {key: string; value: string}): Promise<{saved: boolean}>;
+  loadVaultSecret?(options: {key: string}): Promise<{value: string | null}>;
+  deleteVaultSecret?(options: {key: string}): Promise<{deleted: boolean}>;
   addListener(
     eventName: 'incomingShare',
     listenerFunc: (event: NativeIncomingSharePayload) => void
@@ -463,6 +470,47 @@ export interface MorphEnginesPlugin {
 }
 
 export const MorphEnginesNative = registerPlugin<MorphEnginesPlugin>('MorphEngines');
+
+/**
+ * DL-04 / I-08: Streams a local file hash on Android native background thread (1 MB buffer)
+ * when available, returning null on web so caller falls back to WebCrypto cleanly.
+ */
+export async function hashNativeFileStreaming(
+  filePath: string,
+  algorithm: 'SHA-256' | 'SHA-512' | 'MD5' = 'SHA-256'
+): Promise<{hex: string; size: number} | null> {
+  if (!isNativeApp() || typeof MorphEnginesNative.hashFile !== 'function') return null;
+  try {
+    const res = await MorphEnginesNative.hashFile({filePath, algorithm});
+    if (res?.hex) return res;
+  } catch {
+    // Caller falls back to WebCrypto
+  }
+  return null;
+}
+
+/**
+ * DL-07: AndroidKeyStore + AES/GCM/NoPadding secret storage bridge (no deprecated EncryptedSharedPreferences).
+ */
+export async function saveNativeVaultSecret(key: string, value: string): Promise<boolean> {
+  if (!isNativeApp() || typeof MorphEnginesNative.saveVaultSecret !== 'function') return false;
+  try {
+    const res = await MorphEnginesNative.saveVaultSecret({key, value});
+    return Boolean(res?.saved);
+  } catch {
+    return false;
+  }
+}
+
+export async function loadNativeVaultSecret(key: string): Promise<string | null> {
+  if (!isNativeApp() || typeof MorphEnginesNative.loadVaultSecret !== 'function') return null;
+  try {
+    const res = await MorphEnginesNative.loadVaultSecret({key});
+    return typeof res?.value === 'string' ? res.value : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function applyScreenOrientationPref(
   orientation: ScreenOrientationPref = 'auto'

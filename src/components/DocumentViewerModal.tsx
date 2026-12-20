@@ -25,6 +25,8 @@ import {Lang} from '../data/i18n';
 import {saveOrDownloadBlob} from '../engine/nativeBridge';
 import {PickedFile, formatBytes} from '../data/models';
 import {extractDocumentText, extractStructuredRows, parseCsvRows} from '../engine/officeOps';
+import {PptxSlideCard, countDocumentStats, extractOrderedPptxSlides, findReplaceText} from '../engine/docOfficeExtras';
+import {clearWorkDraft, saveWorkDraft} from '../engine/sessionDraftDb';
 import {
   MorphPackageSummary,
   SrtCue,
@@ -40,6 +42,10 @@ import {
 } from '../engine/previewParsers';
 import {ColorGradingSettings} from '../engine/videoTimelineEngine';
 import {PdfCanvasViewer} from './PdfCanvasViewer';
+
+const LazySpreadsheetEditorModal = React.lazy(() =>
+  import('./SpreadsheetEditorModal').then((m) => ({default: m.SpreadsheetEditorModal}))
+);
 
 interface DocumentViewerModalProps {
   open: boolean;
@@ -244,6 +250,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [isTruncated, setIsTruncated] = useState(false);
   const [loadingFullText, setLoadingFullText] = useState(false);
+  const [showSheetEditor, setShowSheetEditor] = useState(false);
+  const [pptxSlides, setPptxSlides] = useState<PptxSlideCard[]>([]);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
 
   const lutCanvasRef = useRef<HTMLCanvasElement>(null);
   const lutPhotoInputRef = useRef<HTMLInputElement>(null);
@@ -284,6 +295,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     setSelectedCell(null);
     setLutMeta(null);
     setSrtQuery('');
+    setPptxSlides([]);
+    setFindQuery('');
+    setReplaceQuery('');
     setLutMode('split');
     setLutSplitPct(50);
 
@@ -327,6 +341,20 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           return;
         }
         if (isQuickViewOfficeExt(ext)) {
+          if (ext === 'pptx') {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const slides = await extractOrderedPptxSlides(bytes);
+            if (!cancelled) {
+              setPptxSlides(slides);
+              const joined = slides
+                .map((s) => `[${s.slideNumber}] ${s.title}\n${s.paragraphs.join('\n')}`)
+                .join('\n\n')
+                .slice(0, 160000);
+              setRawText(joined);
+              setDraftText(joined);
+            }
+            return;
+          }
           const tempPicked: PickedFile = {
             id: 'quickview',
             file: file instanceof File ? file : new File([file], fileName, {type: mime}),
@@ -449,6 +477,21 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     return sanitizeHtmlForSandbox(draftText, themePalette);
   }, [ext, draftText, htmlLightPaper]);
 
+  // [N-10] Debounced auto-save for unsaved document text edits
+  useEffect(() => {
+    if (!open || viewMode !== 'edit' || isTruncated) return;
+    if (!draftText || draftText === rawText) return;
+    const timer = window.setTimeout(() => {
+      saveWorkDraft({
+        kind: 'document',
+        title: fileName,
+        fileName,
+        content: draftText,
+      });
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [open, viewMode, isTruncated, draftText, rawText, fileName]);
+
   const handleFormatContent = () => {
     try {
       if (ext === 'json') {
@@ -510,6 +553,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     const suffix = ext ? `.${ext}` : '.txt';
     const newName = `${base}_edited${suffix}`;
     setRawText(draftText);
+    clearWorkDraft();
     onSaveEditedBlob(blob, newName);
     onClose();
   };
@@ -1016,12 +1060,72 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               )}
             </div>
           ) : viewMode === 'edit' && canEdit ? (
-            <textarea
-              value={draftText}
-              onChange={(e) => setDraftText(e.target.value)}
-              spellCheck={false}
-              className="min-h-[52vh] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 font-mono text-xs leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-            />
+            <div className="space-y-2.5">
+              {/* OF-01 & OF-04: Find & Replace + Live Document Stats */}
+              <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-2">
+                <input
+                  type="text"
+                  value={findQuery}
+                  onChange={(e) => setFindQuery(e.target.value)}
+                  placeholder={isTr ? 'Bul...' : 'Find...'}
+                  className="h-8 min-w-[110px] flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)]"
+                />
+                <input
+                  type="text"
+                  value={replaceQuery}
+                  onChange={(e) => setReplaceQuery(e.target.value)}
+                  placeholder={isTr ? 'Değiştir...' : 'Replace...'}
+                  className="h-8 min-w-[110px] flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setFindCaseSensitive((v) => !v)}
+                  title={isTr ? 'Büyük/küçük harf duyarlı' : 'Case sensitive'}
+                  className={`h-8 rounded-lg border px-2 text-[11px] font-bold ${
+                    findCaseSensitive
+                      ? 'morph-accent-btn border-transparent'
+                      : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                  }`}
+                >
+                  Aa
+                </button>
+                <button
+                  type="button"
+                  disabled={!findQuery}
+                  onClick={() => {
+                    const res = findReplaceText(draftText, findQuery, replaceQuery, {
+                      caseSensitive: findCaseSensitive,
+                      replaceAll: true,
+                    });
+                    setDraftText(res.output);
+                    onShowToast?.(
+                      isTr
+                        ? `${res.replacedCount} eşleşme değiştirildi.`
+                        : `Replaced ${res.replacedCount} match(es).`
+                    );
+                  }}
+                  className="morph-accent-btn h-8 rounded-lg px-2.5 text-[11px] font-bold disabled:opacity-40"
+                >
+                  {isTr ? 'Tümünü Değiştir' : 'Replace All'}
+                </button>
+              </div>
+              <textarea
+                value={draftText}
+                onChange={(e) => setDraftText(e.target.value)}
+                spellCheck={false}
+                className="min-h-[48vh] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 font-mono text-xs leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              />
+              {(() => {
+                const st = countDocumentStats(draftText);
+                return (
+                  <p className="font-mono-num text-[10px] text-[var(--muted)]">
+                    {isTr
+                      ? `${st.words} kelime · ${st.lines} satır · ${st.characters} karakter · ~${st.readingTimeMin} dk okuma`
+                      : `${st.words} words · ${st.lines} lines · ${st.characters} chars · ~${st.readingTimeMin} min read`}
+                  </p>
+                );
+              })()}
+            </div>
           ) : ext === 'srt' && viewMode === 'preview' ? (
             <div className="space-y-3">
               <input
@@ -1052,6 +1156,16 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
             </div>
           ) : isSpreadsheetExt(ext) && viewMode === 'preview' ? (
             <div className="space-y-2.5">
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowSheetEditor(true)}
+                  className="morph-accent-btn flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-bold"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  <span>{isTr ? 'Formüllü Tablo Düzenle' : 'Edit with Formulas'}</span>
+                </button>
+              </div>
               {selectedCell && (
                 <div className="flex items-start justify-between gap-2 rounded-2xl border border-[var(--accent)]/40 bg-[var(--inset)] p-3">
                   <div className="min-w-0 flex-1">
@@ -1162,16 +1276,44 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               />
             </div>
           ) : isQuickViewOfficeExt(ext) ? (
-            <div className="space-y-3">
-              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4">
-                <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--accent-text)]">
-                  {isTr ? 'Hızlı Okuma (Quick View)' : 'Quick View'}
+            ext === 'pptx' && pptxSlides.length > 0 ? (
+              <div className="space-y-2.5">
+                <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--accent-text)]">
+                  {isTr ? `Slayt Önizleme (${pptxSlides.length})` : `Slide Cards (${pptxSlides.length})`}
                 </p>
-                <div className="max-h-[55vh] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-[var(--ink)]">
-                  {rawText || (isTr ? '(Metin içeriği bulunamadı)' : '(No readable text found)')}
+                {pptxSlides.map((slide) => (
+                  <div
+                    key={slide.slideNumber}
+                    className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-lg bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--accent-text)]">
+                        {isTr ? `Slayt ${slide.slideNumber}` : `Slide ${slide.slideNumber}`}
+                      </span>
+                    </div>
+                    <p className="text-xs font-extrabold text-[var(--ink)]">{slide.title}</p>
+                    {slide.paragraphs.length > 0 && (
+                      <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed text-[var(--ink)]/90">
+                        {slide.paragraphs.map((p, idx) => (
+                          <li key={idx}>{p}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4">
+                  <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--accent-text)]">
+                    {isTr ? 'Hızlı Okuma (Quick View)' : 'Quick View'}
+                  </p>
+                  <div className="max-h-[55vh] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-[var(--ink)]">
+                    {rawText || (isTr ? '(Metin içeriği bulunamadı)' : '(No readable text found)')}
+                  </div>
                 </div>
               </div>
-            </div>
+            )
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 font-mono text-[11px] leading-relaxed">
               {lineList.map((line, idx) => (
@@ -1188,6 +1330,27 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           )}
         </div>
       </div>
+
+      {showSheetEditor && (
+        <React.Suspense fallback={null}>
+          <LazySpreadsheetEditorModal
+            open={showSheetEditor}
+            file={file}
+            fileName={fileName}
+            lang={lang}
+            onClose={() => setShowSheetEditor(false)}
+            onSaveExport={(blob, newName) => {
+              if (onSaveEditedBlob) {
+                onSaveEditedBlob(blob, newName);
+              } else {
+                void saveOrDownloadBlob(blob, newName);
+              }
+              setShowSheetEditor(false);
+              onShowToast?.(isTr ? 'Tablo kaydedildi' : 'Spreadsheet saved');
+            }}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 };

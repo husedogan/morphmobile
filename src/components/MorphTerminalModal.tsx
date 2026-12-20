@@ -1011,7 +1011,7 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
             e.preventDefault();
             executeCommand(input);
           }}
-          className="flex items-center gap-2 border-t border-white/10 bg-[#0B0C10] px-3.5 py-2.5 pb-safe"
+          className="flex items-center gap-2 border-t border-white/10 bg-[#0B0C10] px-3.5 py-2.5 pb-safe transition-colors focus-within:border-emerald-400/55"
         >
           <span className="shrink-0 text-xs font-bold text-emerald-400">$</span>
           <input

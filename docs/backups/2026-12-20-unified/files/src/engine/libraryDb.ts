@@ -1,0 +1,618 @@
+import {Directory} from '@capacitor/filesystem';
+import {
+  DEFAULT_MAIN_WHEEL_ITEMS,
+  DEFAULT_WHEEL_CONFIG,
+  ExportItem,
+  Prefs,
+  WheelConfigPrefs,
+  normalizeWheelMenuStyle,
+} from '../data/models';
+import {
+  MorphEnginesNative,
+  type NativeMorphDiskFile,
+  type NativeMorphDiskListResult,
+} from './morphEnginesBridge';
+import {isNativeApp} from './nativeBridge';
+import {openVersionedDb} from './openVersionedDb';
+
+const PREFS_KEY = 'morph_studio_prefs_v1';
+const DB_NAME = 'morph_studio_db';
+const DB_VERSION = 1;
+const STORE_EXPORTS = 'exports';
+
+type LibraryChangeListener = () => void;
+const libraryListeners = new Set<LibraryChangeListener>();
+
+export function subscribeLibraryChanges(listener: LibraryChangeListener): () => void {
+  libraryListeners.add(listener);
+  return () => {
+    libraryListeners.delete(listener);
+  };
+}
+
+function notifyLibraryChanged(): void {
+  for (const listener of libraryListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+export const DEFAULT_PREFS: Prefs = {
+  theme: 'system',
+  preset: 'crimson',
+  lang: 'tr',
+  screenOrientationLock: 'auto',
+  serverUrl: '',
+  serverToken: '',
+  showQuickWheel: true,
+  mainWheelItems: DEFAULT_MAIN_WHEEL_ITEMS,
+  wheelSide: 'right',
+  wheelIconStyle: 'wheel',
+  wheelInnerStyle: 'auto',
+  wheelMenuStyle: 'classic',
+  devCloudEasterEggEnabled: true,
+  devOledBlack: false,
+  devCustomAccent: null,
+  devCustomAccentEnd: null,
+  devCustomPaper: null,
+  devCustomSurface: null,
+  devCustomInk: null,
+  devCustomLine: null,
+  devFontFamily: 'default',
+  devGlobalFontScale: 100,
+  devLetterSpacing: 0,
+  devGlobalRadius: null,
+  devGlassBlur: null,
+  devAnimationSpeed: 1,
+  devGlobalHueRotate: 0,
+  devPerfHud: false,
+  devLayoutWireframe: false,
+  devTouchHitboxOverlay: false,
+  devPixelGrid: false,
+  devCrtScanlines: false,
+  devRtlMirror: false,
+  devColorVisionMode: 'none',
+  devCustomCss: '',
+  devJobTechnicalMode: false,
+  devHideStudioWorkspaceLabel: false,
+  devHideStudioHeroTitle: false,
+  devHideStudioHeroSubtitle: false,
+  downloadEngine: 'builtin',
+  downloadWifiOnly: false,
+  cellularLimitMb: 150,
+  preferredVideoQuality: '720p',
+  autoFallbackEngine: true,
+  concurrentFragments: 4,
+  cobaltUrl: '',
+  cobaltApiKey: '',
+  wheelConfig: DEFAULT_WHEEL_CONFIG,
+  veSmartInspectorPreview: false,
+  timelineAudioLayoutEnabled: false,
+  timelineAudioLayoutMode: 'classic',
+  timelineWaveformStyleEnabled: false,
+  timelineWaveformStyle: 'bars',
+  jobFloatingDefault: false,
+  jobDetailedMetrics: false,
+  jobDetailLevel: 'standard',
+  dlRecommendedEngineGlow: true,
+  dlRateLimitKbps: 0,
+  ytDlpUpdateChannel: 'stable',
+  dlAutoSubFolder: false,
+  dlFilenameTemplate: '%(title).80B.%(ext)s',
+  dlPoToken: '',
+  dlProxyUrl: '',
+  dlForceH264: false,
+  dlSkipDuplicates: true,
+  dlScheduleChargeWifiOnly: false,
+  defaultFilenameTemplate: '{name}_{tool}',
+  autoStripExifOnExport: false,
+  libraryAutoCleanDays: 0,
+  defaultOcrLang: 'tur+eng',
+  qrDefaultEcc: 'M',
+  veDefaultBitrateMbps: 0,
+  veEncoderPreset: 'ultrafast',
+  veLoudnormEnabled: false,
+  veHardwareEncodeEnabled: false,
+  studioDiscoveryDismissed: false,
+  proShowStudioSuitesBar: false,
+  proShowPinnedRecentStrip: false,
+  proShowResultChainBar: false,
+  proShowClipboardBanner: false,
+  veUtilityDockAlign: 'right',
+  expDlSmartDetect: true,
+  expDlQualitySheet: true,
+  expDlErrorAdvisor: true,
+  expJobFloatingDefault: false,
+  expSettingsSearch: true,
+  expJobDetailedMetrics: false,
+  expJobDetailLevel: 'standard',
+  expProDownloader: false,
+  expSnifferIframeFollow: false,
+  expSnifferCustomHeaders: false,
+  expSnifferNativeFetch: false,
+  expSnifferHlsMux: false,
+  expSnifferSizeProbe: false,
+  expSnifferKeepResults: false,
+  expSnifferShowUaToggle: false,
+  expSnifferShowCurlTool: false,
+  expSnifferShowStatusBar: true,
+  expSnifferBrowserMode: 'mobile',
+};
+
+const ACCIDENTAL_8_SLICE_DEFAULT = [
+  'nav:studio',
+  'nav:library',
+  'nav:server',
+  'nav:settings',
+  'open:web',
+  'open:video_editor',
+  'pick:files',
+  'pick:photos',
+];
+
+export function loadPrefs(): Prefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw) as Partial<Prefs> & {
+      enginesDefaultV2?: boolean;
+      studioLayoutDefaultOffV1?: boolean;
+      resultChainDefaultOffV1?: boolean;
+      jobFloatingDefaultOffV1?: boolean;
+      veHardwareEncodeDefaultOffV1?: boolean;
+      dlRecommendedGlowDefaultOnV1?: boolean;
+      themeDefaultCrimsonV1?: boolean;
+    };
+    const veHardwareEncodeEnabled = parsed.veHardwareEncodeDefaultOffV1
+      ? Boolean(parsed.veHardwareEncodeEnabled)
+      : false;
+    // Tek seferlik varsayılan tema geçişi: eski varsayılan 'midnight' → 'crimson'.
+    // Başka tema seçmiş kullanıcıların seçimi korunur.
+    const presetMigrated = Boolean(parsed.themeDefaultCrimsonV1);
+    const preset =
+      !presetMigrated && (!parsed.preset || parsed.preset === 'midnight')
+        ? 'crimson'
+        : parsed.preset || 'crimson';
+    const studioMigrated = Boolean(parsed.studioLayoutDefaultOffV1);
+    const proShowStudioSuitesBar = studioMigrated ? Boolean(parsed.proShowStudioSuitesBar) : false;
+    const proShowPinnedRecentStrip = studioMigrated
+      ? Boolean(parsed.proShowPinnedRecentStrip)
+      : false;
+    const resultChainMigrated = Boolean(parsed.resultChainDefaultOffV1);
+    const proShowResultChainBar = resultChainMigrated
+      ? Boolean(parsed.proShowResultChainBar)
+      : false;
+    const veUtilityDockAlign: 'left' | 'center' | 'right' =
+      parsed.veUtilityDockAlign === 'left' ||
+      parsed.veUtilityDockAlign === 'center' ||
+      parsed.veUtilityDockAlign === 'right'
+        ? parsed.veUtilityDockAlign
+        : 'right';
+    const proShowClipboardBanner = studioMigrated ? Boolean(parsed.proShowClipboardBanner) : false;
+    const jobFloatingDefault =
+      typeof parsed.jobFloatingDefault === 'boolean'
+        ? parsed.jobFloatingDefault
+        : parsed.jobFloatingDefaultOffV1
+          ? Boolean(parsed.expJobFloatingDefault)
+          : false;
+    const jobDetailedMetrics =
+      typeof parsed.jobDetailedMetrics === 'boolean'
+        ? parsed.jobDetailedMetrics
+        : Boolean(parsed.expJobDetailedMetrics);
+    const jobDetailLevel = parsed.jobDetailLevel ?? parsed.expJobDetailLevel ?? 'standard';
+    const veSmartInspectorPreview =
+      typeof parsed.veSmartInspectorPreview === 'boolean'
+        ? parsed.veSmartInspectorPreview
+        : Boolean(parsed.expVeSmartInspectorPreview);
+    const timelineAudioLayoutEnabled =
+      typeof parsed.timelineAudioLayoutEnabled === 'boolean'
+        ? parsed.timelineAudioLayoutEnabled
+        : Boolean(parsed.expTimelineAudioLayoutEnabled);
+    const timelineAudioLayoutMode =
+      parsed.timelineAudioLayoutMode ?? parsed.expTimelineAudioLayoutMode ?? 'classic';
+    const timelineWaveformStyleEnabled =
+      typeof parsed.timelineWaveformStyleEnabled === 'boolean'
+        ? parsed.timelineWaveformStyleEnabled
+        : Boolean(parsed.expTimelineWaveformStyleEnabled);
+    const timelineWaveformStyle =
+      parsed.timelineWaveformStyle ?? parsed.expTimelineWaveformStyle ?? 'bars';
+    const dlRecommendedEngineGlow = parsed.dlRecommendedGlowDefaultOnV1
+      ? typeof parsed.dlRecommendedEngineGlow === 'boolean'
+        ? parsed.dlRecommendedEngineGlow
+        : Boolean(parsed.expDlRecommendedEngineGlow)
+      : true;
+    const expJobFloatingDefault = jobFloatingDefault;
+    const expSettingsSearch = parsed.expSettingsSearch !== false;
+    const isAccidental8 =
+      Array.isArray(parsed.mainWheelItems) &&
+      parsed.mainWheelItems.length === ACCIDENTAL_8_SLICE_DEFAULT.length &&
+      parsed.mainWheelItems.every((id, idx) => id === ACCIDENTAL_8_SLICE_DEFAULT[idx]);
+    const mainWheelItems =
+      Array.isArray(parsed.mainWheelItems) && parsed.mainWheelItems.length > 0 && !isAccidental8
+        ? parsed.mainWheelItems
+        : DEFAULT_MAIN_WHEEL_ITEMS;
+    const rawWc: Partial<WheelConfigPrefs> = parsed.wheelConfig ?? {};
+    const legacyMode = rawWc.mode ?? DEFAULT_WHEEL_CONFIG.mode;
+    const normGlobalStyle = normalizeWheelMenuStyle(parsed.wheelMenuStyle);
+    const normStyleConvert = rawWc.styleConvert ? normalizeWheelMenuStyle(rawWc.styleConvert) : null;
+    const normStyleTools = rawWc.styleTools ? normalizeWheelMenuStyle(rawWc.styleTools) : null;
+    const normStyleActions = rawWc.styleActions ? normalizeWheelMenuStyle(rawWc.styleActions) : null;
+    const normStyleMain = rawWc.styleMain ? normalizeWheelMenuStyle(rawWc.styleMain) : null;
+    const anyAuraMigrated =
+      normGlobalStyle.migratedFromAura ||
+      Boolean(normStyleConvert?.migratedFromAura) ||
+      Boolean(normStyleTools?.migratedFromAura) ||
+      Boolean(normStyleActions?.migratedFromAura) ||
+      Boolean(normStyleMain?.migratedFromAura);
+    if (anyAuraMigrated) {
+      try {
+        if (!localStorage.getItem('morph_aura_migrated_shown_v1331')) {
+          localStorage.setItem('morph_aura_migrated_pending_v1331', '1');
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+    return {
+      ...DEFAULT_PREFS,
+      ...parsed,
+      wheelMenuStyle: normGlobalStyle.style,
+      showQuickWheel: parsed.showQuickWheel !== false,
+      devCloudEasterEggEnabled: parsed.devCloudEasterEggEnabled !== false,
+      mainWheelItems,
+      proShowStudioSuitesBar,
+      proShowPinnedRecentStrip,
+      proShowResultChainBar,
+      proShowClipboardBanner,
+      veUtilityDockAlign,
+      veHardwareEncodeEnabled,
+      preset,
+      jobFloatingDefault,
+      jobDetailedMetrics,
+      jobDetailLevel,
+      veSmartInspectorPreview,
+      timelineAudioLayoutEnabled,
+      timelineAudioLayoutMode,
+      timelineWaveformStyleEnabled,
+      timelineWaveformStyle,
+      dlRecommendedEngineGlow,
+      expJobFloatingDefault,
+      expJobDetailedMetrics: jobDetailedMetrics,
+      expJobDetailLevel: jobDetailLevel,
+      expVeSmartInspectorPreview: veSmartInspectorPreview,
+      expTimelineAudioLayoutEnabled: timelineAudioLayoutEnabled,
+      expTimelineAudioLayoutMode: timelineAudioLayoutMode,
+      expTimelineWaveformStyleEnabled: timelineWaveformStyleEnabled,
+      expTimelineWaveformStyle: timelineWaveformStyle,
+      expDlRecommendedEngineGlow: dlRecommendedEngineGlow,
+      expSettingsSearch,
+      wheelConfig: {
+        ...DEFAULT_WHEEL_CONFIG,
+        ...rawWc,
+        mode: legacyMode,
+        modeConvert: rawWc.modeConvert ?? legacyMode,
+        modeTools: rawWc.modeTools ?? legacyMode,
+        modeActions: rawWc.modeActions ?? legacyMode,
+        styleConvert: normStyleConvert?.style,
+        styleTools: normStyleTools?.style,
+        styleActions: normStyleActions?.style,
+        styleMain: normStyleMain?.style,
+      },
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+export function savePrefs(prefs: Prefs): void {
+  try {
+    localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({
+        ...prefs,
+        enginesDefaultV2: true,
+        studioLayoutDefaultOffV1: true,
+        resultChainDefaultOffV1: true,
+        jobFloatingDefaultOffV1: true,
+        veHardwareEncodeDefaultOffV1: true,
+        dlRecommendedGlowDefaultOnV1: true,
+        themeDefaultCrimsonV1: true,
+      })
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function openDb(): Promise<IDBDatabase> {
+  return openVersionedDb(DB_NAME, DB_VERSION, {
+    0: (db) => {
+      if (!db.objectStoreNames.contains(STORE_EXPORTS)) {
+        db.createObjectStore(STORE_EXPORTS, {keyPath: 'id'});
+      }
+    },
+  });
+}
+
+const MAX_IDB_BLOB_BYTES = 100 * 1024 * 1024; // Avoid choking mobile WebView IndexedDB on multi-hour videos
+
+interface StoredExportRecord {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  createdAt: number;
+  tool: string;
+  blob: Blob;
+  nativeUri?: string;
+  nativePath?: string;
+  nativeDirectory?: string;
+}
+
+export async function loadLibraryItems(): Promise<ExportItem[]> {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_EXPORTS, 'readonly');
+      const store = tx.objectStore(STORE_EXPORTS);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const rows = (req.result as StoredExportRecord[])
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .slice(0, 200);
+        resolve(
+          rows.map((r) => ({
+            ...r,
+            previewUrl:
+              r.mime.startsWith('image/') && r.blob.size > 0 ? URL.createObjectURL(r.blob) : undefined,
+          }))
+        );
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
+  }
+}
+
+function stableDiskId(name: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) {
+    h ^= name.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `disk-${(h >>> 0).toString(36)}-${name.length}`;
+}
+
+function isMorphDiskBackedRecord(r: StoredExportRecord): boolean {
+  const uri = (r.nativeUri || '').toLowerCase();
+  const np = (r.nativePath || '').toLowerCase();
+  if (uri.includes('/download/morph/') || np.startsWith('download/morph/')) return true;
+  // Legacy records written by MorphEnginesPlugin previously saved nativePath='Morph/...' with a file://.../Download/Morph/... URI
+  if (r.blob.size === 0 && uri.includes('/morph/') && (np.startsWith('morph/') || r.nativeDirectory === Directory.Documents)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Reconciles IndexedDB export records with actual files on disk in /sdcard/Download/Morph (Android).
+ * - Adds files found on disk that are missing from IndexedDB (fixes library showing fewer items than disk).
+ * - Updates drifted size/URI/path on matching records.
+ * - Removes stale disk-backed records whose files were deleted outside the app.
+ */
+export async function reconcileLibraryWithDisk(): Promise<ExportItem[]> {
+  const current = await loadLibraryItems();
+  if (!isNativeApp()) return current;
+
+  let diskRes: NativeMorphDiskListResult;
+  try {
+    diskRes = await MorphEnginesNative.listPublicMorphFiles();
+  } catch {
+    return current;
+  }
+  if (!diskRes || !Array.isArray(diskRes.files)) return current;
+
+  const diskByName = new Map<string, NativeMorphDiskFile>(
+    diskRes.files.map((f) => [f.name, f] as const)
+  );
+  const diskByUri = new Map<string, NativeMorphDiskFile>(
+    diskRes.files.map((f) => [f.uri, f] as const)
+  );
+
+  const db = await openDb();
+  const rawRows = await new Promise<StoredExportRecord[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_EXPORTS, 'readonly');
+    const req = tx.objectStore(STORE_EXPORTS).getAll();
+    req.onsuccess = () => resolve((req.result as StoredExportRecord[]) || []);
+    req.onerror = () => reject(req.error);
+  }).catch(() => [] as StoredExportRecord[]);
+
+  const toPut: StoredExportRecord[] = [];
+  const toDeleteIds: string[] = [];
+  const matchedDiskNames = new Set<string>();
+
+  for (const row of rawRows) {
+    const diskMatch =
+      (row.nativeUri ? diskByUri.get(row.nativeUri) : undefined) || diskByName.get(row.name);
+    if (diskMatch) {
+      matchedDiskNames.add(diskMatch.name);
+      const expectedPath = `Download/Morph/${diskMatch.name}`;
+      const needsUpdate =
+        row.size !== diskMatch.size ||
+        row.nativeUri !== diskMatch.uri ||
+        row.nativePath !== expectedPath ||
+        row.nativeDirectory !== Directory.ExternalStorage;
+      if (needsUpdate) {
+        toPut.push({
+          ...row,
+          size: diskMatch.size,
+          mime: row.mime || diskMatch.mimeType,
+          nativeUri: diskMatch.uri,
+          nativePath: expectedPath,
+          nativeDirectory: Directory.ExternalStorage,
+        });
+      }
+    } else if (isMorphDiskBackedRecord(row) && row.blob.size === 0) {
+      toDeleteIds.push(row.id);
+    }
+  }
+
+  for (const f of diskRes.files) {
+    if (matchedDiskNames.has(f.name)) continue;
+    toPut.push({
+      id: stableDiskId(f.name),
+      name: f.name,
+      mime: f.mimeType || 'application/octet-stream',
+      size: f.size,
+      createdAt: f.lastModified > 0 ? f.lastModified : Date.now(),
+      tool: 'Download/Morph',
+      blob: new Blob([], {type: f.mimeType || 'application/octet-stream'}),
+      nativeUri: f.uri,
+      nativePath: `Download/Morph/${f.name}`,
+      nativeDirectory: Directory.ExternalStorage,
+    });
+  }
+
+  if (toPut.length === 0 && toDeleteIds.length === 0) {
+    return current;
+  }
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+      const store = tx.objectStore(STORE_EXPORTS);
+      for (const id of toDeleteIds) store.delete(id);
+      for (const rec of toPut) store.put(rec);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    notifyLibraryChanged();
+  } catch {
+    // Ignore IDB write error
+  }
+
+  return loadLibraryItems();
+}
+
+export interface SaveExportItemsResult {
+  persistedIds: string[];
+  ephemeralTooLargeIds: string[];
+}
+
+export async function saveExportItems(items: ExportItem[]): Promise<SaveExportItemsResult> {
+  if (items.length === 0) {
+    return {persistedIds: [], ephemeralTooLargeIds: []};
+  }
+  const persistedIds: string[] = [];
+  const ephemeralTooLargeIds: string[] = [];
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+      const store = tx.objectStore(STORE_EXPORTS);
+      for (const item of items) {
+        const isTooLargeForIdb = (item.blob?.size ?? 0) > MAX_IDB_BLOB_BYTES;
+        if (isTooLargeForIdb && !item.nativeUri && !item.nativePath) {
+          ephemeralTooLargeIds.push(item.id);
+        } else {
+          persistedIds.push(item.id);
+        }
+        const safeBlob = isTooLargeForIdb
+          ? new Blob([], {type: item.mime || 'application/octet-stream'})
+          : item.blob;
+        store.put({
+          id: item.id,
+          name: item.name,
+          mime: item.mime,
+          size: item.size,
+          createdAt: item.createdAt,
+          tool: item.tool,
+          blob: safeBlob,
+          nativeUri: item.nativeUri,
+          nativePath: item.nativePath,
+          nativeDirectory: item.nativeDirectory,
+        } satisfies StoredExportRecord);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
+    notifyLibraryChanged();
+    return {persistedIds, ephemeralTooLargeIds};
+  } catch (err) {
+    const isQuota =
+      (err instanceof DOMException && err.name === 'QuotaExceededError') ||
+      (err instanceof Error &&
+        (err.name === 'QuotaExceededError' || /quota/i.test(err.message)));
+    if (isQuota) {
+      throw new Error(
+        'Depolama kotası doldu (QuotaExceededError). Kitaplıktan eski öğeleri silip tekrar deneyin.'
+      );
+    }
+    throw err instanceof Error ? err : new Error(String(err || 'IndexedDB save failed'));
+  }
+}
+
+export async function deleteExportItem(id: string): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+      tx.objectStore(STORE_EXPORTS).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB delete failed'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
+    notifyLibraryChanged();
+  } catch {
+    // Ignore
+  }
+}
+
+export async function renameExportItem(id: string, newName: string): Promise<boolean> {
+  const clean = newName.trim().replace(/[\\/:*?"<>|]+/g, '_');
+  if (!clean) return false;
+  try {
+    const db = await openDb();
+    const updated = await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+      const store = tx.objectStore(STORE_EXPORTS);
+      const getReq = store.get(id);
+      getReq.onsuccess = () => {
+        const rec = getReq.result as ExportItem | undefined;
+        if (!rec) {
+          resolve(false);
+          return;
+        }
+        rec.name = clean;
+        store.put(rec);
+        tx.oncomplete = () => resolve(true);
+      };
+      getReq.onerror = () => reject(getReq.error);
+      tx.onerror = () => reject(tx.error);
+    });
+    if (updated) notifyLibraryChanged();
+    return updated;
+  } catch {
+    return false;
+  }
+}
+
+export async function clearAllExports(): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+      tx.objectStore(STORE_EXPORTS).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    notifyLibraryChanged();
+  } catch {
+    // Ignore
+  }
+}

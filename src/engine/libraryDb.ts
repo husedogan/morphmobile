@@ -17,8 +17,12 @@ import {openVersionedDb} from './openVersionedDb';
 
 const PREFS_KEY = 'morph_studio_prefs_v1';
 const DB_NAME = 'morph_studio_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_EXPORTS = 'exports';
+const STORE_ITEM_META = 'item_meta';
+const STORE_ALBUMS = 'albums';
+const STORE_READER_STATE = 'reader_state';
+const AUTO_CLEAN_LAST_RUN_KEY = 'morph_last_autoclean_at_v1';
 
 type LibraryChangeListener = () => void;
 const libraryListeners = new Set<LibraryChangeListener>();
@@ -107,9 +111,13 @@ export const DEFAULT_PREFS: Prefs = {
   dlForceH264: false,
   dlSkipDuplicates: true,
   dlScheduleChargeWifiOnly: false,
+  dlScheduleStart: '',
+  dlScheduleEnd: '',
+  dlSiteHeaders: '',
   defaultFilenameTemplate: '{name}_{tool}',
   autoStripExifOnExport: false,
   libraryAutoCleanDays: 0,
+  trashRetentionDays: 14,
   defaultOcrLang: 'tur+eng',
   qrDefaultEcc: 'M',
   veDefaultBitrateMbps: 0,
@@ -121,6 +129,9 @@ export const DEFAULT_PREFS: Prefs = {
   proShowPinnedRecentStrip: false,
   proShowResultChainBar: false,
   proShowClipboardBanner: false,
+  expSystemGuideFaq: false,
+  expLocalAiModels: false,
+  expGlobalSearch: false,
   veUtilityDockAlign: 'right',
   expDlSmartDetect: true,
   expDlQualitySheet: true,
@@ -334,6 +345,17 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_EXPORTS, {keyPath: 'id'});
       }
     },
+    1: (db) => {
+      if (!db.objectStoreNames.contains(STORE_ITEM_META)) {
+        db.createObjectStore(STORE_ITEM_META, {keyPath: 'id'});
+      }
+      if (!db.objectStoreNames.contains(STORE_ALBUMS)) {
+        db.createObjectStore(STORE_ALBUMS, {keyPath: 'id'});
+      }
+      if (!db.objectStoreNames.contains(STORE_READER_STATE)) {
+        db.createObjectStore(STORE_READER_STATE, {keyPath: 'key'});
+      }
+    },
   });
 }
 
@@ -350,9 +372,12 @@ interface StoredExportRecord {
   nativeUri?: string;
   nativePath?: string;
   nativeDirectory?: string;
+  starred?: boolean;
+  deletedAt?: number;
+  tags?: string[];
 }
 
-export async function loadLibraryItems(): Promise<ExportItem[]> {
+export async function loadLibraryItems(includeTrashed = false): Promise<ExportItem[]> {
   try {
     const db = await openDb();
     return await new Promise((resolve, reject) => {
@@ -360,7 +385,9 @@ export async function loadLibraryItems(): Promise<ExportItem[]> {
       const store = tx.objectStore(STORE_EXPORTS);
       const req = store.getAll();
       req.onsuccess = () => {
-        const rows = (req.result as StoredExportRecord[])
+        const allRows = req.result as StoredExportRecord[];
+        const rows = allRows
+          .filter((r) => (includeTrashed ? true : !r.deletedAt))
           .sort((a, b) => b.createdAt - a.createdAt)
           .slice(0, 200);
         resolve(
@@ -616,3 +643,398 @@ export async function clearAllExports(): Promise<void> {
     // Ignore
   }
 }
+
+/**
+ * I-01: Pure filter for libraryAutoCleanDays.
+ * - days <= 0 disables auto-clean (returns []).
+ * - Starred items (both item.starred and persisted starredIds) are NEVER cleaned.
+ * - Already trashed items are skipped.
+ */
+export function selectAutoCleanCandidates<T extends {id: string; createdAt: number; starred?: boolean; deletedAt?: number}>(
+  items: T[],
+  days: number,
+  now = Date.now(),
+  starredIds?: ReadonlySet<string>
+): T[] {
+  if (!Number.isFinite(days) || days <= 0) return [];
+  const cutoff = now - Math.floor(days) * 86_400_000;
+  return items.filter(
+    (item) =>
+      !item.deletedAt &&
+      !item.starred &&
+      !(starredIds && starredIds.has(item.id)) &&
+      Number.isFinite(item.createdAt) &&
+      item.createdAt < cutoff
+  );
+}
+
+function readPersistedStarredIds(): Set<string> {
+  try {
+    const raw = globalThis.localStorage?.getItem('morph_library_starred_v1');
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as Record<string, boolean> | string[];
+    if (Array.isArray(parsed)) return new Set(parsed.filter((x) => typeof x === 'string'));
+    if (parsed && typeof parsed === 'object') {
+      return new Set(Object.entries(parsed).filter(([, v]) => Boolean(v)).map(([k]) => k));
+    }
+  } catch {
+    // Ignore storage issues
+  }
+  return new Set();
+}
+
+/**
+ * I-01: Soft-deletes (moves to Trash) non-starred library items older than `days`.
+ * Runs at most once per 24h unless `force` is true.
+ */
+export async function autoCleanLibrary(
+  days: number,
+  options?: {now?: number; force?: boolean}
+): Promise<{cleanedIds: string[]; skippedReason?: string}> {
+  if (!Number.isFinite(days) || days <= 0) {
+    return {cleanedIds: [], skippedReason: 'disabled'};
+  }
+  const now = options?.now ?? Date.now();
+  if (!options?.force) {
+    try {
+      const last = Number(globalThis.localStorage?.getItem(AUTO_CLEAN_LAST_RUN_KEY) || '0');
+      if (Number.isFinite(last) && last > 0 && now - last < 86_400_000) {
+        return {cleanedIds: [], skippedReason: 'throttled-24h'};
+      }
+    } catch {
+      // Ignore storage issues
+    }
+  }
+
+  try {
+    const items = await loadLibraryItems(false);
+    const starredIds = readPersistedStarredIds();
+    const candidates = selectAutoCleanCandidates(items, days, now, starredIds);
+    if (candidates.length > 0) {
+      const db = await openDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        for (const c of candidates) {
+          const getReq = store.get(c.id);
+          getReq.onsuccess = () => {
+            const rec = getReq.result as StoredExportRecord | undefined;
+            if (rec && !rec.starred && !rec.deletedAt) {
+              rec.deletedAt = now;
+              store.put(rec);
+            }
+          };
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      notifyLibraryChanged();
+    }
+    try {
+      globalThis.localStorage?.setItem(AUTO_CLEAN_LAST_RUN_KEY, String(now));
+    } catch {
+      // Ignore storage issues
+    }
+    return {cleanedIds: candidates.map((c) => c.id)};
+  } catch {
+    return {cleanedIds: [], skippedReason: 'error'};
+  }
+}
+
+/** UX-03: Soft-delete item into 30-day Trash Bin. */
+export async function softDeleteExportItem(id: string, now = Date.now()): Promise<boolean> {
+  try {
+    const db = await openDb();
+    const ok = await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+      const store = tx.objectStore(STORE_EXPORTS);
+      const req = store.get(id);
+      req.onsuccess = () => {
+        const rec = req.result as StoredExportRecord | undefined;
+        if (!rec) return resolve(false);
+        rec.deletedAt = now;
+        store.put(rec);
+        tx.oncomplete = () => resolve(true);
+      };
+      req.onerror = () => reject(req.error);
+      tx.onerror = () => reject(tx.error);
+    });
+    if (ok) notifyLibraryChanged();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** UX-03: Restore a soft-deleted item from Trash Bin. */
+export async function restoreExportItem(id: string): Promise<boolean> {
+  try {
+    const db = await openDb();
+    const ok = await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+      const store = tx.objectStore(STORE_EXPORTS);
+      const req = store.get(id);
+      req.onsuccess = () => {
+        const rec = req.result as StoredExportRecord | undefined;
+        if (!rec) return resolve(false);
+        delete rec.deletedAt;
+        store.put(rec);
+        tx.oncomplete = () => resolve(true);
+      };
+      req.onerror = () => reject(req.error);
+      tx.onerror = () => reject(tx.error);
+    });
+    if (ok) notifyLibraryChanged();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** UX-03: List items currently in Trash Bin. */
+export async function listTrashedItems(): Promise<ExportItem[]> {
+  const all = await loadLibraryItems(true);
+  return all.filter((i) => typeof i.deletedAt === 'number' && i.deletedAt > 0);
+}
+
+/** UX-03: Pure selector + purge for expired Trash Bin items (default 30 days). */
+export function selectExpiredTrashIds<T extends {id: string; deletedAt?: number}>(
+  items: T[],
+  retentionDays = 30,
+  now = Date.now()
+): string[] {
+  const cutoff = now - Math.max(1, Math.floor(retentionDays)) * 86_400_000;
+  return items
+    .filter((it) => typeof it.deletedAt === 'number' && it.deletedAt > 0 && it.deletedAt < cutoff)
+    .map((it) => it.id);
+}
+
+export async function purgeExpiredTrash(retentionDays = 30, now = Date.now()): Promise<number> {
+  try {
+    const trashed = await listTrashedItems();
+    const expiredIds = selectExpiredTrashIds(trashed, retentionDays, now);
+    if (expiredIds.length === 0) return 0;
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+      const store = tx.objectStore(STORE_EXPORTS);
+      for (const id of expiredIds) store.delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    notifyLibraryChanged();
+    return expiredIds.length;
+  } catch {
+    return 0;
+  }
+}
+
+/* ---------------- UX-02: Tags & Smart Albums (DB v2) ---------------- */
+
+export interface LibraryItemMeta {
+  id: string;
+  tags: string[];
+  albumIds: string[];
+  updatedAt: number;
+}
+
+export interface SmartAlbumRule {
+  mimePrefixes?: string[];
+  tag?: string;
+  toolIncludes?: string;
+  minBytes?: number;
+  maxBytes?: number;
+  createdAfter?: number;
+}
+
+export interface SmartAlbum {
+  id: string;
+  name: string;
+  rule?: SmartAlbumRule;
+  createdAt: number;
+}
+
+export function normalizeTagList(tags: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of tags) {
+    const clean = raw.trim().replace(/\s+/g, ' ').slice(0, 32);
+    const key = clean.toLocaleLowerCase('tr-TR');
+    if (clean && !seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out.slice(0, 20);
+}
+
+export function filterItemsBySmartAlbum<T extends {mime: string; tool: string; size: number; createdAt: number; tags?: string[]}>(
+  items: T[],
+  rule?: SmartAlbumRule
+): T[] {
+  if (!rule) return items;
+  return items.filter((item) => {
+    if (rule.mimePrefixes && rule.mimePrefixes.length > 0) {
+      if (!rule.mimePrefixes.some((p) => item.mime.startsWith(p))) return false;
+    }
+    if (rule.tag) {
+      const needle = rule.tag.toLocaleLowerCase('tr-TR');
+      const hasTag = (item.tags || []).some((t) => t.toLocaleLowerCase('tr-TR') === needle);
+      if (!hasTag) return false;
+    }
+    if (rule.toolIncludes) {
+      if (!item.tool.toLocaleLowerCase('tr-TR').includes(rule.toolIncludes.toLocaleLowerCase('tr-TR'))) {
+        return false;
+      }
+    }
+    if (typeof rule.minBytes === 'number' && item.size < rule.minBytes) return false;
+    if (typeof rule.maxBytes === 'number' && item.size > rule.maxBytes) return false;
+    if (typeof rule.createdAfter === 'number' && item.createdAt < rule.createdAfter) return false;
+    return true;
+  });
+}
+
+export async function setItemTags(id: string, tags: string[]): Promise<string[]> {
+  const normalized = normalizeTagList(tags);
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_ITEM_META, STORE_EXPORTS], 'readwrite');
+      const metaStore = tx.objectStore(STORE_ITEM_META);
+      const getMeta = metaStore.get(id);
+      getMeta.onsuccess = () => {
+        const existing = (getMeta.result as LibraryItemMeta | undefined) || {
+          id,
+          tags: [],
+          albumIds: [],
+          updatedAt: Date.now(),
+        };
+        metaStore.put({...existing, tags: normalized, updatedAt: Date.now()});
+      };
+      const expStore = tx.objectStore(STORE_EXPORTS);
+      const getExp = expStore.get(id);
+      getExp.onsuccess = () => {
+        const rec = getExp.result as StoredExportRecord | undefined;
+        if (rec) {
+          rec.tags = normalized;
+          expStore.put(rec);
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    notifyLibraryChanged();
+  } catch {
+    // Ignore IDB errors
+  }
+  return normalized;
+}
+
+export async function listSmartAlbums(): Promise<SmartAlbum[]> {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_ALBUMS, 'readonly');
+      const req = tx.objectStore(STORE_ALBUMS).getAll();
+      req.onsuccess = () => resolve((req.result as SmartAlbum[]).sort((a, b) => b.createdAt - a.createdAt));
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function saveSmartAlbum(album: SmartAlbum): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_ALBUMS, 'readwrite');
+      tx.objectStore(STORE_ALBUMS).put(album);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function deleteSmartAlbum(id: string): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_ALBUMS, 'readwrite');
+      tx.objectStore(STORE_ALBUMS).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+/* ---------------- PDF-08: Last Reading Position & Bookmarks (DB v2) ---------------- */
+
+export interface PdfBookmark {
+  id: string;
+  page: number;
+  label: string;
+  createdAt: number;
+}
+
+export interface PdfReaderState {
+  key: string;
+  page: number;
+  zoom: number;
+  updatedAt: number;
+  bookmarks: PdfBookmark[];
+}
+
+export function buildReaderDocKey(name: string, size: number, lastModified = 0): string {
+  return `pdf:${name.trim().toLowerCase()}:${size}:${lastModified}`;
+}
+
+export async function getPdfReaderState(key: string): Promise<PdfReaderState | null> {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_READER_STATE, 'readonly');
+      const req = tx.objectStore(STORE_READER_STATE).get(key);
+      req.onsuccess = () => resolve((req.result as PdfReaderState | undefined) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function savePdfReaderState(
+  key: string,
+  patch: Partial<Pick<PdfReaderState, 'page' | 'zoom' | 'bookmarks'>>
+): Promise<PdfReaderState> {
+  const existing = (await getPdfReaderState(key)) || {
+    key,
+    page: 1,
+    zoom: 1,
+    updatedAt: Date.now(),
+    bookmarks: [],
+  };
+  const next: PdfReaderState = {
+    ...existing,
+    ...patch,
+    key,
+    updatedAt: Date.now(),
+  };
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_READER_STATE, 'readwrite');
+      tx.objectStore(STORE_READER_STATE).put(next);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Ignore IDB errors
+  }
+  return next;
+}
+

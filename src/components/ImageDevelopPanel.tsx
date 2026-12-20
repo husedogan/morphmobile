@@ -1,5 +1,11 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Copy, Download, Pipette, RotateCcw, Sparkles, Sun, Undo2} from 'lucide-react';
+import {Copy, Download, Pipette, RotateCcw, Sparkles, Stamp, Sun, Undo2, Wand2, ZoomIn} from 'lucide-react';
+import {
+  applyCloneStamp,
+  applyLocalAutoEnhance,
+  applySpotHealBrush,
+  upscaleAndSharpenBuffer,
+} from '../engine/imageEnhanceOps';
 
 export interface ImageDevelopRecipe {
   wbR: number;
@@ -9,12 +15,21 @@ export interface ImageDevelopRecipe {
   contrast: number; // -50..50
   horizonDeg: number; // -15..15
   vignette: number; // 0..100
+  autoEnhance?: boolean;
 }
 
 interface SpotHealMark {
   nx: number; // 0..1
   ny: number; // 0..1
   radiusPct: number; // 0.015..0.06
+}
+
+interface CloneStampMark {
+  srcNx: number;
+  srcNy: number;
+  dstNx: number;
+  dstNy: number;
+  radiusPct: number;
 }
 
 const RECIPE_STORAGE_KEY = 'morph_image_recipe_v1';
@@ -27,6 +42,7 @@ const DEFAULT_RECIPE: ImageDevelopRecipe = {
   contrast: 0,
   horizonDeg: 0,
   vignette: 0,
+  autoEnhance: false,
 };
 
 interface ImageDevelopPanelProps {
@@ -43,10 +59,13 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
   onShowToast,
 }) => {
   const [recipe, setRecipe] = useState<ImageDevelopRecipe>(DEFAULT_RECIPE);
-  const [tool, setTool] = useState<'none' | 'wb' | 'heal'>('none');
+  const [tool, setTool] = useState<'none' | 'wb' | 'heal' | 'clone'>('none');
   const [showClipping, setShowClipping] = useState(false);
   const [healRadiusPct, setHealRadiusPct] = useState(0.03);
   const [spots, setSpots] = useState<SpotHealMark[]>([]);
+  const [clones, setClones] = useState<CloneStampMark[]>([]);
+  const [cloneSource, setCloneSource] = useState<{nx: number; ny: number} | null>(null);
+  const [upscaling, setUpscaling] = useState(false);
   const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
   const [hasSavedRecipe, setHasSavedRecipe] = useState<boolean>(() => {
     try {
@@ -65,6 +84,8 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
     img.onload = () => setImgEl(img);
     img.src = url;
     setSpots([]);
+    setClones([]);
+    setCloneSource(null);
     return () => {
       URL.revokeObjectURL(url);
     };
@@ -76,6 +97,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
       sourceImg: HTMLImageElement,
       rec: ImageDevelopRecipe,
       healSpots: SpotHealMark[],
+      cloneMarks: CloneStampMark[],
       withClippingOverlay: boolean,
       maxDim: number
     ) => {
@@ -104,56 +126,48 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
       ctx.restore();
 
       const imgData = ctx.getImageData(0, 0, w, h);
-      const data = imgData.data;
+      let workingData: Uint8ClampedArray = imgData.data;
 
-      // Apply Spot Healing marks (surrounding ring average smooth radial blend)
-      for (const sp of healSpots) {
-        const cx = Math.round(sp.nx * w);
-        const cy = Math.round(sp.ny * h);
-        const r = Math.max(4, Math.round(sp.radiusPct * Math.min(w, h)));
-        const outerR = Math.round(r * 1.65);
-        let sumR = 0;
-        let sumG = 0;
-        let sumB = 0;
-        let cnt = 0;
-        for (let dy = -outerR; dy <= outerR; dy++) {
-          const py = cy + dy;
-          if (py < 0 || py >= h) continue;
-          for (let dx = -outerR; dx <= outerR; dx++) {
-            const px = cx + dx;
-            if (px < 0 || px >= w) continue;
-            const d = Math.hypot(dx, dy);
-            if (d > r && d <= outerR) {
-              const idx = (py * w + px) * 4;
-              sumR += data[idx];
-              sumG += data[idx + 1];
-              sumB += data[idx + 2];
-              cnt++;
-            }
-          }
-        }
-        if (cnt > 0) {
-          const avgR = sumR / cnt;
-          const avgG = sumG / cnt;
-          const avgB = sumB / cnt;
-          for (let dy = -r; dy <= r; dy++) {
-            const py = cy + dy;
-            if (py < 0 || py >= h) continue;
-            for (let dx = -r; dx <= r; dx++) {
-              const px = cx + dx;
-              if (px < 0 || px >= w) continue;
-              const d = Math.hypot(dx, dy);
-              if (d <= r) {
-                const idx = (py * w + px) * 4;
-                const blend = Math.pow(1 - d / r, 0.7);
-                data[idx] = Math.round(data[idx] * (1 - blend) + avgR * blend);
-                data[idx + 1] = Math.round(data[idx + 1] * (1 - blend) + avgG * blend);
-                data[idx + 2] = Math.round(data[idx + 2] * (1 - blend) + avgB * blend);
-              }
-            }
-          }
-        }
+      // [AI-04] Apply Clone Stamp marks
+      for (const cm of cloneMarks) {
+        const r = Math.max(4, Math.round(cm.radiusPct * Math.min(w, h)));
+        const stamped = applyCloneStamp(
+          {width: w, height: h, data: workingData},
+          Math.round(cm.srcNx * w),
+          Math.round(cm.srcNy * h),
+          Math.round(cm.dstNx * w),
+          Math.round(cm.dstNy * h),
+          r
+        );
+        workingData = stamped.data;
       }
+
+      // [AI-04] Apply Harmonic Spot Healing marks
+      for (const sp of healSpots) {
+        const r = Math.max(4, Math.round(sp.radiusPct * Math.min(w, h)));
+        const healed = applySpotHealBrush(
+          {width: w, height: h, data: workingData},
+          Math.round(sp.nx * w),
+          Math.round(sp.ny * h),
+          r,
+          16
+        );
+        workingData = healed.data;
+      }
+
+      // [AI-06] Optional AI-Free Local Auto Enhance (percentile stretch + damped Gray-World WB + S-curve)
+      if (rec.autoEnhance) {
+        const enhanced = applyLocalAutoEnhance(
+          {width: w, height: h, data: workingData},
+          {strength: 0.72, whiteBalance: true, contrastBoost: 0.18}
+        );
+        workingData = enhanced.buffer.data;
+      }
+
+      if (workingData !== imgData.data) {
+        imgData.data.set(workingData);
+      }
+      const data = imgData.data;
 
       // Apply White Balance + Exposure + Contrast + compute RGB Histogram
       const expGain = Math.pow(2, rec.exposure / 35);
@@ -234,7 +248,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
   useEffect(() => {
     const canvas = previewCanvasRef.current;
     if (!canvas || !imgEl) return;
-    const stats = renderToCanvas(canvas, imgEl, recipe, spots, showClipping, 900);
+    const stats = renderToCanvas(canvas, imgEl, recipe, spots, clones, showClipping, 900);
     cleanPreviewRef.current = stats?.cleanData
       ? {w: stats.w, h: stats.h, data: stats.cleanData}
       : null;
@@ -247,7 +261,6 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
     hCtx.clearRect(0, 0, hw, hh);
     hCtx.fillStyle = '#09090B';
     hCtx.fillRect(0, 0, hw, hh);
-
     let maxBin = 1;
     for (let i = 1; i < 63; i++) {
       maxBin = Math.max(maxBin, stats.histR[i], stats.histG[i], stats.histB[i]);
@@ -270,7 +283,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
     drawChannel(stats.histG, 'rgba(52,211,153,0.55)');
     drawChannel(stats.histB, 'rgba(56,189,248,0.55)');
     hCtx.globalCompositeOperation = 'source-over';
-  }, [imgEl, recipe, spots, showClipping, renderToCanvas]);
+  }, [imgEl, recipe, spots, clones, showClipping, renderToCanvas]);
 
   const handleCanvasTap = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = previewCanvasRef.current;
@@ -313,6 +326,22 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
 
     if (tool === 'heal') {
       setSpots((prev) => [...prev, {nx, ny, radiusPct: healRadiusPct}]);
+      return;
+    }
+
+    if (tool === 'clone') {
+      if (!cloneSource) {
+        setCloneSource({nx, ny});
+        onShowToast?.(
+          isTr ? 'Kaynak noktası seçildi — şimdi hedef noktaya dokun' : 'Source picked — now tap target spot'
+        );
+      } else {
+        setClones((prev) => [
+          ...prev,
+          {srcNx: cloneSource.nx, srcNy: cloneSource.ny, dstNx: nx, dstNy: ny, radiusPct: healRadiusPct},
+        ]);
+        setCloneSource(null);
+      }
     }
   };
 
@@ -341,7 +370,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
   const handleExportDeveloped = () => {
     if (!imgEl) return;
     const outCanvas = document.createElement('canvas');
-    renderToCanvas(outCanvas, imgEl, recipe, spots, false, 2400);
+    renderToCanvas(outCanvas, imgEl, recipe, spots, clones, false, 2400);
     outCanvas.toBlob(
       (blob) => {
         if (!blob) {
@@ -354,6 +383,54 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
       'image/jpeg',
       0.92
     );
+  };
+
+  // [AI-05] Offline 2x Upscale + Unsharp Mask (strict 4096px cap)
+  const handleExportUpscaled2x = () => {
+    if (!imgEl || upscaling) return;
+    setUpscaling(true);
+    window.setTimeout(() => {
+      try {
+        const baseCanvas = document.createElement('canvas');
+        renderToCanvas(baseCanvas, imgEl, recipe, spots, clones, false, 2048);
+        const bCtx = baseCanvas.getContext('2d');
+        if (!bCtx) throw new Error('2D context unavailable');
+        const srcData = bCtx.getImageData(0, 0, baseCanvas.width, baseCanvas.height);
+        const {buffer: upBuf, clamped} = upscaleAndSharpenBuffer(
+          {width: srcData.width, height: srcData.height, data: srcData.data},
+          {scale: 2, sharpenAmount: 0.55, maxEdge: 4096}
+        );
+        const upCanvas = document.createElement('canvas');
+        upCanvas.width = upBuf.width;
+        upCanvas.height = upBuf.height;
+        const uCtx = upCanvas.getContext('2d');
+        if (!uCtx) throw new Error('2D context unavailable');
+        const outImg = uCtx.createImageData(upBuf.width, upBuf.height);
+        outImg.data.set(upBuf.data);
+        uCtx.putImageData(outImg, 0, 0);
+        upCanvas.toBlob(
+          (blob) => {
+            setUpscaling(false);
+            if (!blob) {
+              onShowToast?.(isTr ? '2× büyütme başarısız oldu.' : '2× upscale failed.');
+              return;
+            }
+            const base = file.name.replace(/\.[^/.]+$/, '') || 'morph-photo';
+            onExportBlob(blob, `${base}_2x_${upBuf.width}x${upBuf.height}.jpg`, isTr ? '2× Büyüt & Keskinleştir' : '2× Upscale & Sharpen');
+            if (clamped) {
+              onShowToast?.(
+                isTr ? `Bellek güvenliği için ${upBuf.width}×${upBuf.height}px ile sınırlandı` : `Capped to ${upBuf.width}×${upBuf.height}px for memory safety`
+              );
+            }
+          },
+          'image/jpeg',
+          0.93
+        );
+      } catch {
+        setUpscaling(false);
+        onShowToast?.(isTr ? '2× büyütme başarısız oldu.' : '2× upscale failed.');
+      }
+    }, 20);
   };
 
   return (
@@ -373,9 +450,17 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
               ? isTr
                 ? 'Beyaz/gri bir noktaya dokun'
                 : 'Tap a neutral white/gray point'
-              : isTr
-                ? 'Leke üzerine dokunarak temizle'
-                : 'Tap blemish to spot heal'}
+              : tool === 'clone'
+                ? cloneSource
+                  ? isTr
+                    ? 'Şimdi yapıştırılacak hedef noktaya dokun'
+                    : 'Now tap target spot to stamp'
+                  : isTr
+                    ? 'Klonlanacak kaynak noktaya dokun'
+                    : 'Tap source area to clone from'
+                : isTr
+                  ? 'Leke üzerine dokunarak temizle'
+                  : 'Tap blemish to spot heal'}
           </span>
         )}
       </div>
@@ -404,11 +489,27 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
         </button>
       </div>
 
-      {/* Tools Row: WB Eyedropper, Spot Healing, Undo Spot, Copy/Paste Recipe, Reset */}
+      {/* Tools Row: AI-06 Auto Enhance, WB Eyedropper, Spot Healing, Clone Stamp, Undo, Copy/Paste Recipe, Reset */}
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          onClick={() => setTool((t) => (t === 'wb' ? 'none' : 'wb'))}
+          onClick={() => setRecipe((prev) => ({...prev, autoEnhance: !prev.autoEnhance}))}
+          className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
+            recipe.autoEnhance
+              ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
+              : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]'
+          }`}
+        >
+          <Wand2 className="h-3.5 w-3.5" />
+          <span>{isTr ? 'Oto İyileştir' : 'Auto Enhance'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setCloneSource(null);
+            setTool((t) => (t === 'wb' ? 'none' : 'wb'));
+          }}
           className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
             tool === 'wb'
               ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
@@ -421,7 +522,10 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
 
         <button
           type="button"
-          onClick={() => setTool((t) => (t === 'heal' ? 'none' : 'heal'))}
+          onClick={() => {
+            setCloneSource(null);
+            setTool((t) => (t === 'heal' ? 'none' : 'heal'));
+          }}
           className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
             tool === 'heal'
               ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
@@ -432,10 +536,34 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
           <span>{isTr ? `Leke Sil (${spots.length})` : `Spot Heal (${spots.length})`}</span>
         </button>
 
-        {spots.length > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            setCloneSource(null);
+            setTool((t) => (t === 'clone' ? 'none' : 'clone'));
+          }}
+          className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
+            tool === 'clone'
+              ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--accent-text)]'
+              : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]'
+          }`}
+        >
+          <Stamp className="h-3.5 w-3.5" />
+          <span>{isTr ? `Klon (${clones.length})` : `Clone (${clones.length})`}</span>
+        </button>
+
+        {(spots.length > 0 || clones.length > 0) && (
           <button
             type="button"
-            onClick={() => setSpots((prev) => prev.slice(0, -1))}
+            onClick={() => {
+              if (tool === 'clone' && clones.length > 0) {
+                setClones((prev) => prev.slice(0, -1));
+              } else if (spots.length > 0) {
+                setSpots((prev) => prev.slice(0, -1));
+              } else if (clones.length > 0) {
+                setClones((prev) => prev.slice(0, -1));
+              }
+            }}
             className="flex min-h-[40px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
           >
             <Undo2 className="h-3.5 w-3.5" />
@@ -467,6 +595,8 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
           onClick={() => {
             setRecipe(DEFAULT_RECIPE);
             setSpots([]);
+            setClones([]);
+            setCloneSource(null);
             setTool('none');
           }}
           className="ml-auto flex min-h-[40px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
@@ -476,7 +606,7 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
         </button>
       </div>
 
-      {tool === 'heal' && (
+      {(tool === 'heal' || tool === 'clone') && (
         <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2">
           <div className="flex items-center justify-between text-[11px] font-bold text-[var(--muted)]">
             <span>{isTr ? 'Fırça Boyutu' : 'Brush Size'}</span>
@@ -530,14 +660,33 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
         })}
       </div>
 
-      <button
-        type="button"
-        onClick={handleExportDeveloped}
-        className="morph-accent-btn flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl text-xs font-extrabold shadow-md"
-      >
-        <Download className="h-4 w-4" />
-        <span>{isTr ? 'Geliştirilmiş Fotoğrafı Kaydet' : 'Save Developed Photo'}</span>
-      </button>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <button
+          type="button"
+          onClick={handleExportDeveloped}
+          className="morph-accent-btn flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl text-xs font-extrabold shadow-md"
+        >
+          <Download className="h-4 w-4" />
+          <span>{isTr ? 'Geliştirilmiş Fotoğrafı Kaydet' : 'Save Developed Photo'}</span>
+        </button>
+        <button
+          type="button"
+          disabled={upscaling || !imgEl}
+          onClick={handleExportUpscaled2x}
+          className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-3 text-xs font-extrabold text-[var(--accent-text)] disabled:opacity-50"
+        >
+          <ZoomIn className="h-4 w-4" />
+          <span>
+            {upscaling
+              ? isTr
+                ? '2× Büyütülüyor...'
+                : 'Upscaling 2×...'
+              : isTr
+                ? '2× Büyüt & Keskinleştir (Maks 4096px)'
+                : '2× Upscale & Sharpen (Max 4096px)'}
+          </span>
+        </button>
+      </div>
     </div>
   );
 };

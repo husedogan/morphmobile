@@ -1,4 +1,4 @@
-# Morph Mobile — İsteğe Bağlı Kalan UI Maddeleri & AI Danışma Notu (`v1.4.9-beta.1`)
+# Morph Mobile — İsteğe Bağlı Kalan UI Maddeleri & AI Danışma Notu (`v1.4.9-beta.1` dönemi — tarihsel kayıt)
 
 **Tarih:** 2026-12-20  
 **Taban Commit:** `da74479` (`husedogan/morphmobile`, `main`)  

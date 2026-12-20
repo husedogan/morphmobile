@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Download,
   Edit3,
+  Eraser,
   FileText,
   Highlighter,
   LayoutGrid,
@@ -17,6 +18,7 @@ import {
   Loader2,
   Maximize2,
   Moon,
+  Move,
   PenTool,
   Save,
   ScrollText,
@@ -32,12 +34,17 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
+import {buildReaderDocKey, getPdfReaderState, savePdfReaderState} from '../engine/libraryDb';
 import {saveOrDownloadBlob} from '../engine/nativeBridge';
 import {ensurePdfWorker} from '../engine/pdfOps';
 
+const LazyPdfDirectEditModal = React.lazy(() =>
+  import('./PdfDirectEditModal').then((m) => ({default: m.PdfDirectEditModal}))
+);
+
 export type PdfReadingTheme = 'light' | 'sepia' | 'dark';
 export type PdfFlowMode = 'scroll' | 'single';
-export type PdfAnnotTool = 'highlight' | 'pen' | 'note' | 'redact';
+export type PdfAnnotTool = 'highlight' | 'pen' | 'note' | 'redact' | 'eraser' | 'move';
 
 export interface PdfAnnotStroke {
   id: string;
@@ -234,6 +241,8 @@ interface PageCanvasProps {
   penThickness: 'thin' | 'med' | 'bold';
   pageAnnotations: PdfAnnotationItem[];
   onAddAnnotation: (item: PdfAnnotationItem) => void;
+  onRemoveAnnotation?: (id: string) => void;
+  onMoveAnnotation?: (id: string, dx: number, dy: number) => void;
   onRequestNoteAt: (pageNum: number, x: number, y: number) => void;
   onTapPage: () => void;
   onDoubleTapPage: () => void;
@@ -258,6 +267,8 @@ const LazyPdfPage: React.FC<PageCanvasProps> = ({
   penThickness,
   pageAnnotations,
   onAddAnnotation,
+  onRemoveAnnotation,
+  onMoveAnnotation,
   onRequestNoteAt,
   onTapPage,
   onDoubleTapPage,
@@ -415,10 +426,44 @@ const LazyPdfPage: React.FC<PageCanvasProps> = ({
     };
   };
 
+  const dragMoveRef = useRef<{id: string; lastX: number; lastY: number} | null>(null);
+
+  const hitTestAnnotation = (pt: {x: number; y: number}): PdfAnnotationItem | null => {
+    for (let i = pageAnnotations.length - 1; i >= 0; i--) {
+      const it = pageAnnotations[i];
+      if (it.kind === 'redact') {
+        if (pt.x >= it.x - 0.015 && pt.x <= it.x + it.w + 0.015 && pt.y >= it.y - 0.015 && pt.y <= it.y + it.h + 0.015) {
+          return it;
+        }
+      } else if (it.kind === 'note') {
+        if (Math.hypot(pt.x - it.x, pt.y - it.y) <= 0.055) return it;
+      } else {
+        if (it.points.some((p) => Math.hypot(p.x - pt.x, p.y - pt.y) <= Math.max(0.03, it.widthNorm * 1.3))) {
+          return it;
+        }
+      }
+    }
+    return null;
+  };
+
   const handleOverlayPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!annotateMode) return;
     e.stopPropagation();
     const pt = getNormPos(e);
+    if (annotTool === 'eraser') {
+      const hit = hitTestAnnotation(pt);
+      if (hit) onRemoveAnnotation?.(hit.id);
+      return;
+    }
+    if (annotTool === 'move') {
+      const hit = hitTestAnnotation(pt);
+      if (hit) {
+        dragMoveRef.current = {id: hit.id, lastX: pt.x, lastY: pt.y};
+        drawingRef.current = true;
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
+      return;
+    }
     if (annotTool === 'note') {
       onRequestNoteAt(pageNum, pt.x, pt.y);
       return;
@@ -455,6 +500,15 @@ const LazyPdfPage: React.FC<PageCanvasProps> = ({
     if (!annotateMode || !drawingRef.current) return;
     e.stopPropagation();
     const pt = getNormPos(e);
+    if (annotTool === 'move' && dragMoveRef.current) {
+      const dx = pt.x - dragMoveRef.current.lastX;
+      const dy = pt.y - dragMoveRef.current.lastY;
+      if (Math.hypot(dx, dy) > 0.001) {
+        onMoveAnnotation?.(dragMoveRef.current.id, dx, dy);
+        dragMoveRef.current = {id: dragMoveRef.current.id, lastX: pt.x, lastY: pt.y};
+      }
+      return;
+    }
     if (annotTool === 'redact') {
       setDraftRedact((prev) => (prev ? {...prev, x1: pt.x, y1: pt.y} : null));
     } else {
@@ -470,6 +524,7 @@ const LazyPdfPage: React.FC<PageCanvasProps> = ({
   const finishDraw = () => {
     if (!drawingRef.current) return;
     drawingRef.current = false;
+    dragMoveRef.current = null;
     if (draftStroke && draftStroke.points.length > 0) {
       onAddAnnotation(draftStroke);
     }
@@ -678,6 +733,8 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
   const [noteDraft, setNoteDraft] = useState('');
   const [exportingPdf, setExportingPdf] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
+  const [showDirectEdit, setShowDirectEdit] = useState(false);
+  const [safeBurnRedact, setSafeBurnRedact] = useState(true);
 
   useLayoutEffect(() => {
     if (!pendingNote) return;
@@ -862,17 +919,39 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
     [totalPages, flowMode]
   );
 
-  // Jump to initialPage after pages mount
+  // Jump to initialPage (or restore PDF-08 saved reading position when initialPage === 1)
   useEffect(() => {
     if (!pdfDoc || totalPages <= 0 || initialJumpedRef.current) return;
     initialJumpedRef.current = true;
-    const target = Math.max(1, Math.min(totalPages, initialPage));
-    if (target > 1) {
+    const explicitTarget = Math.max(1, Math.min(totalPages, initialPage));
+    if (explicitTarget > 1) {
       requestAnimationFrame(() => {
-        jumpToPage(target, true);
+        jumpToPage(explicitTarget, true);
       });
+      return;
     }
-  }, [pdfDoc, totalPages, initialPage, jumpToPage]);
+    const docKey = buildReaderDocKey(fileName, file?.size ?? sourceBytesRef.current?.byteLength ?? 0, totalPages);
+    void getPdfReaderState(docKey).then((saved) => {
+      if (saved && saved.page > 1 && saved.page <= totalPages) {
+        requestAnimationFrame(() => {
+          jumpToPage(saved.page, true);
+        });
+      }
+    }).catch(() => {});
+  }, [pdfDoc, totalPages, initialPage, jumpToPage, fileName, file]);
+
+  // Persist PDF-08 reading position (debounced)
+  useEffect(() => {
+    if (!pdfDoc || totalPages <= 0) return;
+    const docKey = buildReaderDocKey(fileName, file?.size ?? sourceBytesRef.current?.byteLength ?? 0, totalPages);
+    const timer = window.setTimeout(() => {
+      void savePdfReaderState(docKey, {
+        page: currentPage,
+        zoom,
+      }).catch(() => {});
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [pdfDoc, totalPages, currentPage, zoom, fileName, file]);
 
   // Lazy load thumbnail grid when Grid Drawer opens
   const thumbsLoadedDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
@@ -1001,6 +1080,8 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
     }
     return map;
   }, [annotations]);
+
+  const hasRedactions = useMemo(() => annotations.some((a) => a.kind === 'redact'), [annotations]);
 
   const activeMatch = searchMatches[activeMatchIdx] ?? null;
 
@@ -1139,8 +1220,46 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
         );
       }
 
-      const outBytes = await outDoc.save();
-      const outBlob = new Blob([new Uint8Array(outBytes)], {type: 'application/pdf'});
+      let finalBytes = new Uint8Array(await outDoc.save());
+
+      // PDF-02: True text-layer-removing redaction burn ONLY on pages containing redaction boxes
+      if (safeBurnRedact && hasRedactions && pdfDoc) {
+        const boxesByPage: Record<number, Array<{x: number; y: number; w: number; h: number}>> = {};
+        for (const a of annotations) {
+          if (a.kind === 'redact') {
+            (boxesByPage[a.pageNum] ??= []).push({x: a.x, y: a.y, w: a.w, h: a.h});
+          }
+        }
+        if (Object.keys(boxesByPage).length > 0) {
+          const {burnRedactionsSafely} = await import('../engine/pdfPostProcess');
+          finalBytes = new Uint8Array(
+            await burnRedactionsSafely(finalBytes, boxesByPage, {
+              renderPageToPng: async (pageNum: number) => {
+                const pg = await pdfDoc.getPage(pageNum);
+                const vp1 = pg.getViewport({scale: 1});
+                const renderScale = Math.min(2.2, 1600 / Math.max(1, vp1.width));
+                const vp = pg.getViewport({scale: renderScale});
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(vp.width));
+                canvas.height = Math.max(1, Math.round(vp.height));
+                const ctx = canvas.getContext('2d');
+                if (!ctx) throw new Error('Canvas context unavailable');
+                ctx.fillStyle = '#FFFFFF';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                await pg.render({canvasContext: ctx, viewport: vp, canvas}).promise;
+                const pageItems = annotationsByPage.get(pageNum) ?? [];
+                drawAnnotationsOnContext(ctx, canvas.width, canvas.height, pageItems, null, null);
+                pg.cleanup();
+                const dataUrl = canvas.toDataURL('image/png');
+                const resp = await fetch(dataUrl);
+                return new Uint8Array(await resp.arrayBuffer());
+              },
+            })
+          );
+        }
+      }
+
+      const outBlob = new Blob([finalBytes], {type: 'application/pdf'});
       const base = fileName.replace(/\.pdf$/i, '') || 'document';
       const outName = `${base}_notlu.pdf`;
 
@@ -1421,7 +1540,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
         {/* Collapsible Search Row */}
         {searchOpen && (
           <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--line)] bg-[var(--surface)]/98 px-3 py-2 backdrop-blur-md">
-            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 transition-colors focus-within:border-[var(--accent)]">
               <Search className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
               <input
                 ref={searchInputRef}
@@ -1519,6 +1638,27 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
               penThickness={penThickness}
               pageAnnotations={annotationsByPage.get(pageNum) ?? []}
               onAddAnnotation={(item) => setAnnotations((prev) => [...prev, item])}
+              onRemoveAnnotation={(id) => setAnnotations((prev) => prev.filter((a) => a.id !== id))}
+              onMoveAnnotation={(id, dx, dy) =>
+                setAnnotations((prev) =>
+                  prev.map((a) => {
+                    if (a.id !== id) return a;
+                    if (a.kind === 'redact') {
+                      return {...a, x: Math.max(0, Math.min(1 - a.w, a.x + dx)), y: Math.max(0, Math.min(1 - a.h, a.y + dy))};
+                    }
+                    if (a.kind === 'note') {
+                      return {...a, x: Math.max(0, Math.min(1, a.x + dx)), y: Math.max(0, Math.min(1, a.y + dy))};
+                    }
+                    return {
+                      ...a,
+                      points: a.points.map((p) => ({
+                        x: Math.max(0, Math.min(1, p.x + dx)),
+                        y: Math.max(0, Math.min(1, p.y + dy)),
+                      })),
+                    };
+                  })
+                )
+              }
               onRequestNoteAt={(pNum, x, y) => {
                 setPendingNote({pageNum: pNum, x, y});
                 setNoteDraft('');
@@ -1735,13 +1875,58 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                   </div>
                 )}
                 {annotTool === 'redact' && (
-                  <span className="text-[11px] font-semibold text-[var(--muted)]">
-                    {isTr ? 'Kapatmak için parmakla sürükle' : 'Drag over text to redact'}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSafeBurnRedact((v) => !v)}
+                    className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-[10px] font-bold whitespace-nowrap transition-colors ${
+                      safeBurnRedact
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <ShieldAlert className="h-3 w-3 shrink-0" />
+                    <span>{isTr ? (safeBurnRedact ? 'Güvenli Yak: Açık' : 'Yalnızca Ört') : (safeBurnRedact ? 'Safe Burn: On' : 'Visual Only')}</span>
+                  </button>
                 )}
               </div>
 
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowDirectEdit(true)}
+                  aria-label={isTr ? 'PDF metnini düzenle' : 'Direct PDF text edit'}
+                  title={isTr ? 'Doğrudan PDF Metin/Şekil Düzenle' : 'Direct PDF Text/Shape Editor'}
+                  className="flex h-9 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--ink)] whitespace-nowrap"
+                >
+                  <Edit3 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                  <span>{isTr ? 'Metin' : 'Text'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectAnnotTool(annotTool === 'move' ? 'highlight' : 'move')}
+                  aria-label={isTr ? 'İşaretlemeyi taşı' : 'Move annotation'}
+                  title={isTr ? 'İşaretlemeyi taşı' : 'Move annotation'}
+                  className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
+                    annotTool === 'move'
+                      ? 'morph-accent-btn border-transparent'
+                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
+                  }`}
+                >
+                  <Move className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectAnnotTool(annotTool === 'eraser' ? 'highlight' : 'eraser')}
+                  aria-label={isTr ? 'Tekil silgi' : 'Item eraser'}
+                  title={isTr ? 'Tekil silgi' : 'Item eraser'}
+                  className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
+                    annotTool === 'eraser'
+                      ? 'morph-accent-btn border-transparent'
+                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)]'
+                  }`}
+                >
+                  <Eraser className="h-4 w-4" />
+                </button>
                 <button
                   type="button"
                   disabled={annotations.length === 0}
@@ -2008,6 +2193,30 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* PDF-11 Direct Text/Shape/Stamp/Page Editor Modal (lazy) */}
+      {showDirectEdit && pdfDoc && sourceBytesRef.current && (
+        <React.Suspense fallback={null}>
+          <LazyPdfDirectEditModal
+            pdfDoc={pdfDoc}
+            sourceBytes={sourceBytesRef.current}
+            fileName={fileName}
+            initialPage={currentPage}
+            totalPages={totalPages}
+            lang={lang}
+            onClose={() => setShowDirectEdit(false)}
+            onSavedPdf={(blob: Blob, outName: string) => {
+              if (onExportAnnotatedPdf) {
+                onExportAnnotatedPdf(blob, outName);
+              } else {
+                void saveOrDownloadBlob(blob, outName);
+              }
+              setSavedToast(isTr ? 'Düzenlenen PDF kaydedildi' : 'Edited PDF saved');
+              window.setTimeout(() => setSavedToast(null), 2400);
+            }}
+          />
+        </React.Suspense>
       )}
     </div>
   );

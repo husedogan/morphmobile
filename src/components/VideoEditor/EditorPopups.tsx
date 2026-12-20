@@ -34,6 +34,7 @@ import {
   isClipPipOverlay,
 } from '../../engine/videoTimelineEngine';
 import {formatBytes} from '../../data/models';
+import {checkExportMemoryRisk} from '../../engine/deviceGuard';
 
 export const VIDEO_TRANSITION_OPTIONS: Array<{
   id: ClipTransitionType;
@@ -806,6 +807,7 @@ interface ExportConfirmPopupProps {
   isPreparingExport: boolean;
   onClose: () => void;
   onOpenSettings: () => void;
+  onCapTo1080p?: () => void;
   onConfirmExport: () => void;
 }
 
@@ -823,6 +825,7 @@ export const ExportConfirmPopup: React.FC<ExportConfirmPopupProps> = ({
   isPreparingExport,
   onClose,
   onOpenSettings,
+  onCapTo1080p,
   onConfirmExport,
 }) => {
   if (!open || typeof document === 'undefined') return null;
@@ -834,6 +837,12 @@ export const ExportConfirmPopup: React.FC<ExportConfirmPopupProps> = ({
   const wmActive = Boolean(project.watermark && project.watermark.mode !== 'none');
   const extAudioCount = project.audioClips.filter((a) => a.kind !== 'original' && !a.muted).length;
   const textCount = project.textClips.filter((t) => t.text.trim().length > 0).length;
+  const memRisk = checkExportMemoryRisk({
+    width: targetWidth,
+    height: targetHeight,
+    durationSec: totalTimelineDur,
+    isWasm: true,
+  });
 
   return createPortal(
     <div
@@ -946,6 +955,29 @@ export const ExportConfirmPopup: React.FC<ExportConfirmPopupProps> = ({
               </>
             )}
           </div>
+
+          {memRisk.risk !== 'none' && (
+            <div
+              className={`rounded-xl border p-2.5 text-[11px] ${
+                memRisk.risk === 'high'
+                  ? 'border-rose-500/40 bg-rose-500/12 text-rose-200'
+                  : 'border-amber-500/40 bg-amber-500/12 text-amber-200'
+              }`}
+            >
+              <p className="font-bold">
+                {isTr ? memRisk.messageTr : memRisk.messageEn}
+              </p>
+              {onCapTo1080p && Math.min(targetWidth, targetHeight) > 1080 && (
+                <button
+                  type="button"
+                  onClick={onCapTo1080p}
+                  className="mt-1.5 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-white/20"
+                >
+                  {tr('1080p Güvenli Moduna Al', 'Cap to Safe 1080p')}
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="flex items-center gap-2 pt-1">
             <button

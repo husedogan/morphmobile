@@ -173,6 +173,13 @@ export const FileActionsModal: React.FC<FileActionsModalProps> = ({
   const [compareInput, setCompareInput] = useState('');
   const [localFiles, setLocalFiles] = useState<PickedFile[]>(files);
   const [deduping, setDeduping] = useState(false);
+  const [privacyReport, setPrivacyReport] = useState<{
+    riskLevel: 'clean' | 'medium' | 'high';
+    findings: Array<{labelTr: string; labelEn: string; detail: string; severity: 'high' | 'medium' | 'low'}>;
+  } | null>(null);
+  const [scanningPrivacy, setScanningPrivacy] = useState(false);
+  const [lockPass, setLockPass] = useState('');
+  const [packingLock, setPackingLock] = useState(false);
 
   useEffect(() => {
     setLocalFiles(files);
@@ -191,8 +198,10 @@ export const FileActionsModal: React.FC<FileActionsModalProps> = ({
     if (!open || !activeFile) {
       setInfo(null);
       setExtraHashes(null);
+      setPrivacyReport(null);
       return;
     }
+    setPrivacyReport(null);
     let alive = true;
     setLoadingInfo(true);
     setExtraHashes(null);
@@ -781,6 +790,113 @@ export const FileActionsModal: React.FC<FileActionsModalProps> = ({
                       <Code2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                       <span>{t('CopyDataUrl', lang)}</span>
                     </button>
+                  </div>
+
+                  {/* N-03: Privacy Pre-Scan (GPS / EXIF / Author / Comments) */}
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[var(--ink)]">
+                        {isTr ? 'Gizlilik Ön Taraması (GPS / Yazar / Üstveri)' : 'Privacy Pre-Scan (GPS / Author / Meta)'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={scanningPrivacy || !activeFile}
+                        onClick={async () => {
+                          if (!activeFile) return;
+                          setScanningPrivacy(true);
+                          try {
+                            const {scanPrivacyMetadata} = await import('../engine/docOfficeExtras');
+                            const bytes = new Uint8Array(await activeFile.file.arrayBuffer());
+                            const rep = await scanPrivacyMetadata(bytes, activeFile.name);
+                            setPrivacyReport({riskLevel: rep.riskLevel, findings: rep.findings});
+                          } finally {
+                            setScanningPrivacy(false);
+                          }
+                        }}
+                        className="rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1 text-[10px] font-bold text-[var(--ink)]"
+                      >
+                        {scanningPrivacy ? (isTr ? 'Taranıyor...' : 'Scanning...') : isTr ? 'Tara' : 'Scan'}
+                      </button>
+                    </div>
+                    {privacyReport && (
+                      <div className="space-y-1 text-[11px]">
+                        {privacyReport.findings.length === 0 ? (
+                          <p className="font-semibold text-emerald-600 dark:text-emerald-400">
+                            {isTr ? 'Temiz: hassas üstveri tespit edilmedi.' : 'Clean: no sensitive metadata detected.'}
+                          </p>
+                        ) : (
+                          privacyReport.findings.map((f, idx) => (
+                            <div
+                              key={idx}
+                              className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] text-[var(--ink)]"
+                            >
+                              <span className="font-bold">{isTr ? f.labelTr : f.labelEn}: </span>
+                              <span className="text-[var(--muted)]">{f.detail}</span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* N-05: Multi-File Encrypted .morphlock Capsule (AES-256-GCM) */}
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2">
+                    <p className="text-[11px] font-bold text-[var(--ink)]">
+                      {isTr
+                        ? `Şifreli .morphlock Kapsül (${localFiles.length} dosya · AES-256-GCM)`
+                        : `Encrypted .morphlock Capsule (${localFiles.length} file(s) · AES-256-GCM)`}
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="password"
+                        value={lockPass}
+                        onChange={(e) => setLockPass(e.target.value)}
+                        placeholder={isTr ? 'Kapsül parolası...' : 'Capsule password...'}
+                        className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 text-xs text-[var(--ink)]"
+                      />
+                      <button
+                        type="button"
+                        disabled={packingLock || lockPass.length < 4 || localFiles.length === 0}
+                        onClick={async () => {
+                          setPackingLock(true);
+                          try {
+                            const {packMultiFileMorphLock, estimatePasswordStrength} = await import(
+                              '../engine/docOfficeExtras'
+                            );
+                            const strength = estimatePasswordStrength(lockPass);
+                            const entries = await Promise.all(
+                              localFiles.map(async (f) => ({
+                                name: f.name,
+                                bytes: new Uint8Array(await f.file.arrayBuffer()),
+                              }))
+                            );
+                            const locked = await packMultiFileMorphLock(entries, lockPass);
+                            const ab = locked.buffer.slice(
+                              locked.byteOffset,
+                              locked.byteOffset + locked.byteLength
+                            ) as ArrayBuffer;
+                            const {saveOrDownloadBlob} = await import('../engine/nativeBridge');
+                            await saveOrDownloadBlob(
+                              new Blob([ab], {type: 'application/octet-stream'}),
+                              `morph-vault-${Date.now()}.morphlock`
+                            );
+                            setLockPass('');
+                            onShowToast(
+                              isTr
+                                ? `.morphlock kapsülü oluşturuldu (Parola: ${strength.labelTr}).`
+                                : `.morphlock capsule created (Strength: ${strength.labelEn}).`
+                            );
+                          } catch {
+                            onShowToast(isTr ? 'Şifreli kapsül oluşturulamadı.' : 'Failed to create encrypted capsule.');
+                          } finally {
+                            setPackingLock(false);
+                          }
+                        }}
+                        className="morph-accent-btn h-8 shrink-0 rounded-lg px-2.5 text-[11px] font-bold disabled:opacity-40"
+                      >
+                        {packingLock ? '...' : isTr ? 'Paketle' : 'Pack'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

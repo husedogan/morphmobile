@@ -2492,6 +2492,24 @@ async function startServer() {
       if (!res.writableEnded) abort.abort();
     });
 
+    const FORBIDDEN_RANGE_HEADERS = new Set([
+      'host',
+      'cookie',
+      'authorization',
+      'proxy-authorization',
+      'x-forwarded-for',
+      'x-real-ip',
+      'connection',
+      'transfer-encoding',
+      'te',
+    ]);
+    for (const rawKey of Object.keys(extraHeaders)) {
+      if (FORBIDDEN_RANGE_HEADERS.has(rawKey.trim().toLowerCase())) {
+        res.status(400).json({detail: `Forbidden header: ${rawKey}`});
+        return;
+      }
+    }
+
     const cleanHdrVal = (v: unknown, max = 1024) =>
       typeof v === 'string' ? v.replace(/[\r\n\0]+/g, ' ').trim().slice(0, max) : '';
     const safeForwardHeaders: Record<string, string> = {
@@ -2501,10 +2519,10 @@ async function startServer() {
     };
     const safeRef = cleanHdrVal(extraHeaders.Referer || extraHeaders.referer, 2048);
     const safeOrig = cleanHdrVal(extraHeaders.Origin || extraHeaders.origin, 512);
-    const safeCk = cleanHdrVal(extraHeaders.Cookie || extraHeaders.cookie, 4096);
+    const safeLang = cleanHdrVal(extraHeaders['Accept-Language'] || extraHeaders['accept-language'], 128);
     if (safeRef && /^https?:\/\//i.test(safeRef)) safeForwardHeaders.Referer = safeRef;
     if (safeOrig && /^https?:\/\//i.test(safeOrig)) safeForwardHeaders.Origin = safeOrig;
-    if (safeCk) safeForwardHeaders.Cookie = safeCk;
+    if (safeLang) safeForwardHeaders['Accept-Language'] = safeLang;
 
     try {
       const upstream = await safeFetch(parsed.toString(), {

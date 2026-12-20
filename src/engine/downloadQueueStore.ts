@@ -10,6 +10,7 @@ import {
 import {MorphEnginesNative} from './morphEnginesBridge';
 import {isNativeApp} from './nativeBridge';
 import {checkQueueChargeWifiSchedule} from './linkDownloader';
+import {isWithinScheduleWindow} from './urlBatchGenerator';
 
 export interface QueueItemLiveProgress {
   percent: number;
@@ -28,6 +29,7 @@ export interface PersistentQueueItem extends DownloadQueueItem {
   thumbnail?: string;
   durationSec?: number;
   skippedDuplicate?: boolean;
+  mirrorUrls?: string[];
 }
 
 export interface DownloadQueueSnapshot {
@@ -367,6 +369,16 @@ export async function startPersistentQueue(options: {
     updateState({scheduleNotice: schedule.reason || null});
     return;
   }
+  if (!isWithinScheduleWindow(options.prefs?.dlScheduleStart, options.prefs?.dlScheduleEnd)) {
+    const win = `${options.prefs?.dlScheduleStart}–${options.prefs?.dlScheduleEnd}`;
+    updateState({
+      scheduleNotice:
+        lang === 'tr'
+          ? `Zaman penceresi dışında (${win}). İndirme pencere açılınca başlayabilir.`
+          : `Outside schedule window (${win}). Downloads are restricted to the scheduled hours.`,
+    });
+    return;
+  }
 
   const targets = state.items.filter((q) => q.selected && q.status !== 'done');
   if (targets.length === 0) return;
@@ -451,9 +463,25 @@ export async function startPersistentQueue(options: {
       );
 
       try {
-        await options.runner(item, (patch) => {
-          updateQueueItemProgress(item.id, patch);
-        });
+        const candidates = [item.url, ...(item.mirrorUrls ?? []).filter((m) => m && m !== item.url)];
+        let lastErr: unknown = null;
+        let succeeded = false;
+        for (const candidateUrl of candidates) {
+          if (stoppedFlag) break;
+          try {
+            const runItem = candidateUrl === item.url ? item : {...item, url: candidateUrl};
+            await options.runner(runItem, (patch) => {
+              updateQueueItemProgress(item.id, patch);
+            });
+            succeeded = true;
+            break;
+          } catch (err) {
+            lastErr = err;
+            const msg = err instanceof Error ? err.message : '';
+            if (stoppedFlag || msg === 'Cancelled') break;
+          }
+        }
+        if (!succeeded) throw lastErr ?? new Error('Failed');
         updateState(
           {
             items: state.items.map((q) =>

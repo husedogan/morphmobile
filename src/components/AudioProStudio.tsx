@@ -53,6 +53,7 @@ import {
   stripSilenceFromBuffer,
   trimAudioBuffer,
 } from '../engine/audioProOps';
+import {computeSpectrumBands, detectAudioClipping} from '../engine/audioExtras';
 
 export type AudioStudioTab = 'waveform' | 'eq' | 'silence' | 'mix' | 'id3';
 
@@ -194,6 +195,25 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
   const [pitchSemitones, setPitchSemitones] = useState(0);
   const [tempoRate, setTempoRate] = useState(1);
   const measuredLufs = useMemo(() => (buffer ? estimateIntegratedLufs(buffer) : null), [buffer]);
+  // [N-07] Clipping health report & 24-band Hann-windowed spectrum preview
+  const audioHealth = useMemo(() => {
+    if (!buffer || buffer.numberOfChannels === 0) return null;
+    try {
+      return detectAudioClipping(buffer.getChannelData(0), buffer.sampleRate);
+    } catch {
+      return null;
+    }
+  }, [buffer]);
+  const spectrumBands = useMemo(() => {
+    if (!buffer || buffer.numberOfChannels === 0) return [] as number[];
+    try {
+      const ch = buffer.getChannelData(0);
+      const center = Math.min(Math.max(0, Math.floor(ch.length / 2) - 128), Math.max(0, ch.length - 256));
+      return computeSpectrumBands(ch.subarray(center, center + 256), 24);
+    } catch {
+      return [] as number[];
+    }
+  }, [buffer]);
 
   // Microphone Recording
   const [recording, setRecording] = useState(false);
@@ -1752,6 +1772,48 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
                     ref={vuCanvasRef}
                     className="h-8 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)]"
                   />
+                  {/* [N-07] Audio Clipping Health & 24-Band Spectrum Strip */}
+                  {audioHealth && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-[10.5px]">
+                      <div className="font-mono-num flex flex-wrap items-center gap-2 text-[var(--muted)]">
+                        <span>
+                          Peak: <strong className={audioHealth.hasClipping ? 'text-rose-400' : 'text-[var(--ink)]'}>{audioHealth.peakDbfs} dBFS</strong>
+                        </span>
+                        <span>
+                          RMS: <strong className="text-[var(--ink)]">{audioHealth.rmsDbfs} dBFS</strong>
+                        </span>
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                            audioHealth.hasClipping
+                              ? 'bg-rose-500/18 text-rose-300'
+                              : 'bg-emerald-500/15 text-emerald-300'
+                          }`}
+                        >
+                          {audioHealth.hasClipping
+                            ? isTr
+                              ? `Kırpılma (${audioHealth.clippingEvents.length})`
+                              : `Clipping (${audioHealth.clippingEvents.length})`
+                            : isTr
+                              ? 'Temiz Tepe'
+                              : 'Clean Peak'}
+                        </span>
+                      </div>
+                      {spectrumBands.length > 0 && (
+                        <div
+                          aria-label={isTr ? 'Spektrum Bandı' : 'Spectrum Bands'}
+                          className="flex h-5 items-end gap-[2px]"
+                        >
+                          {spectrumBands.map((mag, idx) => (
+                            <span
+                              key={idx}
+                              style={{height: `${Math.max(15, Math.round(mag * 100))}%`}}
+                              className="w-1 rounded-t-xs bg-[var(--accent)]/80"
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button

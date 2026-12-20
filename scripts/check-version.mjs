@@ -27,6 +27,11 @@ const checks = [
     hint: `fallback MORPH_AGENT_VERSION '${version}'`,
   },
   {
+    file: 'src/engine/videoTimelineEngine.ts',
+    ok: read('src/engine/videoTimelineEngine.ts').includes(`morphVersion: '${version}'`),
+    hint: `OTIO morphVersion '${version}'`,
+  },
+  {
     file: 'README.md',
     ok: read('README.md').includes(version),
     hint: `version ${version} badge/notes`,
