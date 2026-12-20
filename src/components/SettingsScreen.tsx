@@ -406,7 +406,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [clearingLibrary, setClearingLibrary] = useState(false);
   const [confirmingBucketId, setConfirmingBucketId] = useState<string | null>(null);
   const [clearingBucketId, setClearingBucketId] = useState<string | null>(null);
-  const [confirmingResetSettings, setConfirmingResetSettings] = useState(false);
+  const [expandedBackupAction, setExpandedBackupAction] = useState<'export' | 'import' | 'reset' | null>(null);
   const [storageEstimate, setStorageEstimate] = useState<{usage: number; quota: number} | null>(null);
 
   useEffect(() => {
@@ -8650,73 +8650,124 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               className="hidden"
             />
 
-            <div className="flex items-center justify-between gap-2.5">
-              <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
-                  <Archive className="h-4 w-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-[14px] sm:text-base font-bold leading-tight text-[var(--ink)] whitespace-nowrap break-normal">
-                    {lang === 'tr' ? 'Ayarlar & Tarifler Yedeği' : 'Settings & Recipes Backup'}
-                  </h2>
-                  <p className="mt-0.5 text-xs leading-snug text-[var(--muted)] break-normal">
-                    {lang === 'tr'
-                      ? 'Tema, düzen, otomasyon tarifleri ve klasör kurallarını tek JSON dosyasıyla yedekle veya yükle.'
-                      : 'Export or restore theme, layout, automation recipes, and folder rules in a single JSON file.'}
-                  </p>
-                </div>
+            <div className="flex items-start gap-2.5 sm:gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
+                <Archive className="h-4 w-4" />
               </div>
-
-              <div
-                role="group"
-                aria-label={lang === 'tr' ? 'Yedeği indir, yükle veya sıfırla' : 'Export, restore or reset settings'}
-                className="inline-flex shrink-0 items-center overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--inset)] divide-x divide-[var(--line)]"
-              >
-                <button
-                  type="button"
-                  onClick={() => void handleExportSettingsBackup()}
-                  title={lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
-                  aria-label={lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
-                  className="flex h-9 w-9 items-center justify-center text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] active:scale-95"
-                >
-                  <Download className="h-4 w-4 shrink-0" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => backupFileInputRef.current?.click()}
-                  title={lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
-                  aria-label={lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
-                  className="flex h-9 w-9 items-center justify-center text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] active:scale-95"
-                >
-                  <Upload className="h-4 w-4 shrink-0" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmingResetSettings((v) => !v)}
-                  aria-expanded={confirmingResetSettings}
-                  title={lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
-                  aria-label={lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
-                  className="flex h-9 w-9 items-center justify-center text-[var(--danger)] transition-colors hover:bg-rose-500/10 active:scale-95"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                </button>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-[14px] sm:text-base font-bold leading-tight text-[var(--ink)] break-normal">
+                  {lang === 'tr' ? 'Ayarlar & Tarifler Yedeği' : 'Settings & Recipes Backup'}
+                </h2>
+                <p className="mt-0.5 text-xs leading-snug text-[var(--muted)] break-normal">
+                  {lang === 'tr'
+                    ? 'Tema, düzen, otomasyon tarifleri ve klasör kurallarını tek JSON dosyasıyla yedekle veya yükle.'
+                    : 'Export or restore theme, layout, automation recipes, and folder rules in a single JSON file.'}
+                </p>
               </div>
             </div>
 
-            {confirmingResetSettings && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--danger)]/45 bg-[var(--danger)]/10 px-3.5 py-2.5">
-                <span className="text-xs font-semibold leading-snug text-[var(--ink)]">
+            <div
+              role="group"
+              aria-label={lang === 'tr' ? 'Yedeği indir, yükle veya sıfırla' : 'Export, restore or reset settings'}
+              className="mt-3 flex w-full items-center overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--inset)] divide-x divide-[var(--line)]"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (expandedBackupAction === 'export') {
+                    setExpandedBackupAction(null);
+                    void handleExportSettingsBackup();
+                  } else {
+                    setExpandedBackupAction('export');
+                  }
+                }}
+                aria-expanded={expandedBackupAction === 'export'}
+                title={lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
+                aria-label={lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
+                className={`flex h-9 items-center justify-center text-[var(--accent-text)] transition-all duration-200 hover:bg-[var(--accent-soft)] active:scale-[0.99] ${
+                  expandedBackupAction === 'export'
+                    ? 'flex-1 gap-1.5 bg-[var(--accent-soft)] px-3'
+                    : expandedBackupAction
+                      ? 'w-11 shrink-0'
+                      : 'flex-1'
+                }`}
+              >
+                <Download className="h-4 w-4 shrink-0" />
+                {expandedBackupAction === 'export' && (
+                  <span className="whitespace-nowrap text-xs font-bold">
+                    {lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (expandedBackupAction === 'import') {
+                    setExpandedBackupAction(null);
+                    backupFileInputRef.current?.click();
+                  } else {
+                    setExpandedBackupAction('import');
+                  }
+                }}
+                aria-expanded={expandedBackupAction === 'import'}
+                title={lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
+                aria-label={lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
+                className={`flex h-9 items-center justify-center text-[var(--accent-text)] transition-all duration-200 hover:bg-[var(--accent-soft)] active:scale-[0.99] ${
+                  expandedBackupAction === 'import'
+                    ? 'flex-1 gap-1.5 bg-[var(--accent-soft)] px-3'
+                    : expandedBackupAction
+                      ? 'w-11 shrink-0'
+                      : 'flex-1'
+                }`}
+              >
+                <Upload className="h-4 w-4 shrink-0" />
+                {expandedBackupAction === 'import' && (
+                  <span className="whitespace-nowrap text-xs font-bold">
+                    {lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedBackupAction((prev) => (prev === 'reset' ? null : 'reset'))
+                }
+                aria-expanded={expandedBackupAction === 'reset'}
+                title={lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
+                aria-label={lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
+                className={`flex h-9 items-center justify-center text-[var(--danger)] transition-all duration-200 hover:bg-rose-500/10 active:scale-[0.99] ${
+                  expandedBackupAction === 'reset'
+                    ? 'flex-1 gap-1.5 bg-rose-500/15 px-3'
+                    : expandedBackupAction
+                      ? 'w-11 shrink-0'
+                      : 'flex-1'
+                }`}
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                {expandedBackupAction === 'reset' && (
+                  <span className="whitespace-nowrap text-xs font-bold">
+                    {lang === 'tr' ? 'Ayarları Sıfırla' : 'Reset Settings'}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {expandedBackupAction === 'reset' && (
+              <div className="mt-2.5 flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--danger)]/45 bg-[var(--danger)]/10 px-3.5 py-2.5">
+                <span className="min-w-0 flex-1 text-xs font-semibold leading-snug text-[var(--ink)]">
                   {lang === 'tr'
-                    ? 'Tüm uygulama ayarları varsayılan değerlere sıfırlansın mı? (Kitaplık dosyalarınız ve video projeleriniz silinmez.)'
-                    : 'Reset all app settings to defaults? (Your library files and video projects will not be deleted.)'}
+                    ? 'Tüm uygulama ayarları varsayılan değerlere sıfırlansın mı? (Kitaplık ve projeler silinmez.)'
+                    : 'Reset all app settings to defaults? (Library files and projects are kept.)'}
                 </span>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setConfirmingResetSettings(false)}
-                    className="min-h-[36px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)]"
+                    onClick={() => setExpandedBackupAction(null)}
+                    title={t('Cancel', lang)}
+                    aria-label={t('Cancel', lang)}
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:bg-[var(--inset)] active:scale-95"
                   >
-                    {t('Cancel', lang)}
+                    <X className="h-4 w-4 shrink-0" />
                   </button>
                   <button
                     type="button"
@@ -8726,16 +8777,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         lang: prev.lang,
                         devCloudEasterEggEnabled: prev.devCloudEasterEggEnabled,
                       }));
-                      setConfirmingResetSettings(false);
+                      setExpandedBackupAction(null);
                       onShowToast?.(
                         lang === 'tr'
                           ? 'Ayarlar varsayılanlara sıfırlandı.'
                           : 'Settings reset to defaults.'
                       );
                     }}
-                    className="min-h-[36px] rounded-lg border border-[var(--danger-btn,var(--danger))] bg-[var(--danger-btn,var(--danger))] px-3 text-xs font-bold text-[var(--danger-ink,#ffffff)]"
+                    title={lang === 'tr' ? 'Evet, Sıfırla' : 'Confirm Reset'}
+                    aria-label={lang === 'tr' ? 'Evet, Sıfırla' : 'Confirm Reset'}
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--danger-btn,var(--danger))] bg-[var(--danger-btn,var(--danger))] text-[var(--danger-ink,#ffffff)] transition-opacity hover:opacity-90 active:scale-95"
                   >
-                    {lang === 'tr' ? 'Evet, Sıfırla' : 'Reset'}
+                    <Check className="h-4 w-4 shrink-0" />
                   </button>
                 </div>
               </div>

@@ -206,6 +206,29 @@ export default defineConfig(() => {
       format: 'es' as const,
     },
     optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        '@capacitor/core',
+        '@capacitor/filesystem',
+        '@capacitor/share',
+        'jszip',
+        'pdf-lib',
+        'pdfjs-dist',
+        '@cantoo/pdf-lib',
+        '@pdf-lib/fontkit',
+        'heic2any',
+        'jsqr',
+        'qrcode',
+        'tesseract.js',
+        'node-forge',
+        'node-unrar-js',
+        '7z-wasm',
+      ],
       exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
     },
     build: {
@@ -224,6 +247,7 @@ export default defineConfig(() => {
       },
     },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
       },
