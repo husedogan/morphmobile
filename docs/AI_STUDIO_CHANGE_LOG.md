@@ -1,7 +1,7 @@
-# Morph Mobile — AI Studio Değişiklik ve Handoff Kaydı (`1.4.9-beta.1` dönemi — tarihsel kayıt + `1.4.9-beta.2`)
+# Morph Mobile — AI Studio Değişiklik ve Handoff Kaydı (`1.4.9-beta.1`–`1.4.9-beta.4`)
 
 **Son Güncelleme:** 2026-12-20  
-**Doğrulanan Durum:** `npm run lint` (0 hata) · `npm run qa:gate` (**109/109 geçti**) · `npm run build` (✓) · `dist/index.html` fontkit/node-forge/unrar/7z preload (**0**)
+**Doğrulanan Durum:** `npm run lint` (0 hata) · `npm run qa:gate` (**113/113 geçti**) · `npm run check:version` (`v1.4.9-beta.4`) · `npm run check:i18n` (**607/607**) · `npm run build` (✓) · `dist/index.html` fontkit/node-forge/unrar/7z preload (**0**)
 
 Bu dosya; sonraki oturumların veya başka araçların (Antigravity vb.) **neyin yapıldığını, neyin bilinçli olarak yapılmadığını ve her değişikliğin nasıl geri alınacağını** tek bakışta görmesi için tutulur.
 
@@ -117,7 +117,16 @@ Bu dosya; sonraki oturumların veya başka araçların (Antigravity vb.) **neyin
     - `src/components/DesignStudioModal.tsx` (4 sütun → `MorphTabBar`)
     - `src/components/MediaConvertersDrawer.tsx` (4 sütun → `MorphTabBar`)
     - `src/components/LibrarySmartDrawer.tsx` (3 sütun → `MorphTabBar`, çöp sayacı `badge` ile)
-  - *Antigravity İçin Açık Tasarım Notu:* Kullanıcı `src/components/SystemGuideFaqPanel.tsx` (**Uygulama Rehberi & Sık Sorulan Sorular**) kartının mevcut görsel tasarımını, iç içe ağır kart yapısını ve uzun teknik madde listesini beğenmedi; Antigravity bu bileşeni daha şık, kompakt, okunaklı ve sade bir tasarımla baştan ele almalı.
+  - *Antigravity İçin Açık Tasarım Notu:* Kullanıcı `src/components/SystemGuideFaqPanel.tsx` (**Uygulama Rehberi & Sık Sorulan Sorular**) kartının mevcut görsel tasarımını, iç içe ağır kart yapısını ve uzun teknik madde listesini beğenmedi; Antigravity bu bileşeni daha şık, kompakt, okunaklı ve sade bir tasarımla baştan ele almalı. *(Antigravity tarafından `beta.2`/`beta.3` döngüsünde yenilendi.)*
+
+### M. Ayarlar UX İyileştirmeleri, Uygulama İçi Onaylar & Kilit Dosyası Senkronu (`1.4.9-beta.4`)
+- **Değişenler:**
+  - `src/components/SettingsScreen.tsx`:
+    - *İndirme Hız Limiti:* Alt satıra taşan 5 ayrı buton (`Sınırsız`, `512 KB/s`, `1 MB/s`, `2 MB/s`, `5 MB/s`) tek satırlık tam genişlikli bölmeli çubuğa (`role="radiogroup"`) dönüştürüldü.
+    - *Yerel AI Modelleri Konumu:* `LocalAiModelsPanel` kartı `Ayarlar → Sistem` sekmesinden `Ayarlar → Stüdyo` sekmesine (`data-setting-id="studio-local-ai"`) taşındı ve *Diğer* #15 açıklaması güncellendi.
+    - *Tarayıcı `window.confirm` Temizliği:* Depolama kategori temizleme ve "Ayarları Varsayılana Sıfırla" işlemlerindeki tarayıcı `window.confirm` çağrıları kaldırılarak mevcut Morph satır içi onay şeridi desenine geçirildi (`src/` genelinde `window.alert`/`confirm`/`prompt`: **0**).
+  - `src/components/LocalAiModelsPanel.tsx`: Varsayılan `data-setting-id` değeri `studio-local-ai` olarak güncellendi.
+  - `package-lock.json`: `npm install --package-lock-only --legacy-peer-deps` ile `package.json` (`1.4.9-beta.4`) sürümüne eşitlendi (`npm ci --legacy-peer-deps --dry-run` doğrulandı).
 
 ---
 

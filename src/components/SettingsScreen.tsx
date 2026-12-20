@@ -404,6 +404,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [clearingProjects, setClearingProjects] = useState(false);
   const [confirmingClearLibrary, setConfirmingClearLibrary] = useState(false);
   const [clearingLibrary, setClearingLibrary] = useState(false);
+  const [confirmingBucketId, setConfirmingBucketId] = useState<string | null>(null);
+  const [clearingBucketId, setClearingBucketId] = useState<string | null>(null);
+  const [confirmingResetSettings, setConfirmingResetSettings] = useState(false);
   const [storageEstimate, setStorageEstimate] = useState<{usage: number; quota: number} | null>(null);
 
   useEffect(() => {
@@ -1890,20 +1893,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   {bucket.count > 0 && onDeleteLibraryItems && (
                     <button
                       type="button"
-                      onClick={async () => {
-                        const ok = window.confirm(
-                          lang === 'tr'
-                            ? `${bucket.labelTr} kategorisindeki ${bucket.count} dosya (${formatBytes(bucket.bytes)}) silinsin mi?`
-                            : `Delete ${bucket.count} files (${formatBytes(bucket.bytes)}) in ${bucket.labelEn}?`
-                        );
-                        if (!ok) return;
-                        await onDeleteLibraryItems(bucket.ids);
-                        onShowToast?.(
-                          lang === 'tr'
-                            ? `${bucket.labelTr} temizlendi (${bucket.count} dosya).`
-                            : `${bucket.labelEn} cleared (${bucket.count} files).`
-                        );
-                      }}
+                      onClick={() =>
+                        setConfirmingBucketId((prev) => (prev === bucket.id ? null : bucket.id))
+                      }
+                      aria-expanded={confirmingBucketId === bucket.id}
                       className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-[11px] font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] active:scale-95"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -1911,6 +1904,55 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     </button>
                   )}
                 </div>
+
+                {bucket.count > 0 && onDeleteLibraryItems && confirmingBucketId === bucket.id && (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--danger)]/45 bg-[var(--danger)]/10 px-3 py-2">
+                    <span className="text-[11px] font-semibold leading-snug text-[var(--ink)]">
+                      {lang === 'tr'
+                        ? `${bucket.labelTr} kategorisindeki ${bucket.count} dosya (${formatBytes(bucket.bytes)}) silinsin mi?`
+                        : `Delete ${bucket.count} files (${formatBytes(bucket.bytes)}) in ${bucket.labelEn}?`}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={clearingBucketId === bucket.id}
+                        onClick={() => setConfirmingBucketId(null)}
+                        className="min-h-[34px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)] disabled:opacity-50"
+                      >
+                        {t('Cancel', lang)}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={clearingBucketId === bucket.id}
+                        onClick={async () => {
+                          setClearingBucketId(bucket.id);
+                          try {
+                            await onDeleteLibraryItems(bucket.ids);
+                            setConfirmingBucketId(null);
+                            onShowToast?.(
+                              lang === 'tr'
+                                ? `${bucket.labelTr} temizlendi (${bucket.count} dosya).`
+                                : `${bucket.labelEn} cleared (${bucket.count} files).`
+                            );
+                          } catch {
+                            onShowToast?.(t('ProcessFailed', lang));
+                          } finally {
+                            setClearingBucketId(null);
+                          }
+                        }}
+                        className="min-h-[34px] rounded-lg border border-[var(--danger-btn,var(--danger))] bg-[var(--danger-btn,var(--danger))] px-2.5 text-[11px] font-bold text-[var(--danger-ink,#ffffff)] disabled:opacity-50"
+                      >
+                        {clearingBucketId === bucket.id
+                          ? lang === 'tr'
+                            ? 'Siliniyor…'
+                            : 'Clearing…'
+                          : lang === 'tr'
+                            ? 'Evet, Sil'
+                            : 'Confirm'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {bucket.bytes > 0 && (
                   <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
@@ -2500,14 +2542,29 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
       {/* CATEGORY STUDIO: VIDEO, AUDIO, IMAGE DEFAULTS & WORKFLOW */}
       {category === 'studio' && (
-        <SettingsProTab
-          prefs={prefs}
-          lang={lang}
-          onChangePrefs={onChangePrefs}
-          onShowToast={onShowToast}
-          onPinnedChanged={onPinnedChanged}
-          forceOpenSignals={accordionSignals}
-        />
+        <div className="space-y-4">
+          <SettingsProTab
+            prefs={prefs}
+            lang={lang}
+            onChangePrefs={onChangePrefs}
+            onShowToast={onShowToast}
+            onPinnedChanged={onPinnedChanged}
+            forceOpenSignals={accordionSignals}
+          />
+
+          {/* Optional On-Demand Local AI Model Manager (enabled via Settings -> Experimental -> Other #15) */}
+          {Boolean(prefs.expLocalAiModels) && (
+            <React.Suspense
+              fallback={
+                <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 text-xs text-[var(--muted)]">
+                  {lang === 'tr' ? 'Yerel AI Yöneticisi yükleniyor…' : 'Loading Local AI Manager…'}
+                </div>
+              }
+            >
+              <LocalAiModelsPanel lang={lang} onShowToast={onShowToast} />
+            </React.Suspense>
+          )}
+        </div>
       )}
 
       {/* CATEGORY 1: APPEARANCE — CLEAN HIERARCHY, LIVE WHEEL PREVIEW & MINIMAL CONTROLS */}
@@ -4323,11 +4380,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
               {/* [Roadmap SET-10] Rate Limit, Channel, Auto-Subfolder & Duplicate Guard */}
               <div className="space-y-3 bg-[var(--inset)] p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="break-normal text-xs font-semibold text-[var(--ink)]">
-                    {lang === 'tr' ? 'İndirme Hız Limiti' : 'Download Speed Limit'}
-                  </span>
-                  <div className="flex flex-wrap gap-1">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="break-normal text-xs font-semibold text-[var(--ink)]">
+                      {lang === 'tr' ? 'İndirme Hız Limiti' : 'Download Speed Limit'}
+                    </span>
+                    <span className="font-mono-num text-[11px] font-bold text-[var(--accent-text)]">
+                      {(prefs.dlRateLimitKbps ?? 0) === 0
+                        ? t('Unlimited', lang)
+                        : (prefs.dlRateLimitKbps ?? 0) >= 1024
+                          ? `${(prefs.dlRateLimitKbps ?? 0) / 1024} MB/s`
+                          : `${prefs.dlRateLimitKbps} KB/s`}
+                    </span>
+                  </div>
+                  <div
+                    role="radiogroup"
+                    aria-label={lang === 'tr' ? 'İndirme Hız Limiti' : 'Download Speed Limit'}
+                    className="flex w-full items-center gap-0.5 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] p-0.5"
+                  >
                     {([0, 512, 1024, 2048, 5120] as const).map((kbps) => {
                       const active = (prefs.dlRateLimitKbps ?? 0) === kbps;
                       const label =
@@ -4340,11 +4410,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         <button
                           key={kbps}
                           type="button"
+                          role="radio"
+                          aria-checked={active}
                           onClick={() => onChangePrefs((p) => ({...p, dlRateLimitKbps: kbps}))}
-                          className={`min-h-[32px] rounded-lg border px-2 font-mono-num text-[10.5px] font-bold transition-colors ${
+                          className={`min-h-[32px] flex-auto whitespace-nowrap rounded-lg border px-1.5 font-mono-num text-[10px] font-bold tracking-tight transition-colors sm:px-2 sm:text-[11px] sm:tracking-normal ${
                             active
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                              : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                              ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
+                              : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                           }`}
                         >
                           {label}
@@ -8119,9 +8191,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 titleTr: '15 · İsteğe Bağlı Yerel AI Modelleri',
                 titleEn: '15 · Optional Local AI Models',
                 descTr:
-                  'Ayarlar → Sistem sekmesine isteğe bağlı cihaz içi AI model yöneticisi ekler (varsayılan 0 MB / kapalı).',
+                  'Ayarlar → Stüdyo sekmesine isteğe bağlı cihaz içi AI model yöneticisi ekler (varsayılan 0 MB / kapalı).',
                 descEn:
-                  'Adds the optional on-device AI model manager card inside Settings → System (default 0 MB / off).',
+                  'Adds the optional on-device AI model manager card inside Settings → Studio (default 0 MB / off).',
               },
             ] as const;
 
@@ -8620,24 +8692,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    const ok = window.confirm(
-                      lang === 'tr'
-                        ? 'Tüm uygulama ayarları varsayılan değerlere sıfırlansın mı? (Kitaplık dosyalarınız ve video projeleriniz silinmez.)'
-                        : 'Reset all app settings to defaults? (Your library files and video projects will not be deleted.)'
-                    );
-                    if (!ok) return;
-                    onChangePrefs((prev) => ({
-                      ...DEFAULT_PREFS,
-                      lang: prev.lang,
-                      devCloudEasterEggEnabled: prev.devCloudEasterEggEnabled,
-                    }));
-                    onShowToast?.(
-                      lang === 'tr'
-                        ? 'Ayarlar varsayılanlara sıfırlandı.'
-                        : 'Settings reset to defaults.'
-                    );
-                  }}
+                  onClick={() => setConfirmingResetSettings((v) => !v)}
+                  aria-expanded={confirmingResetSettings}
                   title={lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
                   aria-label={lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
                   className="flex h-9 w-9 items-center justify-center text-[var(--danger)] transition-colors hover:bg-rose-500/10 active:scale-95"
@@ -8646,6 +8702,44 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </button>
               </div>
             </div>
+
+            {confirmingResetSettings && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--danger)]/45 bg-[var(--danger)]/10 px-3.5 py-2.5">
+                <span className="text-xs font-semibold leading-snug text-[var(--ink)]">
+                  {lang === 'tr'
+                    ? 'Tüm uygulama ayarları varsayılan değerlere sıfırlansın mı? (Kitaplık dosyalarınız ve video projeleriniz silinmez.)'
+                    : 'Reset all app settings to defaults? (Your library files and video projects will not be deleted.)'}
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingResetSettings(false)}
+                    className="min-h-[36px] rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)]"
+                  >
+                    {t('Cancel', lang)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangePrefs((prev) => ({
+                        ...DEFAULT_PREFS,
+                        lang: prev.lang,
+                        devCloudEasterEggEnabled: prev.devCloudEasterEggEnabled,
+                      }));
+                      setConfirmingResetSettings(false);
+                      onShowToast?.(
+                        lang === 'tr'
+                          ? 'Ayarlar varsayılanlara sıfırlandı.'
+                          : 'Settings reset to defaults.'
+                      );
+                    }}
+                    className="min-h-[36px] rounded-lg border border-[var(--danger-btn,var(--danger))] bg-[var(--danger-btn,var(--danger))] px-3 text-xs font-bold text-[var(--danger-ink,#ffffff)]"
+                  >
+                    {lang === 'tr' ? 'Evet, Sıfırla' : 'Reset'}
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Optional App Guide & FAQ (enabled via Settings -> Experimental -> Other #14) */}
@@ -8658,19 +8752,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               }
             >
               <SystemGuideFaqPanel lang={lang} />
-            </React.Suspense>
-          )}
-
-          {/* Optional On-Demand Local AI Model Manager (enabled via Settings -> Experimental -> Other #15) */}
-          {Boolean(prefs.expLocalAiModels) && (
-            <React.Suspense
-              fallback={
-                <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 text-xs text-[var(--muted)]">
-                  {lang === 'tr' ? 'Yerel AI Yöneticisi yükleniyor…' : 'Loading Local AI Manager…'}
-                </div>
-              }
-            >
-              <LocalAiModelsPanel lang={lang} onShowToast={onShowToast} />
             </React.Suspense>
           )}
 

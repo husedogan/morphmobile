@@ -84,7 +84,7 @@ export const LocalAiModelsPanel: React.FC<LocalAiModelsPanelProps> = ({lang, onS
 
   return (
     <section
-      data-setting-id="system-local-ai"
+      data-setting-id="studio-local-ai"
       className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-3.5 sm:p-5 space-y-3"
     >
       <div className="flex items-center justify-between gap-2.5">
