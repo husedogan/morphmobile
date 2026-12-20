@@ -1,5 +1,23 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.3] - Pre-release
+
+### Added
+- Android native `AndroidKeyStore` + `AES/GCM/NoPadding` secret vault (`saveVaultSecret`, `loadVaultSecret`, `deleteVaultSecret`) with zero extra Gradle dependencies (`morph_vault_aes_v1`, 12-byte random IV, `AEADBadTagException` / `KeyPermanentlyInvalidatedException` recovery).
+- Android native streaming `hashFile` (`SHA-256` / `SHA-512` / `MD5`) on background executor with 1 MB `BufferedInputStream`, `content://` URI support, and `getCanonicalPath()` directory traversal guard.
+- `deleteNativeVaultSecret` wrapper in `morphEnginesBridge.ts` and `clearCookieVaultStorage` helper in `cookieVault.ts` wired into `DownloaderExtrasDrawer.tsx`.
+- 2D motion tracking layer wiring: PiP video/image layers receive `ClipKeyframe[]` percent offsets; text and shape layers receive optional `motionKeyframes` with linear interpolation, split rebasing, and preview playback support (`VideoExtrasDrawer` -> `VideoEditor` -> `PreviewMonitor`).
+- Comprehensive unit tests in `tests/beta3-native-and-tracking.test.mjs`.
+
+### Fixed
+- `SystemGuideFaqPanel` redesigned into a compact single-row entry opening a clean Help Center modal (`Özellikler` / `Sınırlar` / `SSS` + FAQ search, plain language, AA contrast).
+- `videoTrackSync.ts`: fixed multicam sample-rate drift (`targetSampleRate` support for 44.1 kHz vs 48 kHz tracks).
+- `VideoExtrasDrawer.tsx`: fixed `runMotionTrack` seek hang with `currentTime` delta check, 1500 ms timeout, and `error` listener.
+- `MultiTrackTimeline.tsx`: `pointercancel` and window `blur` cancel partial toolbar drags instead of committing them; delete-hide warning scrolls to top.
+- `localAiManager.ts` & `LocalAiModelsPanel.tsx`: corrected `LaMa FP32` (~208 MB) label/size, added `QuotaExceededError` handling, fixed light-mode contrast, and clarified cache-only status (`onnxruntime-web` deferred to `v1.5.0`).
+- `GlobalSearchOverlay.tsx`: keyboard ArrowUp/ArrowDown navigation keeps active item scrolled into view.
+- `archiveExtras.ts`: added defensive `locateFile: (p: string) => p` option for `7z-wasm`.
+
 ## [1.4.9-beta.2] - Pre-release
 - **Ayar Güvenliği, Yeni Kontroller & Kuyruk/Tema Cilası (SET-01..11, DL-01/11/13):**
   - JSON yedek dışa aktarmadan hassas anahtarlar (serverToken, cobaltApiKey, proDlDebridApiKey) gizlendi; içe aktarmaya PREF_BOOL_KEYS + izinli anahtar beyaz listesi doğrulaması eklendi.

@@ -121,6 +121,7 @@ import {
   VideoSpeedRampPreset,
   WatermarkSettings,
   audioClipTimelineDuration,
+  buildPipKeyframesFromTrack,
   autoCutSilenceIntervals,
   clipTimelineDuration,
   clipTimelineEnd,
@@ -17293,6 +17294,77 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             videoWidth={targetDimensions.w}
             videoHeight={targetDimensions.h}
             durationSec={totalTimelineDur}
+            onToast={notifyStatus}
+            onApplyMotionTrackToLayer={(trackKfs) => {
+              if (!trackKfs || trackKfs.length === 0) return;
+              const normalizedPoints = trackKfs.map((pt) => ({
+                timeOffsetSec: Number(Math.max(0, pt.timeSec - trackKfs[0].timeSec).toFixed(3)),
+                x: Math.max(0, Math.min(1, pt.x)),
+                y: Math.max(0, Math.min(1, pt.y)),
+              }));
+              if (selectedLayerType === 'text' && selectedTextId) {
+                commitProject((prev) => ({
+                  ...prev,
+                  textClips: prev.textClips.map((t) =>
+                    t.id === selectedTextId
+                      ? {...t, motionKeyframes: normalizedPoints}
+                      : t
+                  ),
+                }));
+                notifyStatus(
+                  tr(
+                    `Hareket takibi seçili metin katmanına uygulandı (${trackKfs.length} kare).`,
+                    `Applied motion tracking to selected text layer (${trackKfs.length} frames).`
+                  )
+                );
+                return;
+              }
+              if (selectedShapeId) {
+                commitProject((prev) => ({
+                  ...prev,
+                  shapeClips: (prev.shapeClips ?? []).map((s) =>
+                    s.id === selectedShapeId
+                      ? {...s, motionKeyframes: normalizedPoints}
+                      : s
+                  ),
+                }));
+                notifyStatus(
+                  tr(
+                    `Hareket takibi seçili şekil katmanına uygulandı (${trackKfs.length} kare).`,
+                    `Applied motion tracking to selected shape layer (${trackKfs.length} frames).`
+                  )
+                );
+                return;
+              }
+              const targetPip = project.videoClips.find(
+                (c) => c.id === selectedClipId && isClipPipOverlay(c)
+              );
+              if (targetPip) {
+                const dur = clipTimelineDuration(targetPip);
+                const baseZoom = targetPip.keyframes?.[0]?.zoom ?? 1;
+                const baseOpacity = targetPip.keyframes?.[0]?.opacity ?? 100;
+                const pipKfs = buildPipKeyframesFromTrack(trackKfs, dur, baseZoom, baseOpacity);
+                commitProject((prev) => ({
+                  ...prev,
+                  videoClips: prev.videoClips.map((c) =>
+                    c.id === targetPip.id ? {...c, keyframes: pipKfs} : c
+                  ),
+                }));
+                notifyStatus(
+                  tr(
+                    `Hareket takibi seçili PiP katmanına uygulandı (${pipKfs.length} kare).`,
+                    `Applied motion tracking to selected PiP layer (${pipKfs.length} frames).`
+                  )
+                );
+                return;
+              }
+              notifyStatus(
+                tr(
+                  'Lütfen önce bir PiP video/görsel, metin veya şekil katmanı seçin.',
+                  'Please select a PiP video/image, text, or shape layer first.'
+                )
+              );
+            }}
             onClose={() => setShowVideoExtras(false)}
           />
         </Suspense>

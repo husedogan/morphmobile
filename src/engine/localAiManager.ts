@@ -82,13 +82,13 @@ export const LOCAL_AI_MODEL_CATALOG: ReadonlyArray<LocalAiModelSpec> = [
   },
   {
     id: 'lama-inpaint-q8',
-    nameTr: 'Nesne Silme / Onarım (LaMa INT8)',
-    nameEn: 'Object Removal / Inpaint (LaMa INT8)',
+    nameTr: 'Nesne Silme / Onarım (LaMa FP32)',
+    nameEn: 'Object Removal / Inpaint (LaMa FP32)',
     taskTr: 'Fotoğraflardan istenmeyen nesneleri yerel doldurma ile silme',
     taskEn: 'Remove unwanted objects locally via neural inpainting',
-    approxMb: 52,
+    approxMb: 208,
     downloadUrl: 'https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx',
-    fileName: 'lama-inpaint-q8.onnx',
+    fileName: 'lama-inpaint-fp32.onnx',
   },
 ];
 
@@ -201,7 +201,17 @@ export async function downloadLocalAiModel(
 
   const blob = new Blob(chunks as BlobPart[], {type: 'application/octet-stream'});
   const cache = await caches.open(LOCAL_AI_CACHE_NAME);
-  await cache.put(cacheKeyForModel(id), new Response(blob, {headers: {'Content-Type': 'application/octet-stream'}}));
+  try {
+    await cache.put(cacheKeyForModel(id), new Response(blob, {headers: {'Content-Type': 'application/octet-stream'}}));
+  } catch (err) {
+    const isQuota =
+      (err as {name?: string})?.name === 'QuotaExceededError' ||
+      (err instanceof Error && /quota/i.test(err.message));
+    if (isQuota) {
+      throw new Error('Device storage quota exceeded while saving the local AI model.');
+    }
+    throw err;
+  }
 
   const record: LocalAiInstalledRecord = {
     id,

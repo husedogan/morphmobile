@@ -157,6 +157,7 @@ export const GlobalSearchOverlay: React.FC<GlobalSearchOverlayProps> = ({
   const [kindFilter, setKindFilter] = useState<'all' | SearchItemKind>('all');
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -179,6 +180,11 @@ export const GlobalSearchOverlay: React.FC<GlobalSearchOverlayProps> = ({
   useEffect(() => {
     setActiveIdx(0);
   }, [query, kindFilter]);
+
+  useEffect(() => {
+    if (!open) return;
+    itemRefs.current[activeIdx]?.scrollIntoView({block: 'nearest'});
+  }, [open, activeIdx]);
 
   useEffect(() => {
     if (!open) return;
@@ -271,6 +277,9 @@ export const GlobalSearchOverlay: React.FC<GlobalSearchOverlayProps> = ({
             hits.map((hit, idx) => (
               <button
                 key={`${hit.kind}-${hit.id}`}
+                ref={(el) => {
+                  itemRefs.current[idx] = el;
+                }}
                 type="button"
                 onClick={() => {
                   onSelect(hit);

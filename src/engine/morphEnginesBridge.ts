@@ -512,6 +512,16 @@ export async function loadNativeVaultSecret(key: string): Promise<string | null>
   }
 }
 
+export async function deleteNativeVaultSecret(key: string): Promise<boolean> {
+  if (!isNativeApp() || typeof MorphEnginesNative.deleteVaultSecret !== 'function') return false;
+  try {
+    const res = await MorphEnginesNative.deleteVaultSecret({key});
+    return Boolean(res?.deleted);
+  } catch {
+    return false;
+  }
+}
+
 export async function applyScreenOrientationPref(
   orientation: ScreenOrientationPref = 'auto'
 ): Promise<boolean> {

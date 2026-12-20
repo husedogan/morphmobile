@@ -189,9 +189,9 @@ test('Settings UI polish, System Guide/FAQ, and Global Search Experimental gatin
   assert.ok(settingsSrc.includes('settingId="experimental-quick-defaults"'));
   assert.ok(settingsSrc.includes('<SystemGuideFaqPanel lang={lang} />'));
   assert.ok(settingsSrc.includes('<LocalAiModelsPanel lang={lang} onShowToast={onShowToast} />'));
-  assert.ok(guideSrc.includes('Neler Yapar?'));
-  assert.ok(guideSrc.includes('Neler Yapmaz?'));
-  assert.ok(guideSrc.includes('FAQ_ITEMS'));
+  assert.ok(guideSrc.includes('Özellikler'));
+  assert.ok(guideSrc.includes('Sınırlar'));
+  assert.ok(guideSrc.includes('FAQ_ROWS'));
   assert.ok(searchSrc.includes('MorphSearchGlyph'));
   assert.ok(!searchSrc.includes('Wrench'));
   assert.ok(appSrc.includes('prefs.expGlobalSearch'));

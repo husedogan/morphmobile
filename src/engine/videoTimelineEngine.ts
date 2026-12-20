@@ -189,6 +189,12 @@ export const KEYFRAME_BEZIER_PRESETS: Record<
   dramatic: {labelTr: 'Dramatik', labelEn: 'Dramatic', points: [0.85, 0, 0.15, 1]},
 };
 
+export interface MotionTrackPoint {
+  timeOffsetSec: number;
+  x: number; // 0..1 normalized center X
+  y: number; // 0..1 normalized center Y
+}
+
 export interface ClipKeyframe {
   id: string;
   timeOffsetSec: number;
@@ -252,6 +258,7 @@ export interface TimelineShapeClip {
   rotation?: number; // degrees
   filled?: boolean;
   trackRow?: number;
+  motionKeyframes?: MotionTrackPoint[];
 }
 
 export interface PipOverlayRect {
@@ -394,6 +401,7 @@ export interface TimelineTextClip {
   karaokeEnabled?: boolean;
   karaokeHighlightColor?: string;
   wordTimings?: Array<{word: string; startOffsetSec: number; endOffsetSec: number}>;
+  motionKeyframes?: MotionTrackPoint[];
 }
 
 export interface TimelineFxClip {
@@ -2736,6 +2744,86 @@ export function trimTextClipHandle(
   });
 }
 
+export function interpolateMotionKeyframes(
+  keyframes: ReadonlyArray<MotionTrackPoint> | undefined,
+  timeOffsetSec: number
+): {x: number; y: number} | null {
+  if (!keyframes || keyframes.length === 0) return null;
+  const sorted = [...keyframes].sort((a, b) => a.timeOffsetSec - b.timeOffsetSec);
+  if (timeOffsetSec <= sorted[0].timeOffsetSec) {
+    return {x: sorted[0].x, y: sorted[0].y};
+  }
+  const last = sorted[sorted.length - 1];
+  if (timeOffsetSec >= last.timeOffsetSec) {
+    return {x: last.x, y: last.y};
+  }
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (timeOffsetSec >= a.timeOffsetSec && timeOffsetSec <= b.timeOffsetSec) {
+      const span = b.timeOffsetSec - a.timeOffsetSec;
+      const t = span > 1e-6 ? (timeOffsetSec - a.timeOffsetSec) / span : 0;
+      return {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+      };
+    }
+  }
+  return {x: last.x, y: last.y};
+}
+
+export function rebaseMotionKeyframes(
+  keyframes: ReadonlyArray<MotionTrackPoint> | undefined,
+  splitOffsetSec: number
+): {first: MotionTrackPoint[] | undefined; second: MotionTrackPoint[] | undefined} {
+  if (!keyframes || keyframes.length === 0) {
+    return {first: undefined, second: undefined};
+  }
+  const sorted = [...keyframes].sort((a, b) => a.timeOffsetSec - b.timeOffsetSec);
+  const boundary = interpolateMotionKeyframes(sorted, splitOffsetSec);
+  const first = sorted
+    .filter((k) => k.timeOffsetSec < splitOffsetSec - 1e-4)
+    .map((k) => ({...k}));
+  const second = sorted
+    .filter((k) => k.timeOffsetSec > splitOffsetSec + 1e-4)
+    .map((k) => ({...k, timeOffsetSec: Number((k.timeOffsetSec - splitOffsetSec).toFixed(4))}));
+
+  if (boundary) {
+    first.push({timeOffsetSec: Number(splitOffsetSec.toFixed(4)), x: boundary.x, y: boundary.y});
+    second.unshift({timeOffsetSec: 0, x: boundary.x, y: boundary.y});
+  }
+  return {
+    first: first.length > 0 ? first : undefined,
+    second: second.length > 0 ? second : undefined,
+  };
+}
+
+/**
+ * Converts normalized 2D tracking points (0..1 center) into PiP ClipKeyframe percent offsets.
+ */
+export function buildPipKeyframesFromTrack(
+  track: ReadonlyArray<{timeSec: number; x: number; y: number}>,
+  clipDurationSec: number,
+  baseZoom = 1,
+  baseOpacity = 100
+): ClipKeyframe[] {
+  if (!track || track.length === 0) return [];
+  const safeDur = Math.max(0.1, clipDurationSec);
+  const firstTime = track[0].timeSec;
+  return track.map((pt, idx) => {
+    const localSec = Math.max(0, Math.min(safeDur, pt.timeSec - firstTime));
+    return {
+      id: `kf-track-${idx}-${Math.round(localSec * 1000)}`,
+      timeOffsetSec: Number(localSec.toFixed(3)),
+      zoom: baseZoom,
+      opacity: baseOpacity,
+      posX: Number((((Math.max(0, Math.min(1, pt.x)) - 0.5) * 100)).toFixed(2)),
+      posY: Number((((Math.max(0, Math.min(1, pt.y)) - 0.5) * 100)).toFixed(2)),
+      easing: 'linear',
+    };
+  });
+}
+
 export function splitTextClipAtPlayhead(
   textClips: TimelineTextClip[],
   textId: string | null,
@@ -2752,10 +2840,13 @@ export function splitTextClipAtPlayhead(
   if (snapped <= target.timelineStart + minDur || snapped >= end - minDur) {
     return {textClips, secondId: null, didSplit: false};
   }
+  const splitOffset = snapped - target.timelineStart;
+  const splitMotion = rebaseMotionKeyframes(target.motionKeyframes, splitOffset);
   const stamp = nextUidSuffix();
   const first: TimelineTextClip = {
     ...target,
-    durationSec: snapToFrame(snapped - target.timelineStart, fps),
+    durationSec: snapToFrame(splitOffset, fps),
+    motionKeyframes: splitMotion.first,
   };
   const secondId = `${target.id}-b-${stamp}`;
   const second: TimelineTextClip = {
@@ -2763,6 +2854,7 @@ export function splitTextClipAtPlayhead(
     id: secondId,
     timelineStart: snapped,
     durationSec: snapToFrame(end - snapped, fps),
+    motionKeyframes: splitMotion.second,
   };
   const next: TimelineTextClip[] = [];
   for (const t of textClips) {
@@ -3984,7 +4076,7 @@ export function exportProjectToOtioJson(project: NleProjectState): string {
     name: project.projectName || 'Morph Project',
     global_start_time: rt(0),
     metadata: {
-      morphVersion: '1.4.9-beta.2',
+      morphVersion: '1.4.9-beta.3',
       aspectRatio: project.aspectRatio,
       fps: rate,
     },

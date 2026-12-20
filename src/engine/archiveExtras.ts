@@ -202,6 +202,7 @@ async function createSevenZipInstance() {
   ]);
   const factory = (sevenZipMod.default ?? sevenZipMod) as unknown as (opts: {
     wasmBinary: ArrayBuffer;
+    locateFile?: (path: string) => string;
     print?: (line: string) => void;
     printErr?: (line: string) => void;
   }) => Promise<import('7z-wasm').SevenZipModule>;
@@ -209,6 +210,7 @@ async function createSevenZipInstance() {
   const stderrLines: string[] = [];
   const mod = await factory({
     wasmBinary,
+    locateFile: (p: string) => p,
     print: () => {},
     printErr: (line: string) => {
       if (line) stderrLines.push(line);

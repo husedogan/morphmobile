@@ -48,6 +48,7 @@ export interface VideoExtrasDrawerProps {
   videoHeight?: number;
   durationSec?: number;
   onExportBlob?: (blob: Blob, name: string, mime: string) => void;
+  onApplyMotionTrackToLayer?: (keyframes: MotionTrackKeyframe[]) => void;
   onToast?: (msg: string) => void;
   onClose: () => void;
 }
@@ -61,6 +62,7 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
   videoHeight = 1080,
   durationSec = 30,
   onExportBlob,
+  onApplyMotionTrackToLayer,
   onToast,
   onClose,
 }) => {
@@ -242,14 +244,23 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
         const frames: Array<{timeSec: number; width: number; height: number; luma: Uint8Array}> = [];
         for (let i = 0; i < sampleCount; i++) {
           const t = (i / Math.max(1, sampleCount - 1)) * Math.max(0.1, totalDur - 0.05);
-          await new Promise<void>((resolve) => {
-            const onSeeked = () => {
-              video.removeEventListener('seeked', onSeeked);
-              resolve();
-            };
-            video.addEventListener('seeked', onSeeked);
-            video.currentTime = t;
-          });
+          if (Math.abs(video.currentTime - t) >= 0.01) {
+            await new Promise<void>((resolve) => {
+              let settled = false;
+              const finish = () => {
+                if (settled) return;
+                settled = true;
+                window.clearTimeout(timer);
+                video.removeEventListener('seeked', finish);
+                video.removeEventListener('error', finish);
+                resolve();
+              };
+              const timer = window.setTimeout(finish, 1500);
+              video.addEventListener('seeked', finish, {once: true});
+              video.addEventListener('error', finish, {once: true});
+              video.currentTime = t;
+            });
+          }
           ctx.drawImage(video, 0, 0, analysisW, analysisH);
           const imgData = ctx.getImageData(0, 0, analysisW, analysisH);
           frames.push({
@@ -637,6 +648,16 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
                       </div>
                     </div>
                   ))}
+                  {onApplyMotionTrackToLayer && (
+                    <button
+                      type="button"
+                      onClick={() => onApplyMotionTrackToLayer(trackKeyframes)}
+                      className="morph-accent-btn flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-bold"
+                    >
+                      <Crosshair className="h-3.5 w-3.5" />
+                      <span>{isTr ? 'Seçili Katmana Uygula' : 'Apply to Selected Layer'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -732,6 +753,16 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
                   <code className="block max-h-20 overflow-y-auto break-all font-mono text-[10px] text-[var(--muted)]">
                     {buildTrackedOverlayFilter(trackKeyframes, videoWidth, videoHeight)}
                   </code>
+                  {onApplyMotionTrackToLayer && (
+                    <button
+                      type="button"
+                      onClick={() => onApplyMotionTrackToLayer(trackKeyframes)}
+                      className="morph-accent-btn flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-bold"
+                    >
+                      <Crosshair className="h-3.5 w-3.5" />
+                      <span>{isTr ? 'Seçili Katmana Uygula' : 'Apply to Selected Layer'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>

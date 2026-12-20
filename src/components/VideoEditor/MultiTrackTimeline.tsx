@@ -872,6 +872,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     if (id === FIXED_LEFT_TOOLBAR_TOOL) return;
     if (zone === 'hidden' && id === 'delete' && !opts?.bypassDeleteWarning) {
       setPendingHideDeleteConfirm(true);
+      editListRef.current?.scrollTo({top: 0, behavior: 'smooth'});
       return;
     }
     if (id === 'delete' && zone !== 'hidden') {
@@ -974,10 +975,21 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       setToolbarDrag(nextState);
     };
 
-    const handleUp = () => {
+    const cleanupDragListeners = () => {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
-      window.removeEventListener('pointercancel', handleUp);
+      window.removeEventListener('pointercancel', handleCancel);
+      window.removeEventListener('blur', handleCancel);
+    };
+
+    const handleCancel = () => {
+      cleanupDragListeners();
+      toolbarDragRef.current = null;
+      setToolbarDrag(null);
+    };
+
+    const handleUp = () => {
+      cleanupDragListeners();
       const finalDrag = toolbarDragRef.current;
       toolbarDragRef.current = null;
       setToolbarDrag(null);
@@ -1016,7 +1028,8 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
 
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
-    window.addEventListener('pointercancel', handleUp);
+    window.addEventListener('pointercancel', handleCancel);
+    window.addEventListener('blur', handleCancel);
   };
 
   useEffect(() => {

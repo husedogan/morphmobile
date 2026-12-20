@@ -18,6 +18,7 @@ import {Lang} from '../data/i18n';
 import {Prefs, formatBytes} from '../data/models';
 import {
   CookieRecord,
+  clearCookieVaultStorage,
   cookiesToNetscape,
   parseNetscapeCookies,
   removeCookiesForDomain,
@@ -129,14 +130,22 @@ export const DownloaderExtrasDrawer: React.FC<DownloaderExtrasDrawerProps> = ({
     setCookieRecords(nextRecords);
     setRawCookiesText(serialized);
     try {
-      const savedNative = await saveNativeVaultSecret(LEGACY_COOKIE_STORAGE_KEY, serialized);
-      if (!savedNative && typeof localStorage !== 'undefined') {
-        localStorage.setItem(LEGACY_COOKIE_STORAGE_KEY, serialized);
+      if (nextRecords.length === 0 && !serialized.trim()) {
+        await clearCookieVaultStorage(LEGACY_COOKIE_STORAGE_KEY);
+      } else {
+        const savedNative = await saveNativeVaultSecret(LEGACY_COOKIE_STORAGE_KEY, serialized);
+        if (!savedNative && typeof localStorage !== 'undefined') {
+          localStorage.setItem(LEGACY_COOKIE_STORAGE_KEY, serialized);
+        }
       }
       onToast?.(
-        isTr
-          ? `${nextRecords.length} çerez kasaya kaydedildi.`
-          : `${nextRecords.length} cookie(s) saved to vault.`
+        nextRecords.length === 0 && !serialized.trim()
+          ? isTr
+            ? 'Çerez kasası temizlendi.'
+            : 'Cookie vault cleared.'
+          : isTr
+            ? `${nextRecords.length} çerez kasaya kaydedildi.`
+            : `${nextRecords.length} cookie(s) saved to vault.`
       );
     } catch {
       onToast?.(isTr ? 'Çerez kasası kaydedilemedi.' : 'Could not save cookie vault.');

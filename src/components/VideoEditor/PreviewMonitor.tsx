@@ -33,6 +33,7 @@ import {
   getClipAudioTrackRow,
   getClipTrackIndex,
   interpolateAudioVolume,
+  interpolateMotionKeyframes,
   isClipPipOverlay,
   sampleClipSpeedAtProgress,
   timelineOffsetToSourceOffset,
@@ -1420,6 +1421,12 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
               const isBlur = shape.shapeType === 'blur_box';
               const isPixel = shape.shapeType === 'pixelate_box';
               const blurPx = Math.max(4, Math.min(48, Math.round(shape.blurStrength ?? 18)));
+              const shapeTrackPt = interpolateMotionKeyframes(
+                shape.motionKeyframes,
+                Math.max(0, playhead - shape.timelineStart)
+              );
+              const shapeLeftPct = (shapeTrackPt ? shapeTrackPt.x - shape.w / 2 : shape.x) * 100;
+              const shapeTopPct = (shapeTrackPt ? shapeTrackPt.y - shape.h / 2 : shape.y) * 100;
               return (
                 <div
                   key={shape.id}
@@ -1429,8 +1436,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     onStartShapeDrag?.(e, shape.id, 'move');
                   }}
                   style={{
-                    left: `${shape.x * 100}%`,
-                    top: `${shape.y * 100}%`,
+                    left: `${shapeLeftPct}%`,
+                    top: `${shapeTopPct}%`,
                     width: `${shape.w * 100}%`,
                     height: `${shape.h * 100}%`,
                     opacity: op,
@@ -2232,22 +2239,29 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           {trackVisibility.t1 && activeTextOverlays.length > 0 && !compareOriginal && (
             <div className="pointer-events-none absolute inset-0 z-[26]">
               {activeTextOverlays.map((tItem) => {
+                const elapsed = Math.max(0, playhead - tItem.timelineStart);
+                const textTrackPt = interpolateMotionKeyframes(tItem.motionKeyframes, elapsed);
                 const hasCustom =
-                  typeof tItem.customPosX === 'number' && typeof tItem.customPosY === 'number';
-                const leftPct = hasCustom
-                  ? tItem.customPosX! * 100
-                  : tItem.align === 'left'
-                    ? 10
-                    : tItem.align === 'right'
-                      ? 90
-                      : 50;
-                const topPct = hasCustom
-                  ? tItem.customPosY! * 100
-                  : tItem.posY === 'top'
-                    ? 14
-                    : tItem.posY === 'center'
-                      ? 50
-                      : 84;
+                  Boolean(textTrackPt) ||
+                  (typeof tItem.customPosX === 'number' && typeof tItem.customPosY === 'number');
+                const leftPct = textTrackPt
+                  ? textTrackPt.x * 100
+                  : hasCustom
+                    ? tItem.customPosX! * 100
+                    : tItem.align === 'left'
+                      ? 10
+                      : tItem.align === 'right'
+                        ? 90
+                        : 50;
+                const topPct = textTrackPt
+                  ? textTrackPt.y * 100
+                  : hasCustom
+                    ? tItem.customPosY! * 100
+                    : tItem.posY === 'top'
+                      ? 14
+                      : tItem.posY === 'center'
+                        ? 50
+                        : 84;
                 const anchorTransform = hasCustom
                   ? 'translate(-50%, -50%)'
                   : tItem.align === 'left'
@@ -2261,7 +2275,6 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     : tItem.align === 'right'
                       ? 'text-right'
                       : 'text-center';
-                const elapsed = Math.max(0, playhead - tItem.timelineStart);
                 const textAnim = evaluateTextAnimation(tItem, elapsed, tItem.durationSec);
                 const animOpacity = textAnim.opacity;
                 const displayText = textAnim.visibleText;

@@ -70,6 +70,7 @@ import com.yausername.ffmpeg.FFmpeg;
 import com.yausername.youtubedl_android.YoutubeDL;
 import com.yausername.youtubedl_android.YoutubeDLRequest;
 import com.yausername.youtubedl_android.YoutubeDLResponse;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
@@ -87,7 +88,18 @@ import java.net.URI;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+import java.security.KeyStore;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
+import javax.crypto.AEADBadTagException;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -11305,5 +11317,270 @@ public class MorphEnginesPlugin extends Plugin {
             base = "shared-" + System.currentTimeMillis() + (ext != null && !ext.isEmpty() ? "." + ext : "");
         }
         return base;
+    }
+
+    // -------------------------------------------------------------------------
+    // AndroidKeyStore AES/GCM Secret Vault + Streaming File Hash (1 MB buffer)
+    // -------------------------------------------------------------------------
+    private static final String VAULT_PREFS_NAME = "morph_secure_vault";
+    private static final String VAULT_KEY_ALIAS = "morph_vault_aes_v1";
+    private static final String VAULT_KEYSTORE_PROVIDER = "AndroidKeyStore";
+    private static final String VAULT_CIPHER_TRANSFORMATION = "AES/GCM/NoPadding";
+    private static final int VAULT_GCM_IV_BYTES = 12;
+    private static final int VAULT_GCM_TAG_BITS = 128;
+    private static final int HASH_STREAM_BUFFER_BYTES = 1024 * 1024; // 1 MB
+
+    private SecretKey getOrCreateVaultSecretKey() throws Exception {
+        KeyStore keyStore = KeyStore.getInstance(VAULT_KEYSTORE_PROVIDER);
+        keyStore.load(null);
+        if (keyStore.containsAlias(VAULT_KEY_ALIAS)) {
+            KeyStore.Entry entry = keyStore.getEntry(VAULT_KEY_ALIAS, null);
+            if (entry instanceof KeyStore.SecretKeyEntry) {
+                return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+            }
+        }
+        KeyGenerator keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, VAULT_KEYSTORE_PROVIDER);
+        KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
+                VAULT_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
+        )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setRandomizedEncryptionRequired(false)
+                .build();
+        keyGen.init(spec);
+        return keyGen.generateKey();
+    }
+
+    private void resetVaultKeyAndClearCorruptEntry(String key) {
+        try {
+            Context ctx = getContext();
+            if (ctx != null) {
+                ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .remove(key)
+                        .apply();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @PluginMethod
+    public void saveVaultSecret(PluginCall call) {
+        String key = call.getString("key", "").trim();
+        String value = call.getString("value", null);
+        if (key.isEmpty() || value == null) {
+            JSObject res = new JSObject();
+            res.put("saved", false);
+            call.resolve(res);
+            return;
+        }
+        Context ctx = getContext();
+        if (ctx == null) {
+            JSObject res = new JSObject();
+            res.put("saved", false);
+            call.resolve(res);
+            return;
+        }
+        try {
+            SecretKey secretKey = getOrCreateVaultSecretKey();
+            byte[] iv = new byte[VAULT_GCM_IV_BYTES];
+            new SecureRandom().nextBytes(iv);
+            Cipher cipher = Cipher.getInstance(VAULT_CIPHER_TRANSFORMATION);
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey, new GCMParameterSpec(VAULT_GCM_TAG_BITS, iv));
+            byte[] ciphertext = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+            byte[] combined = new byte[iv.length + ciphertext.length];
+            System.arraycopy(iv, 0, combined, 0, iv.length);
+            System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
+            String encoded = Base64.encodeToString(combined, Base64.NO_WRAP);
+            boolean saved = ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(key, encoded)
+                    .commit();
+            JSObject res = new JSObject();
+            res.put("saved", saved);
+            call.resolve(res);
+        } catch (Throwable err) {
+            JSObject res = new JSObject();
+            res.put("saved", false);
+            call.resolve(res);
+        }
+    }
+
+    @PluginMethod
+    public void loadVaultSecret(PluginCall call) {
+        String key = call.getString("key", "").trim();
+        JSObject res = new JSObject();
+        res.put("value", JSObject.NULL);
+        if (key.isEmpty()) {
+            call.resolve(res);
+            return;
+        }
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.resolve(res);
+            return;
+        }
+        String encoded = ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(key, null);
+        if (encoded == null || encoded.isEmpty()) {
+            call.resolve(res);
+            return;
+        }
+        try {
+            byte[] combined = Base64.decode(encoded, Base64.NO_WRAP);
+            if (combined.length <= VAULT_GCM_IV_BYTES) {
+                resetVaultKeyAndClearCorruptEntry(key);
+                call.resolve(res);
+                return;
+            }
+            byte[] iv = new byte[VAULT_GCM_IV_BYTES];
+            byte[] ciphertext = new byte[combined.length - VAULT_GCM_IV_BYTES];
+            System.arraycopy(combined, 0, iv, 0, VAULT_GCM_IV_BYTES);
+            System.arraycopy(combined, VAULT_GCM_IV_BYTES, ciphertext, 0, ciphertext.length);
+
+            SecretKey secretKey = getOrCreateVaultSecretKey();
+            Cipher cipher = Cipher.getInstance(VAULT_CIPHER_TRANSFORMATION);
+            cipher.init(Cipher.DECRYPT_MODE, secretKey, new GCMParameterSpec(VAULT_GCM_TAG_BITS, iv));
+            byte[] plain = cipher.doFinal(ciphertext);
+            res.put("value", new String(plain, StandardCharsets.UTF_8));
+            call.resolve(res);
+        } catch (AEADBadTagException | KeyPermanentlyInvalidatedException | IllegalArgumentException err) {
+            resetVaultKeyAndClearCorruptEntry(key);
+            call.resolve(res);
+        } catch (Throwable err) {
+            resetVaultKeyAndClearCorruptEntry(key);
+            call.resolve(res);
+        }
+    }
+
+    @PluginMethod
+    public void deleteVaultSecret(PluginCall call) {
+        String key = call.getString("key", "").trim();
+        JSObject res = new JSObject();
+        if (key.isEmpty()) {
+            res.put("deleted", false);
+            call.resolve(res);
+            return;
+        }
+        Context ctx = getContext();
+        if (ctx == null) {
+            res.put("deleted", false);
+            call.resolve(res);
+            return;
+        }
+        boolean deleted = ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(key)
+                .commit();
+        res.put("deleted", deleted);
+        call.resolve(res);
+    }
+
+    private boolean isAllowedHashFilePath(Context ctx, File target) {
+        try {
+            String canonical = target.getCanonicalPath();
+            File[] roots = new File[] {
+                ctx.getFilesDir(),
+                ctx.getCacheDir(),
+                ctx.getExternalFilesDir(null),
+                ctx.getExternalCacheDir(),
+                new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Morph"),
+                new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Morph"),
+                new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "Morph"),
+                new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Morph")
+            };
+            for (File root : roots) {
+                if (root == null) continue;
+                String rootCanonical = root.getCanonicalPath();
+                if (canonical.equals(rootCanonical) || canonical.startsWith(rootCanonical + File.separator)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    @PluginMethod
+    public void hashFile(PluginCall call) {
+        final String rawPath = call.getString("filePath", "").trim();
+        final String rawAlgo = call.getString("algorithm", "SHA-256").trim().toUpperCase();
+        final String algo;
+        if ("SHA-512".equals(rawAlgo)) {
+            algo = "SHA-512";
+        } else if ("MD5".equals(rawAlgo)) {
+            algo = "MD5";
+        } else {
+            algo = "SHA-256";
+        }
+        if (rawPath.isEmpty()) {
+            call.reject("filePath is required");
+            return;
+        }
+        final Context ctx = getContext();
+        if (ctx == null) {
+            call.reject("Context unavailable");
+            return;
+        }
+        executor.execute(() -> {
+            InputStream rawStream = null;
+            try {
+                if (rawPath.startsWith("content://")) {
+                    Uri uri = Uri.parse(rawPath);
+                    rawStream = ctx.getContentResolver().openInputStream(uri);
+                    if (rawStream == null) {
+                        call.reject("Unable to open content URI");
+                        return;
+                    }
+                } else {
+                    String path = rawPath.startsWith("file://") ? Uri.parse(rawPath).getPath() : rawPath;
+                    if (path == null || path.isEmpty()) {
+                        call.reject("Invalid file path");
+                        return;
+                    }
+                    File file = new File(path);
+                    if (!isAllowedHashFilePath(ctx, file)) {
+                        call.reject("Access outside allowed Morph directories is forbidden");
+                        return;
+                    }
+                    if (!file.exists() || !file.isFile()) {
+                        call.reject("File not found");
+                        return;
+                    }
+                    rawStream = new FileInputStream(file);
+                }
+
+                MessageDigest digest = MessageDigest.getInstance(algo);
+                byte[] buffer = new byte[HASH_STREAM_BUFFER_BYTES];
+                long totalSize = 0L;
+                try (BufferedInputStream bis = new BufferedInputStream(rawStream, HASH_STREAM_BUFFER_BYTES)) {
+                    int read;
+                    while ((read = bis.read(buffer)) != -1) {
+                        digest.update(buffer, 0, read);
+                        totalSize += read;
+                    }
+                }
+                byte[] hashBytes = digest.digest();
+                StringBuilder hex = new StringBuilder(hashBytes.length * 2);
+                for (byte b : hashBytes) {
+                    hex.append(String.format("%02x", b & 0xff));
+                }
+                JSObject res = new JSObject();
+                res.put("hex", hex.toString());
+                res.put("size", totalSize);
+                call.resolve(res);
+            } catch (Throwable err) {
+                call.reject(err.getMessage() != null ? err.getMessage() : "hashFile failed");
+            } finally {
+                if (rawStream != null) {
+                    try {
+                        rawStream.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        });
     }
 }

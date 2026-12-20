@@ -81,13 +81,14 @@ export function computeAudioSyncOffset(
   refPcm: Float32Array,
   targetPcm: Float32Array,
   sampleRate: number,
-  options?: {maxLagSec?: number; envelopeHz?: number}
+  options?: {maxLagSec?: number; envelopeHz?: number; targetSampleRate?: number}
 ): AudioSyncResult {
   const envelopeHz = Math.max(20, Math.min(250, options?.envelopeHz ?? 100));
   const maxLagSec = Math.max(0.5, Math.min(30, options?.maxLagSec ?? 10));
+  const targetSampleRate = options?.targetSampleRate ?? sampleRate;
 
   const refEnv = buildEnergyEnvelope(refPcm, sampleRate, envelopeHz);
-  const tgtEnv = buildEnergyEnvelope(targetPcm, sampleRate, envelopeHz);
+  const tgtEnv = buildEnergyEnvelope(targetPcm, targetSampleRate, envelopeHz);
 
   const nRef = refEnv.length;
   const nTgt = tgtEnv.length;
@@ -191,7 +192,10 @@ export function syncMulticamTracks(
         ffmpegOffsetHint: '-itsoffset 0.000',
       };
     }
-    const res = computeAudioSyncOffset(ref.pcm, track.pcm, ref.sampleRate, {maxLagSec});
+    const res = computeAudioSyncOffset(ref.pcm, track.pcm, ref.sampleRate, {
+      maxLagSec,
+      targetSampleRate: track.sampleRate,
+    });
     return {
       id: track.id,
       label: track.label,

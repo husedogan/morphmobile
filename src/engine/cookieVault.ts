@@ -147,7 +147,23 @@ export function summarizeCookieDomains(
   return Array.from(map.values()).sort((a, b) => a.domain.localeCompare(b.domain));
 }
 
+import {deleteNativeVaultSecret} from './morphEnginesBridge';
+
 export function removeCookiesForDomain(records: CookieRecord[], domain: string): CookieRecord[] {
   const target = domain.trim().toLowerCase().replace(/^\./, '');
   return records.filter((c) => c.domain.replace(/^\./, '').toLowerCase() !== target);
+}
+
+/**
+ * Clears cookie vault entries from AndroidKeyStore (when running natively) and localStorage.
+ */
+export async function clearCookieVaultStorage(storageKey: string): Promise<void> {
+  await deleteNativeVaultSecret(storageKey);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      // Ignore storage access errors
+    }
+  }
 }

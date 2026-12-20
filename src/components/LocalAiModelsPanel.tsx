@@ -89,7 +89,7 @@ export const LocalAiModelsPanel: React.FC<LocalAiModelsPanelProps> = ({lang, onS
     >
       <div className="flex items-center justify-between gap-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)]">
             <Cpu className="h-4 w-4" />
           </div>
           <div className="min-w-0">
@@ -119,13 +119,19 @@ export const LocalAiModelsPanel: React.FC<LocalAiModelsPanelProps> = ({lang, onS
         )}
       </div>
 
-      <div className="space-y-2">
+      <p className="rounded-xl border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 py-2 text-[11px] leading-snug text-[var(--warn-text)]">
+        {isTr
+          ? 'Not: Bu bölüm şu an model dosyalarını cihaz önbelleğine indirip yönetir. Araçlara doğrudan ONNX çalıştırma bağlantısı sonraki sürümde eklenecektir.'
+          : 'Note: This panel currently downloads and manages model files in local cache. Direct ONNX runtime inference wiring is planned for a future release.'}
+      </p>
+
+      <div className="divide-y divide-[var(--line)]">
         {models.map((m) => {
           const isBusy = downloadingId === m.id;
           return (
             <div
               key={m.id}
-              className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-2"
+              className="py-3 first:pt-1 last:pb-0 space-y-2"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -142,7 +148,7 @@ export const LocalAiModelsPanel: React.FC<LocalAiModelsPanelProps> = ({lang, onS
                     <button
                       type="button"
                       onClick={() => abortRef.current?.abort()}
-                      className="flex h-8 items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-2.5 text-[11px] font-bold text-rose-400"
+                      className="flex h-8 items-center gap-1 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-2.5 text-[11px] font-bold text-[var(--danger)]"
                     >
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       <span>{progressPct}%</span>

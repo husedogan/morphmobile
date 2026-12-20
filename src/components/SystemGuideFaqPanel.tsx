@@ -1,11 +1,13 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {
+  AlertCircle,
   BookOpen,
-  CheckCircle2,
   ChevronDown,
+  ChevronRight,
   HelpCircle,
   Search,
-  ShieldAlert,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {MorphTabBar, MorphTabItem} from './MorphTabBar';
@@ -14,23 +16,25 @@ export interface SystemGuideFaqPanelProps {
   lang: Lang;
 }
 
-type GuideSectionTab = 'can_do' | 'limits' | 'faq';
+type GuideTab = 'features' | 'limits' | 'faq';
 
-interface CapabilityGroup {
+interface FeatureGroup {
+  id: string;
   titleTr: string;
   titleEn: string;
   itemsTr: string[];
   itemsEn: string[];
 }
 
-interface LimitItem {
+interface LimitRow {
+  id: string;
   titleTr: string;
   titleEn: string;
-  descTr: string;
-  descEn: string;
+  detailTr: string;
+  detailEn: string;
 }
 
-interface FaqItem {
+interface FaqRow {
   id: string;
   qTr: string;
   qEn: string;
@@ -38,336 +42,364 @@ interface FaqItem {
   aEn: string;
 }
 
-const CAPABILITY_GROUPS: ReadonlyArray<CapabilityGroup> = [
+const FEATURE_GROUPS: FeatureGroup[] = [
   {
-    titleTr: 'Video Stüdyo & Kurgu',
-    titleEn: 'Video Studio & Editing',
+    id: 'media',
+    titleTr: 'Video ve Ses',
+    titleEn: 'Video & Audio',
     itemsTr: [
-      'Çok kanallı zaman çizelgesi, kesme, hız eğrisi, renk & efektler, filigran ve geçişler.',
-      '12 kinetik altyazı (.ASS/.SRT), 10 telifsiz ses efekti (SFX), vuruş (beat) kesim analizi ve otomatik ses ducking.',
-      'Ses dalgasıyla 2–3 kameralı Multicam eşitleme ve yerel 2D nesne hareket takibi (yapay zekasız).',
-      '4K’ya kadar dışa aktarım, donanım hızlandırma / bellek riski ön uyarısı ve Ken Burns slayt planlayıcı.',
+      'Çok katmanlı video kurgu: kesme, kırpma, hız, filtre ve yazı ekleme',
+      'Ses stüdyosu: kesme, birleştirme, temizleme ve ses seviyesi dengeleme',
+      'Hareketli altyazı stilleri, ses efektleri ve ritim yakalama araçları',
+      'Farklı kameraların seslerini hizalama ve basit nesne takibi',
     ],
     itemsEn: [
-      'Multi-track timeline, trim, speed ramp, color & FX, watermark, and transitions.',
-      '12 kinetic caption styles (.ASS/.SRT), 10 royalty-free procedural SFX, beat-cut analysis, and auto ducking.',
-      'Audio-correlation 2–3 camera Multicam sync and local 2D ROI motion tracking (AI-free).',
-      'Up to 4K export with memory-risk pre-checks, plus Ken Burns slideshow planner.',
+      'Multi-track video editor: cut, crop, speed, filters, and text overlays',
+      'Audio studio: trim, join, cleanup, and loudness leveling',
+      'Animated caption styles, sound effects, and beat-marking helpers',
+      'Multi-camera audio alignment and basic object tracking',
     ],
   },
   {
-    titleTr: 'Görsel & Fotoğraf Stüdyosu',
-    titleEn: 'Image & Photo Studio',
+    id: 'image',
+    titleTr: 'Fotoğraf ve Tasarım',
+    titleEn: 'Photo & Design',
     itemsTr: [
-      'RAW/HEIC/AVIF/WebP/PNG/JPG dönüşümü, hedef KB sıkıştırma, toplu işleme ve EXIF/GPS temizleme.',
-      'HSL renk karıştırıcı, RGB ton eğrileri, renk sıçraması (Color Splash), 8-bit/Retro piksel ve 3D LUT (.cube) desteği.',
-      'Kolaj, vesikalık ızgara, belge tarayıcı, DPI ayarı, ikon paketi ve şeffaf arka plan temizleme.',
+      'Hızlı kırpma, boyutlandırma, format dönüştürme ve hedef dosya boyutu sıkıştırma',
+      'Fotoğraftan yazı okuma (OCR) ve HEIC/WEBP dönüştürme',
+      'Sosyal medya boyutlarında şablon ve tasarım hazırlama',
     ],
     itemsEn: [
-      'RAW/HEIC/AVIF/WebP/PNG/JPG conversion, target-KB compression, batch processing, and EXIF/GPS stripping.',
-      'HSL mixer, RGB tone curves, Color Splash, retro pixelation, and 3D LUT (.cube) grading.',
-      'Collage, passport grid, document scanner, DPI conversion, icon pack, and background removal.',
+      'Fast crop, resize, format conversion, and target-size compression',
+      'Text recognition (OCR) from images and HEIC/WEBP conversion',
+      'Social-ready canvas and quick template design tools',
     ],
   },
   {
-    titleTr: 'PDF, Ofis Belgeleri & Arşivler',
-    titleEn: 'PDF, Office Documents & Archives',
+    id: 'docs',
+    titleTr: 'PDF, Belge ve Arşiv',
+    titleEn: 'PDF, Docs & Archives',
     itemsTr: [
-      'PDF birleştirme, bölme, sayfa sıralama/döndürme, sıkıştırma, filigran, sansürleme ve OCR metin tanıma.',
-      'Bates numaralandırma, kenar kırpma, üstveri düzenleme, ek dosya/görsel çıkarma, metin farkı ve kitapçık (Booklet).',
-      'PKCS#12 (.p12/.pfx) sertifikasıyla gerçek kriptografik PKCS#7 PDF imzalama ve PDF/A-2b üstverisi.',
-      'DOCX, XLSX, PPTX, ODT, EPUB, Markdown ve metin dosyalarını önizleme / dönüştürme.',
-      'ZIP, RAR (RAR4/RAR5) ve 7z arşivlerini güvenli açma, önizleme; ZIP ve .7z olarak paketleme.',
+      'PDF birleştirme, bölme, sayfa sıralama, döndürme ve metin düzenleme',
+      'Sayfa numaralandırma, kenar kırpma, üstveri düzenleme ve dosya farkı karşılaştırma',
+      'Kendi sertifikanızla cihaz içinde PDF imzalama',
+      'ZIP, RAR ve 7z arşiv açma, şifreleme ve dosya özet kodu (hash) kontrolü',
     ],
     itemsEn: [
-      'PDF merge, split, reorder/rotate, optimize, watermark, redaction, and local OCR text extraction.',
-      'Bates numbering, margin crop, metadata editor, attachment/image extraction, text diff, and booklet imposition.',
-      'Cryptographic PKCS#7 PDF signing with .p12/.pfx certificates plus PDF/A-2b XMP metadata.',
-      'Preview & convert DOCX, XLSX, PPTX, ODT, EPUB, Markdown, and plain text documents.',
-      'Safely browse & extract ZIP, RAR (RAR4/RAR5), and 7z archives; repack as ZIP or .7z.',
+      'Merge, split, reorder, rotate, and edit PDF documents',
+      'Page numbering, margin crop, metadata edit, and document diff',
+      'On-device PDF signing with your own certificate',
+      'Extract ZIP, RAR, and 7z archives, encrypt files, and verify hashes',
     ],
   },
   {
-    titleTr: 'Ses Stüdyosu, İndirici & Araçlar',
-    titleEn: 'Audio Studio, Downloader & Utilities',
+    id: 'download',
+    titleTr: 'İndirici ve Gizlilik',
+    titleEn: 'Downloader & Privacy',
     itemsTr: [
-      'Kesme, gürültü azaltma, 3-bant EQ, kompresör, normalizasyon (LUFS), BPM/ton tespiti ve WAV/MP3/M4A/OGG/FLAC dışa aktarım.',
-      'Çok motorlu link indirici, tarayıcı medya yakalayıcı (Sniffer), kuyruk yönetimi, zamanlayıcı ve SponsorBlock.',
-      'AES-256-GCM yerel dosya şifreleme/çözme, SHA-256 doğrulama, QR/Barkod stüdyosu ve otomasyon tarifleri.',
+      'Bağlantıdan video ve ses indirme, kalite seçimi ve indirme kuyruğu',
+      'Oturum ve çerez bilgilerini yönetme, yerelde düzenleme',
+      'Dosyalarınız varsayılan olarak yalnızca cihazınızda işlenir',
     ],
     itemsEn: [
-      'Trim, noise reduction, 3-band EQ, compressor, LUFS normalize, BPM/key detection, and WAV/MP3/M4A/OGG/FLAC export.',
-      'Multi-engine link downloader, built-in media sniffer, queue manager, scheduler, and SponsorBlock.',
-      'Local AES-256-GCM file encryption/decryption, SHA-256 checksums, QR/Barcode studio, and automation recipes.',
+      'Save video and audio from links with quality picker and queue',
+      'Manage session and cookie settings locally',
+      'Files are processed on your device by default',
     ],
   },
 ];
 
-const LIMIT_ITEMS: ReadonlyArray<LimitItem> = [
+const LIMIT_ROWS: LimitRow[] = [
   {
-    titleTr: 'Bulut Hesabı veya Sunucu Depolaması Yoktur',
-    titleEn: 'No Cloud Accounts or Server Storage',
-    descTr:
-      'Morph tamamen cihaz içi (local-first) çalışır. Dosyaların, projelerin ve şifrelerin hiçbir harici sunucuya yüklenmez; cihaz değiştirirken JSON yedeği veya dışa aktarım kullanmalısın.',
-    descEn:
-      'Morph is 100% local-first. Your files, projects, and passwords are never uploaded to a cloud server; use JSON backup when moving devices.',
-  },
-  {
-    titleTr: 'DRM Korumalı Yayınlar İndirilemez',
-    titleEn: 'No DRM Bypass',
-    descTr:
-      'Widevine / FairPlay gibi DRM korumalı ücretli yayın platformlarından (ör. Netflix, Disney+) içerik çözme veya indirme yapmaz.',
-    descEn:
-      'Morph does not bypass DRM (Widevine/FairPlay) on protected subscription streaming platforms.',
-  },
-  {
-    titleTr: 'RAR Arşivleri Salt-Okunurdur',
-    titleEn: 'RAR Archives Are Extract-Only',
-    descTr:
-      'RAR sıkıştırma algoritması tescilli olduğu için .rar dosyaları açılıp çıkarılabilir ama doğrudan .rar üretilmez; düzenlediğin arşivi ZIP veya .7z olarak kaydedebilirsin.',
-    descEn:
-      'Because RAR compression is proprietary, .rar archives can be browsed and extracted, while edits export as ZIP or .7z.',
-  },
-  {
-    titleTr: 'Tarayıcı / WASM Bellek Sınırı (4K Uzun Videolar)',
-    titleEn: 'Browser / WASM Memory Limit (Long 4K Videos)',
-    descTr:
-      '4K dışa aktarım engellenmez; ancak web tarayıcılar tek sekmede genellikle ~2–4 GB RAM sınırına sahiptir. Uzun 4K 60fps projelerde mobil cihazda Android donanım kodlayıcı veya 1080p önerilir.',
-    descEn:
-      '4K export is allowed, but browsers cap per-tab WASM memory (~2–4 GB). For long 4K 60fps edits, native hardware encoding or 1080p is more reliable.',
-  },
-  {
-    titleTr: 'İsteğe Bağlı Yerel AI Modelleri Varsayılan Kapalıdır',
-    titleEn: 'Optional Local AI Models Are Off by Default',
-    descTr:
-      'Uygulama boyutunu şişirmemek için hiçbir yapay zeka ağırlığı gömülü gelmez. İsteyen kullanıcı Ayarlar → Diğer bölümünden Yerel AI Yöneticisini açıp yalnızca ihtiyaç duyduğu modeli indirebilir.',
-    descEn:
-      'No AI weights are bundled by default (0 MB). You can opt in via Settings → Other to download or import only the local models you want.',
-  },
-  {
-    titleTr: 'Test .p12 Sertifikası Resmi E-İmza Yerine Geçmez',
-    titleEn: 'Self-Signed .p12 Is Not a Government e-Signature',
-    descTr:
-      'Kendi yetkili kurum .p12/.pfx sertifikanla gerçek kriptografik imza atabilirsin; ancak uygulama içinden üretilen test sertifikası kişisel/deneme amaçlıdır ve harici doğrulayıcılarda güvenilmez görünür.',
-    descEn:
-      'You can sign with your own CA-issued .p12/.pfx certificate; built-in self-signed test certs are for personal/testing use and are not trusted by external CAs.',
-  },
-];
-
-const FAQ_ITEMS: ReadonlyArray<FaqItem> = [
-  {
-    id: 'offline',
-    qTr: 'Morph internetsiz (çevrimdışı) çalışır mı?',
-    qEn: 'Does Morph work completely offline?',
-    aTr: 'Evet. Link İndirici ve isteğe bağlı model/güncelleme indirmeleri dışındaki tüm fotoğraf, video, ses, PDF, arşiv, şifreleme ve QR araçları tamamen cihazında çevrimdışı çalışır.',
-    aEn: 'Yes. Every photo, video, audio, PDF, archive, encryption, and QR tool runs 100% locally offline (only Link Downloader and optional updates/models need network).',
-  },
-  {
-    id: '4k-video',
-    qTr: '4K video dışa aktarabilir miyim?',
-    qEn: 'Can I export 4K video?',
-    aTr: 'Evet, 4K dışa aktarım tamamen açıktır. Uygulama yalnızca tarayıcı/WASM bellek sınırına yaklaşan uzun 4K projelerde çökme riskine karşı ön uyarı gösterir; yine de devam edebilirsin.',
-    aEn: 'Yes, 4K export is supported. Morph only displays a pre-export memory warning on long 4K WASM renders so you are not surprised by browser RAM limits.',
-  },
-  {
-    id: 'privacy-exif',
-    qTr: 'Fotoğraflarımdaki konum (GPS) ve kamera bilgileri temizleniyor mu?',
-    qEn: 'Can Morph automatically strip GPS/EXIF metadata?',
-    aTr: 'Ayarlar → Deneysel → Hızlı Araç & Gizlilik Varsayılanları altından "Çıktıda EXIF/GPS Temizle" seçeneğini açtığında tüm görsel çıktılarından konum ve kamera üstverisi otomatik temizlenir.',
-    aEn: 'Yes. Enable "Auto-Strip EXIF/GPS" under Settings → Experimental → Quick Tool & Privacy Defaults to automatically strip location and camera metadata from exports.',
-  },
-  {
-    id: 'rar-7z',
-    qTr: 'RAR ve 7z arşivleri uygulama boyutunu büyütüyor mu?',
-    qEn: 'Do RAR and 7z archive engines bloat the initial app load?',
-    aTr: 'Hayır. RAR ve 7z motorları yalnızca gerçekten bir .rar veya .7z dosyası açtığında tembel (lazy) olarak yüklenir ve zip-slip yol güvenliği kontrolünden geçirilir.',
-    aEn: 'No. Both RAR and 7z WASM engines load strictly on demand only when you open a .rar or .7z archive, with full zip-slip path traversal protection.',
+    id: 'device',
+    titleTr: 'Büyük dosyalar ve bellek',
+    titleEn: 'Large files & memory',
+    detailTr:
+      '4K videolar, uzun kayıtlar ve çok sayfalı PDF dosyaları cihazınızın belleğine göre daha uzun sürebilir.',
+    detailEn:
+      '4K videos, long recordings, and large PDFs may take longer depending on device memory.',
   },
   {
     id: 'pdf-sign',
-    qTr: 'PDF dijital imzalama parolam veya sertifikam kaydediliyor mu?',
-    qEn: 'Is my .p12 certificate or password ever saved?',
-    aTr: 'Kesinlikle hayır. Sertifika ve parolan yalnızca o anki tarayıcı belleğinde (RAM) kullanılır; pencere kapatıldığında bellekten tamamen silinir.',
-    aEn: 'Never. Your certificate and passphrase stay strictly in volatile RAM for the active signing operation and are discarded when closed.',
+    titleTr: 'Dijital imza geçerliliği',
+    titleEn: 'Digital signature trust',
+    detailTr:
+      'Uygulamanın ürettiği test sertifikaları kişisel deneme içindir; resmi kurumlarda geçerli olması için kendi sertifikanızı kullanmalısınız.',
+    detailEn:
+      'Built-in test certificates are for personal testing; use your own issued certificate for official acceptance.',
   },
   {
-    id: 'multicam-track',
-    qTr: 'Multicam eşitleme ve hareket takibi internet veya AI kullanır mı?',
-    qEn: 'Do Multicam Sync and Motion Tracking need AI or internet?',
-    aTr: 'Hayır. Multicam, ses dalgası çapraz korelasyonu ile; hareket takibi ise kareler arası yerel blok eşleme algoritmasıyla sıfır harici bağımlılıkla cihazda çalışır.',
-    aEn: 'No. Multicam uses local audio cross-correlation and Motion Tracking uses local grayscale block-matching with zero AI or network calls.',
+    id: 'drm',
+    titleTr: 'Korumalı içerikler',
+    titleEn: 'Protected content',
+    detailTr:
+      'Telif korumalı (DRM) veya giriş gerektiren özel platform bağlantıları indirilemez.',
+    detailEn:
+      'DRM-protected or restricted platform links cannot be downloaded.',
   },
   {
-    id: 'backup-reset',
-    qTr: 'Ayarları sıfırlarsam kitaplıktaki dosyalarım silinir mi?',
-    qEn: 'Does resetting settings delete my Library files or projects?',
-    aTr: 'Hayır. "Ayarları Sıfırla" yalnızca görünüm ve tercih ayarlarını varsayılana döndürür; kitaplıktaki çıktılar ve video projelerin korunur.',
-    aEn: 'No. Resetting settings only restores UI preferences; your saved Library outputs and video projects remain untouched.',
+    id: 'ai-models',
+    titleTr: 'İsteğe bağlı yapay zekâ modelleri',
+    titleEn: 'Optional local AI models',
+    detailTr:
+      'Bu bölüm varsayılan olarak kapalıdır ve 0 MB yer kaplar. İndirilen model dosyaları şu an yalnızca önbellekte saklanır.',
+    detailEn:
+      'This section is off by default and uses 0 MB. Downloaded model files are currently stored in local cache only.',
+  },
+];
+
+const FAQ_ROWS: FaqRow[] = [
+  {
+    id: 'offline',
+    qTr: 'Uygulama internetsiz çalışır mı?',
+    qEn: 'Does the app work offline?',
+    aTr: 'Evet. Fotoğraf, PDF, arşiv, ses ve video düzenleme işlemlerinin tamamı cihaz içinde çalışır. Yalnızca bağlantı indirme ve güncelleme kontrolü internet gerektirir.',
+    aEn: 'Yes. Photo, PDF, archive, audio, and video editing run locally on your device. Only link downloading and update checks need internet.',
   },
   {
-    id: 'local-ai',
-    qTr: 'İsteğe bağlı Yerel AI modelleri nasıl açılır ve silinir?',
-    qEn: 'How do I enable or remove Optional Local AI models?',
-    aTr: 'Ayarlar → Deneysel → Diğer bölümünden "15 · İsteğe Bağlı Yerel AI Modelleri" anahtarını açabilir, Sistem sekmesinden istediğin modeli indirebilir veya tek tıkla silip alanı geri alabilirsin.',
-    aEn: 'Enable slot "15 · Optional Local AI Models" in Settings → Experimental → Other, then download, import local .onnx files, or delete cached models anytime in Settings → System.',
+    id: 'privacy',
+    qTr: 'Dosyalarım bir sunucuya yükleniyor mu?',
+    qEn: 'Are my files uploaded to a server?',
+    aTr: 'Hayır. Düzenlediğiniz fotoğraf, belge ve videolar cihazınızda kalır. Yalnızca siz bir bağlantı indirdiğinizde ilgili siteye erişilir.',
+    aEn: 'No. Your edited photos, documents, and videos stay on your device. Remote sites are only contacted when you download a link.',
   },
   {
-    id: 'storage-clean',
-    qTr: 'Uygulama çok yer kaplarsa nasıl temizlerim?',
-    qEn: 'How can I free up storage if the app grows large?',
-    aTr: 'Sistem sekmesindeki Depolama & Önbellek bölümünden önbelleği temizleyebilir veya Hızlı Varsayılanlar altından "Kitaplık Oto Temizle" (7/14/30 gün) kuralı tanımlayabilirsin.',
-    aEn: 'Clear caches in Settings → System → Storage & Cache, or set a "Library Auto-Clean" retention window (7/14/30 days) under Quick Defaults.',
+    id: 'toolbar',
+    qTr: 'Video düzenleyicide üst bardaki araçların yerini nasıl değiştiririm?',
+    qEn: 'How do I reorder tools on the video editor top bar?',
+    aTr: 'Gizli Öğeler menüsünü açıp Düzenle’ye dokunun. Araçları sol tutamaçtan tutup sürükleyebilir veya Sol/Sağ butonlarıyla taşıyabilirsiniz.',
+    aEn: 'Open the Hidden Tools tray and tap Edit. Drag tools by the grip handle or move them with Left/Right buttons.',
   },
   {
-    id: 'json-backup',
-    qTr: 'Tema, çark düzeni ve otomasyon tariflerimi nasıl yedeklerim?',
-    qEn: 'How do I back up my theme, wheel layout, and recipes?',
-    aTr: 'Ayarlar → Sistem → "Ayarlar & Tarifler Yedeği" kartındaki indir ikonuna basarak tek bir JSON dosyası alabilir, yükle ikonuyla başka cihazda geri yükleyebilirsin.',
-    aEn: 'Tap the Export icon on the "Settings & Recipes Backup" card in Settings → System to save a single JSON file, and Import to restore it anytime.',
+    id: 'export-slow',
+    qTr: 'Video dışa aktarma neden bazen yavaşlıyor veya hata veriyor?',
+    qEn: 'Why can video export sometimes be slow or fail?',
+    aTr: 'Çok yüksek çözünürlük, uzun süre veya arka planda açık çok sayıda uygulama cihaz belleğini zorlayabilir. Daha düşük çözünürlük deneyin veya gereksiz uygulamaları kapatın.',
+    aEn: 'Very high resolution, long duration, or heavy background apps can exhaust memory. Try a lower resolution or close background apps.',
+  },
+  {
+    id: 'space',
+    qTr: 'Uygulama çok yer kaplarsa ne yapmalıyım?',
+    qEn: 'What can I do if the app uses too much storage?',
+    aTr: 'Ayarlar içinden önbelleği ve kullanmadığınız eski kitaplık dosyalarını temizleyebilirsiniz. İsteğe bağlı AI modelleri kapalıyken hiç yer kaplamaz.',
+    aEn: 'You can clear cache and unused library files in Settings. Optional AI models use no space while turned off.',
   },
 ];
 
 export const SystemGuideFaqPanel: React.FC<SystemGuideFaqPanelProps> = ({lang}) => {
   const isTr = lang === 'tr';
-  const [activeTab, setActiveTab] = useState<GuideSectionTab>('can_do');
-  const [faqQuery, setFaqQuery] = useState('');
-  const [openFaqId, setOpenFaqId] = useState<string | null>(FAQ_ITEMS[0]?.id ?? null);
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<GuideTab>('features');
+  const [query, setQuery] = useState('');
+  const [openFaqId, setOpenFaqId] = useState<string | null>(FAQ_ROWS[0].id);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  const tabs: MorphTabItem<GuideTab>[] = useMemo(
+    () => [
+      {id: 'features', label: isTr ? 'Özellikler' : 'Features', Icon: Sparkles},
+      {id: 'limits', label: isTr ? 'Sınırlar' : 'Limits', Icon: AlertCircle},
+      {id: 'faq', label: isTr ? 'SSS' : 'FAQ', Icon: HelpCircle},
+    ],
+    [isTr]
+  );
 
   const filteredFaqs = useMemo(() => {
-    const q = faqQuery.trim().toLowerCase();
-    if (!q) return FAQ_ITEMS;
-    return FAQ_ITEMS.filter((item) => {
-      const text = `${item.qTr} ${item.aTr} ${item.qEn} ${item.aEn}`.toLowerCase();
-      return text.includes(q);
-    });
-  }, [faqQuery]);
-
-  const tabs: ReadonlyArray<MorphTabItem<GuideSectionTab>> = [
-    {id: 'can_do', Icon: CheckCircle2, label: isTr ? 'Neler Yapar?' : 'Capabilities'},
-    {id: 'limits', Icon: ShieldAlert, label: isTr ? 'Neler Yapmaz?' : 'Limits'},
-    {id: 'faq', Icon: HelpCircle, label: isTr ? 'Sık Sorulanlar' : 'FAQ'},
-  ];
+    const q = query.trim().toLowerCase();
+    if (!q) return FAQ_ROWS;
+    return FAQ_ROWS.filter((row) =>
+      `${isTr ? row.qTr : row.qEn} ${isTr ? row.aTr : row.aEn}`.toLowerCase().includes(q)
+    );
+  }, [query, isTr]);
 
   return (
-    <section
-      data-setting-id="system-guide-faq"
-      className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-3.5 sm:p-5 space-y-3"
-    >
-      <div className="flex items-center gap-2.5">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--accent)]">
-          <BookOpen className="h-4 w-4" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[14px] sm:text-base font-bold leading-tight text-[var(--ink)]">
-            {isTr ? 'Uygulama Rehberi & Sık Sorulan Sorular' : 'App Guide & Frequently Asked Questions'}
-          </h2>
-          <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-            {isTr
-              ? 'Morph neler yapabilir, sınırları nelerdir ve en sık sorulan soruların yanıtları.'
-              : 'What Morph can do, honest local-first boundaries, and quick answers.'}
-          </p>
-        </div>
-      </div>
-
-      <MorphTabBar<GuideSectionTab>
-        items={tabs}
-        activeId={activeTab}
-        onChange={setActiveTab}
-        ariaLabel={isTr ? 'Uygulama rehberi sekmeleri' : 'App guide tabs'}
-        dense
-      />
-
-      {activeTab === 'can_do' && (
-        <div className="space-y-2">
-          {CAPABILITY_GROUPS.map((group) => (
-            <div
-              key={group.titleEn}
-              className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-1.5"
-            >
-              <p className="text-xs font-extrabold text-[var(--ink)]">
-                {isTr ? group.titleTr : group.titleEn}
-              </p>
-              <ul className="space-y-1">
-                {(isTr ? group.itemsTr : group.itemsEn).map((line, idx) => (
-                  <li key={idx} className="flex items-start gap-1.5 text-[11px] leading-relaxed text-[var(--muted)]">
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                    <span>{line}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {activeTab === 'limits' && (
-        <div className="space-y-2">
-          {LIMIT_ITEMS.map((item) => (
-            <div
-              key={item.titleEn}
-              className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-1"
-            >
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ink)]">
-                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                <span>{isTr ? item.titleTr : item.titleEn}</span>
-              </div>
-              <p className="text-[11px] leading-relaxed text-[var(--muted)]">
-                {isTr ? item.descTr : item.descEn}
-              </p>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {activeTab === 'faq' && (
-        <div className="space-y-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
-            <input
-              type="text"
-              value={faqQuery}
-              onChange={(e) => setFaqQuery(e.target.value)}
-              placeholder={isTr ? 'SSS içinde ara (ör. 4K, RAR, EXIF, imza)...' : 'Search FAQ (e.g. 4K, RAR, EXIF, sign)...'}
-              className="h-9 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] pl-8 pr-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-            />
+    <>
+      {/* Compact single-row entry card inside Ayarlar → Sistem */}
+      <button
+        type="button"
+        data-setting-id="system-guide-faq"
+        onClick={() => setOpen(true)}
+        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-3 text-left transition-colors hover:border-[var(--accent)]/50 active:scale-[0.99]"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--inset)] text-[var(--accent-text)]">
+            <BookOpen className="h-4 w-4" />
           </div>
+          <div className="min-w-0">
+            <p className="text-[13.5px] font-bold leading-tight text-[var(--ink)]">
+              {isTr ? 'Rehber ve Sık Sorulanlar' : 'Guide & FAQ'}
+            </p>
+            <p className="mt-0.5 truncate text-[11.5px] leading-snug text-[var(--muted)]">
+              {isTr
+                ? 'Neler yapabileceğin, sınırlar ve hızlı yanıtlar'
+                : 'What you can do, limits, and quick answers'}
+            </p>
+          </div>
+        </div>
+        <ChevronRight className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+      </button>
 
-          <div className="divide-y divide-[var(--line)]/60 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]">
-            {filteredFaqs.length === 0 ? (
-              <p className="px-3 py-4 text-center text-xs text-[var(--muted)]">
-                {isTr ? 'Aramanla eşleşen soru bulunamadı.' : 'No matching questions found.'}
-              </p>
-            ) : (
-              filteredFaqs.map((item) => {
-                const isOpen = openFaqId === item.id;
-                return (
-                  <div key={item.id}>
-                    <button
-                      type="button"
-                      aria-expanded={isOpen}
-                      onClick={() => setOpenFaqId(isOpen ? null : item.id)}
-                      className="flex min-h-[42px] w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-bold text-[var(--ink)] hover:bg-[var(--surface)]/50"
-                    >
-                      <span className="leading-snug">{isTr ? item.qTr : item.qEn}</span>
-                      <ChevronDown
-                        className={`h-4 w-4 shrink-0 text-[var(--muted)] transition-transform ${
-                          isOpen ? 'rotate-180 text-[var(--accent-text)]' : ''
-                        }`}
-                      />
-                    </button>
-                    {isOpen && (
-                      <div className="border-t border-[var(--line)]/40 bg-[var(--surface)]/45 px-3 py-2.5 text-[11px] leading-relaxed text-[var(--muted)]">
-                        {isTr ? item.aTr : item.aEn}
-                      </div>
+      {/* Clean Help Center Sheet / Modal */}
+      {open && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isTr ? 'Rehber ve Sık Sorulanlar' : 'Guide & FAQ'}
+          onClick={() => setOpen(false)}
+          className="fixed inset-0 z-[92] flex items-end justify-center bg-black/65 backdrop-blur-xs sm:items-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[84dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl sm:rounded-3xl"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-3.5">
+              <div className="min-w-0">
+                <h2 className="text-[15px] font-extrabold leading-tight text-[var(--ink)]">
+                  {isTr ? 'Yardım Merkezi' : 'Help Center'}
+                </h2>
+                <p className="mt-0.5 text-[11.5px] text-[var(--muted)]">
+                  {isTr ? 'Kısa ve sade uygulama rehberi' : 'Short, plain-language app guide'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label={isTr ? 'Kapat' : 'Close'}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Tabs */}
+            <div className="border-b border-[var(--line)] px-3 py-2">
+              <MorphTabBar<GuideTab>
+                items={tabs}
+                activeId={tab}
+                onChange={setTab}
+                alwaysShowLabels
+                ariaLabel={isTr ? 'Rehber sekmeleri' : 'Guide tabs'}
+              />
+            </div>
+
+            {/* Content — airy divider-based layout without nested card clutter */}
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              {tab === 'features' && (
+                <div className="divide-y divide-[var(--line)]">
+                  {FEATURE_GROUPS.map((group) => (
+                    <div key={group.id} className="py-3 first:pt-1 last:pb-1">
+                      <h3 className="text-[12.5px] font-bold text-[var(--accent-text)]">
+                        {isTr ? group.titleTr : group.titleEn}
+                      </h3>
+                      <ul className="mt-1.5 space-y-1.5">
+                        {(isTr ? group.itemsTr : group.itemsEn).map((line) => (
+                          <li
+                            key={line}
+                            className="flex items-start gap-2 text-[12.5px] leading-relaxed text-[var(--ink)]/90"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-text)]/70"
+                            />
+                            <span>{line}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {tab === 'limits' && (
+                <div className="divide-y divide-[var(--line)]">
+                  {LIMIT_ROWS.map((row) => (
+                    <div key={row.id} className="py-3 first:pt-1 last:pb-1">
+                      <p className="text-[12.5px] font-bold text-[var(--warn-text)]">
+                        {isTr ? row.titleTr : row.titleEn}
+                      </p>
+                      <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--muted)]">
+                        {isTr ? row.detailTr : row.detailEn}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {tab === 'faq' && (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 transition-colors focus-within:border-[var(--accent)]">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                    <input
+                      type="text"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder={isTr ? 'Soru ara...' : 'Search questions...'}
+                      className="min-w-0 flex-1 border-0 bg-transparent text-[12.5px] text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
+                    />
+                    {query && (
+                      <button
+                        type="button"
+                        onClick={() => setQuery('')}
+                        aria-label={isTr ? 'Temizle' : 'Clear'}
+                        className="text-[var(--muted)] hover:text-[var(--ink)]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
                     )}
                   </div>
-                );
-              })
-            )}
+
+                  {filteredFaqs.length === 0 ? (
+                    <p className="py-6 text-center text-[12.5px] text-[var(--muted)]">
+                      {isTr ? 'Eşleşen soru bulunamadı.' : 'No matching questions found.'}
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[var(--line)]">
+                      {filteredFaqs.map((row) => {
+                        const expanded = openFaqId === row.id || Boolean(query.trim());
+                        return (
+                          <div key={row.id} className="py-2.5 first:pt-1 last:pb-1">
+                            <button
+                              type="button"
+                              onClick={() => setOpenFaqId(expanded ? null : row.id)}
+                              className="flex w-full items-center justify-between gap-2 text-left"
+                            >
+                              <span className="text-[12.5px] font-bold leading-snug text-[var(--ink)]">
+                                {isTr ? row.qTr : row.qEn}
+                              </span>
+                              <ChevronDown
+                                className={`h-4 w-4 shrink-0 text-[var(--muted)] transition-transform ${
+                                  expanded ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </button>
+                            {expanded && (
+                              <p className="mt-1.5 pr-4 text-[12px] leading-relaxed text-[var(--muted)]">
+                                {isTr ? row.aTr : row.aEn}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
-    </section>
+    </>
   );
 };
 
