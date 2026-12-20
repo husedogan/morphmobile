@@ -3218,6 +3218,34 @@ async function runLocalFfmpegToolInternal(
     const inOutEnabled = options.inOutEnabled === '1';
     const inOutStartSec = Math.max(0, Number(options.inOutStartSec) || 0);
     const inOutEndSec = Math.max(0, Number(options.inOutEndSec) || 0);
+    const parseMotionTrackPoints = (
+      raw: unknown
+    ): Array<{timeOffsetSec: number; x: number; y: number}> | undefined => {
+      if (!Array.isArray(raw) || raw.length === 0) return undefined;
+      const pts = raw
+        .map((p: unknown) => {
+          if (!p || typeof p !== 'object') return null;
+          const r = p as Record<string, unknown>;
+          const t = Number(r.timeOffsetSec);
+          const x = Number(r.x);
+          const y = Number(r.y);
+          if (!Number.isFinite(t) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+          return {
+            timeOffsetSec: Number(Math.max(0, t).toFixed(3)),
+            x: Number(Math.max(0, Math.min(1, x)).toFixed(4)),
+            y: Number(Math.max(0, Math.min(1, y)).toFixed(4)),
+          };
+        })
+        .filter((p): p is {timeOffsetSec: number; x: number; y: number} => p !== null)
+        .sort((a, b) => a.timeOffsetSec - b.timeOffsetSec);
+      if (pts.length === 0) return undefined;
+      if (pts.length <= 24) return pts;
+      const sampled: Array<{timeOffsetSec: number; x: number; y: number}> = [];
+      for (let i = 0; i < 24; i++) {
+        sampled.push(pts[Math.round((i * (pts.length - 1)) / 23)]);
+      }
+      return sampled;
+    };
     const parsedShapeClips: TimelineShapeClip[] = [];
     if (options.shapeClipsJson) {
       try {
@@ -3228,6 +3256,7 @@ async function runLocalFfmpegToolInternal(
             const r = raw as Record<string, unknown>;
             const shapeType = String(r.shapeType || 'rect') as TimelineShapeClip['shapeType'];
             if (!['rect', 'circle', 'arrow', 'blur_box', 'pixelate_box'].includes(shapeType)) continue;
+            const motionKfs = parseMotionTrackPoints(r.motionKeyframes);
             parsedShapeClips.push({
               id: String(r.id || `shp_${parsedShapeClips.length}`),
               shapeType,
@@ -3245,6 +3274,7 @@ async function runLocalFfmpegToolInternal(
               rotation: Number(r.rotation) || 0,
               filled: Boolean(r.filled),
               trackRow: Number(r.trackRow) || 0,
+              ...(motionKfs ? {motionKeyframes: motionKfs} : {}),
             });
           }
         }
@@ -3534,6 +3564,8 @@ async function runLocalFfmpegToolInternal(
         cropH?: number;
         canvasW?: number;
         canvasH?: number;
+        motionKeyframes?: Array<{timeOffsetSec: number; x: number; y: number}>;
+        motionOriginSec?: number;
       }
       const timedTextOverlays: ParsedTimedTextOverlay[] = [];
       if (textOverlaysRaw && (action === 'export' || action === 'snapshot')) {
@@ -3571,6 +3603,8 @@ async function runLocalFfmpegToolInternal(
                 cH > 0 &&
                 cvW > 0 &&
                 cvH > 0;
+              const motionKfs = parseMotionTrackPoints(entry?.motionKeyframes);
+              const motionOriginNum = Number(entry?.motionOriginSec);
               const pngBytes = dataUrl ? dataUrlToUint8Array(dataUrl) : null;
               if (pngBytes && pngBytes.length > 64) {
                 const vfsName = `nle_txt_${ti}.png`;
@@ -3594,12 +3628,83 @@ async function runLocalFfmpegToolInternal(
                         canvasH: cvH,
                       }
                     : {}),
+                  ...(motionKfs ? {motionKeyframes: motionKfs} : {}),
+                  ...(Number.isFinite(motionOriginNum) ? {motionOriginSec: Math.max(0, motionOriginNum)} : {}),
                 });
               }
             }
           }
         } catch {
           // Ignore malformed text overlay JSON
+        }
+      }
+
+      interface ParsedShapeOverlayPng {
+        id: string;
+        vfsName: string;
+        startSec: number;
+        endSec: number;
+        centerX: number;
+        centerY: number;
+        boxW: number;
+        boxH: number;
+        canvasW: number;
+        canvasH: number;
+        motionKeyframes?: Array<{timeOffsetSec: number; x: number; y: number}>;
+      }
+      const shapeOverlayPngs: ParsedShapeOverlayPng[] = [];
+      const shapeOverlayPngIds = new Set<string>();
+      if (options.shapeOverlayPngsJson && (action === 'export' || action === 'snapshot')) {
+        try {
+          const parsedArr = JSON.parse(options.shapeOverlayPngsJson);
+          if (Array.isArray(parsedArr)) {
+            for (let si = 0; si < parsedArr.length; si++) {
+              const entry = parsedArr[si] as Record<string, unknown>;
+              const dataUrl = typeof entry?.pngDataUrl === 'string' ? entry.pngDataUrl : '';
+              const pngBytes = dataUrl ? dataUrlToUint8Array(dataUrl) : null;
+              const boxW = Number(entry?.boxW);
+              const boxH = Number(entry?.boxH);
+              const canvasW = Number(entry?.canvasW);
+              const canvasH = Number(entry?.canvasH);
+              if (
+                !pngBytes ||
+                pngBytes.length <= 64 ||
+                !Number.isFinite(boxW) ||
+                !Number.isFinite(boxH) ||
+                !Number.isFinite(canvasW) ||
+                !Number.isFinite(canvasH) ||
+                boxW <= 0 ||
+                boxH <= 0 ||
+                canvasW <= 0 ||
+                canvasH <= 0
+              ) {
+                continue;
+              }
+              const vfsName = `nle_shp_png_${si}.png`;
+              await ffmpeg.writeFile(vfsName, pngBytes);
+              tempFilesToClean.push(vfsName);
+              const id = String(entry?.id || `shppng_${si}`);
+              const startT = Math.max(0, Number(entry?.startSec) || 0);
+              const endT = Math.max(startT + 0.08, Number(entry?.endSec) || startT + 2);
+              const motionKfs = parseMotionTrackPoints(entry?.motionKeyframes);
+              shapeOverlayPngIds.add(id);
+              shapeOverlayPngs.push({
+                id,
+                vfsName,
+                startSec: Number(startT.toFixed(3)),
+                endSec: Number(endT.toFixed(3)),
+                centerX: Math.max(0, Math.min(1, Number(entry?.centerX) || 0.5)),
+                centerY: Math.max(0, Math.min(1, Number(entry?.centerY) || 0.5)),
+                boxW,
+                boxH,
+                canvasW,
+                canvasH,
+                ...(motionKfs ? {motionKeyframes: motionKfs} : {}),
+              });
+            }
+          }
+        } catch {
+          // Ignore malformed shapeOverlayPngsJson
         }
       }
 
@@ -3657,6 +3762,51 @@ async function runLocalFfmpegToolInternal(
           expr = `if(lte(${timeVar},${b.timeOffsetSec.toFixed(3)}),${segExpr},${expr})`;
         }
         return `if(lte(${timeVar},${sorted[0].timeOffsetSec.toFixed(3)}),${getter(sorted[0]).toFixed(4)},${expr})`;
+      };
+
+      const buildMotionAxisExpr = (
+        pts: ReadonlyArray<{timeOffsetSec: number; x: number; y: number}>,
+        axis: 'x' | 'y',
+        timeVar = 't'
+      ): string => {
+        if (pts.length === 0) return '0.5';
+        if (pts.length === 1) return pts[0][axis].toFixed(4);
+        const sorted = [...pts].sort((a, b) => a.timeOffsetSec - b.timeOffsetSec);
+        let expr = sorted[sorted.length - 1][axis].toFixed(4);
+        for (let i = sorted.length - 2; i >= 0; i--) {
+          const a = sorted[i];
+          const b = sorted[i + 1];
+          const va = a[axis];
+          const vb = b[axis];
+          const dt = Math.max(0.01, b.timeOffsetSec - a.timeOffsetSec);
+          const frac = `min(1,max(0,(${timeVar}-${a.timeOffsetSec.toFixed(3)})/${dt.toFixed(3)}))`;
+          const segExpr =
+            Math.abs(vb - va) < 0.0001
+              ? va.toFixed(4)
+              : `(${va.toFixed(4)}+(${(vb - va).toFixed(4)})*${frac})`;
+          expr = `if(lte(${timeVar},${b.timeOffsetSec.toFixed(3)}),${segExpr},${expr})`;
+        }
+        return `if(lte(${timeVar},${sorted[0].timeOffsetSec.toFixed(3)}),${sorted[0][axis].toFixed(4)},${expr})`;
+      };
+
+      const evalMotionPointAt = (
+        pts: ReadonlyArray<{timeOffsetSec: number; x: number; y: number}>,
+        localSec: number
+      ): {x: number; y: number} => {
+        const sorted = [...pts].sort((a, b) => a.timeOffsetSec - b.timeOffsetSec);
+        if (localSec <= sorted[0].timeOffsetSec) return {x: sorted[0].x, y: sorted[0].y};
+        const last = sorted[sorted.length - 1];
+        if (localSec >= last.timeOffsetSec) return {x: last.x, y: last.y};
+        for (let i = 0; i < sorted.length - 1; i++) {
+          const a = sorted[i];
+          const b = sorted[i + 1];
+          if (localSec >= a.timeOffsetSec && localSec <= b.timeOffsetSec) {
+            const span = Math.max(1e-6, b.timeOffsetSec - a.timeOffsetSec);
+            const u = (localSec - a.timeOffsetSec) / span;
+            return {x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u};
+          }
+        }
+        return {x: last.x, y: last.y};
       };
 
       // Maps the export graph's segment-local SOURCE time `t` to TIMELINE-local
@@ -5364,7 +5514,7 @@ async function runLocalFfmpegToolInternal(
         if (hasAnimKfOpacity && mode !== 'snapshot') {
           const alphaExpr = buildPiecewiseLerpExpr(
             sortedOpKfs,
-            (k) => Math.max(0.02, Math.min(1, (Number.isFinite(k.opacity) ? k.opacity : 100) / 100)),
+            (k) => Math.max(0, Math.min(1, (Number.isFinite(k.opacity) ? k.opacity : 100) / 100)),
             kfTimeVar
           );
           lines.push(`color=c=black:s=${outW}x${outH},format=yuv420p[vopanimbg]`);
@@ -5644,6 +5794,13 @@ async function runLocalFfmpegToolInternal(
             af.push('acompressor=threshold=-18dB:ratio=3.5:attack=15:release=180:makeup=1');
           }
         }
+        const panFilter = buildStereoPanFilter(extraAudioOpts?.pan);
+        if (panFilter) af.push(panFilter);
+        af.push(...buildAtempoChain(effSpeed, extraAudioOpts?.preservePitch !== false));
+        if (reversed) {
+          af.push('areverse');
+        }
+        // Apply volume envelope AFTER atempo/areverse so keyframe timestamps match post-speed timeline-local seconds
         const volEnvExpr = buildVolumeEnvelopeExpr(
           extraAudioOpts?.volumeKeyframes,
           Math.max(0, volumePct / 100)
@@ -5652,12 +5809,6 @@ async function runLocalFfmpegToolInternal(
           af.push(`volume='${volEnvExpr}':eval=frame`);
         } else if (Math.abs(effVol - 100) > 1) {
           af.push(`volume=${(effVol / 100).toFixed(2)}`);
-        }
-        const panFilter = buildStereoPanFilter(extraAudioOpts?.pan);
-        if (panFilter) af.push(panFilter);
-        af.push(...buildAtempoChain(effSpeed, extraAudioOpts?.preservePitch !== false));
-        if (reversed) {
-          af.push('areverse');
         }
         const effDur = (clipDurationSec > 0 ? clipDurationSec : 5) / effSpeed;
         if (effFadeIn > 0.05) {
@@ -5693,6 +5844,9 @@ async function runLocalFfmpegToolInternal(
         fadeInSec?: number;
         fadeOutSec?: number;
         deferMasterDsp?: boolean;
+        volumeKeyframes?: AudioVolumeKeyframe[];
+        pan?: number;
+        preservePitch?: boolean;
       }): string | null => {
         if (!p.ramp || p.ramp === 'none' || p.sourceDur < 0.45) return null;
         const prof = getSpeedRampProfile(p.ramp, p.baseSpeed);
@@ -5710,12 +5864,25 @@ async function runLocalFfmpegToolInternal(
           }
         }
         const segLine = (idx: number, spd: number, start: string, end: string | null) =>
-          `[ra${idx}]atrim=start=${start}${end ? `:end=${end}` : ''},asetpts=PTS-STARTPTS${buildAtempoChain(spd)
+          `[ra${idx}]atrim=start=${start}${end ? `:end=${end}` : ''},asetpts=PTS-STARTPTS${buildAtempoChain(
+            spd,
+            p.preservePitch !== false
+          )
             .map((f) => `,${f}`)
             .join('')}[ro${idx}]`;
         const tail: string[] = [];
+        const rampPan = buildStereoPanFilter(p.pan);
+        if (rampPan) tail.push(rampPan);
+        const rampVolEnvExpr = buildVolumeEnvelopeExpr(
+          p.volumeKeyframes,
+          Math.max(0, volumePct / 100)
+        );
         const effVol = p.volumePctOverride ?? volumePct;
-        if (Math.abs(effVol - 100) > 1) tail.push(`volume=${(effVol / 100).toFixed(2)}`);
+        if (rampVolEnvExpr) {
+          tail.push(`volume='${rampVolEnvExpr}':eval=frame`);
+        } else if (Math.abs(effVol - 100) > 1) {
+          tail.push(`volume=${(effVol / 100).toFixed(2)}`);
+        }
         const effDur = p.sourceDur / prof.avgSpeed;
         const effFadeIn = p.fadeInSec ?? audioFadeInSec;
         const effFadeOut = p.fadeOutSec ?? audioFadeOutSec;
@@ -5728,6 +5895,7 @@ async function runLocalFfmpegToolInternal(
             tail.push(`afade=t=out:st=${Math.max(0, effDur - dOut).toFixed(2)}:d=${dOut.toFixed(2)}`);
           }
         }
+        if (!p.deferMasterDsp && loudnormLufs14) tail.push('loudnorm=I=-14:TP=-1.5:LRA=11');
         if (!p.deferMasterDsp && audioLimiter) tail.push('alimiter=limit=0.95');
         const rev = p.reversed ? ',areverse' : '';
         const tailStr = tail.length > 0 ? `,${tail.join(',')}` : '';
@@ -5942,6 +6110,29 @@ async function runLocalFfmpegToolInternal(
           curPad = 'smasked';
           nextIdx += 1;
         }
+        const activeSnapShapes = shapeOverlayPngs.filter(
+          (s) => timelinePlayheadSec >= s.startSec - 0.05 && timelinePlayheadSec <= s.endSec + 0.05
+        );
+        if (activeSnapShapes.length > 0) {
+          activeSnapShapes.forEach((sov, sIdx) => {
+            snapInputs.push('-i', sov.vfsName);
+            const sPad = `sshp${sIdx}`;
+            const outPad = `sshpo${sIdx}`;
+            const ovW = Math.max(2, makeEven(Math.round((sov.boxW / sov.canvasW) * snapW)));
+            const ovH = Math.max(2, makeEven(Math.round((sov.boxH / sov.canvasH) * snapH)));
+            const pt =
+              sov.motionKeyframes && sov.motionKeyframes.length > 0
+                ? evalMotionPointAt(sov.motionKeyframes, Math.max(0, timelinePlayheadSec - sov.startSec))
+                : {x: sov.centerX, y: sov.centerY};
+            const baseX = Math.round(pt.x * snapW - ovW / 2);
+            const baseY = Math.round(pt.y * snapH - ovH / 2);
+            snapChains.push(
+              `[${nextIdx}:v]scale=${ovW}:${ovH},format=rgba[${sPad}];[${curPad}][${sPad}]overlay=${baseX}:${baseY}[${outPad}]`
+            );
+            curPad = outPad;
+            nextIdx += 1;
+          });
+        }
         if (activeSnapTexts.length > 0) {
           activeSnapTexts.forEach((txt, tIdx) => {
             snapInputs.push('-i', txt.vfsName);
@@ -5955,8 +6146,14 @@ async function runLocalFfmpegToolInternal(
             const ovH = hasCropBox
               ? Math.max(2, makeEven(Math.round((txt.cropH! / txt.canvasH!) * snapH)))
               : snapH;
-            const baseX = hasCropBox ? Math.round((txt.cropX! / txt.canvasW!) * snapW) : 0;
-            const baseY = hasCropBox ? Math.round((txt.cropY! / txt.canvasH!) * snapH) : 0;
+            let baseX = hasCropBox ? Math.round((txt.cropX! / txt.canvasW!) * snapW) : 0;
+            let baseY = hasCropBox ? Math.round((txt.cropY! / txt.canvasH!) * snapH) : 0;
+            if (txt.motionKeyframes && txt.motionKeyframes.length > 0) {
+              const originSec = txt.motionOriginSec ?? txt.startSec;
+              const pt = evalMotionPointAt(txt.motionKeyframes, Math.max(0, timelinePlayheadSec - originSec));
+              baseX = Math.round(pt.x * snapW - ovW / 2);
+              baseY = Math.round(pt.y * snapH - ovH / 2);
+            }
             snapChains.push(
               `[${nextIdx}:v]scale=${ovW}:${ovH},format=rgba[${tPad}];[${curPad}][${tPad}]overlay=${baseX}:${baseY}[${outPad}]`
             );
@@ -6527,9 +6724,9 @@ async function runLocalFfmpegToolInternal(
                     const normOp = rawOp > 0 && rawOp <= 1.05 ? rawOp * 100 : rawOp;
                     return {
                       timeOffsetSec: Math.max(0, Number(k?.timeOffsetSec) || 0),
-                      // [Roadmap Stage 2 #2] Allow zoom-out down to 0.5x
+                      // [Roadmap Stage 2 #2] Allow zoom-out down to 0.5x; [S1-32] allow opacity down to 0%
                       zoom: Math.min(3, Math.max(0.5, Number(k?.zoom) || 1)),
-                      opacity: Math.min(100, Math.max(5, Number.isFinite(normOp) ? normOp : 100)),
+                      opacity: Math.min(100, Math.max(0, Number.isFinite(normOp) ? normOp : 100)),
                       posX: Math.min(100, Math.max(-100, Number(k?.posX) || 0)),
                       posY: Math.min(100, Math.max(-100, Number(k?.posY) || 0)),
                       rotation: Math.min(180, Math.max(-180, Number(k?.rotation) || 0)),
@@ -6989,6 +7186,7 @@ async function runLocalFfmpegToolInternal(
           v2OverlaySegments.length === 0 &&
           adjustmentLayerSegments.length === 0 &&
           parsedShapeClips.length === 0 &&
+          shapeOverlayPngs.length === 0 &&
           !hasOverlayPng &&
           (!inOutEnabled || inOutEndSec <= inOutStartSec + 0.15) &&
           (hasMaskPng ? 1 : 0) + (hasWatermarkPng ? 1 : 0) + timedTextOverlays.length <= 24;
@@ -6999,6 +7197,7 @@ async function runLocalFfmpegToolInternal(
           ((!isGif && v2OverlaySegments.length > 0) ||
             adjustmentLayerSegments.length > 0 ||
             parsedShapeClips.length > 0 ||
+            shapeOverlayPngs.length > 0 ||
             hasTimelineFxClips ||
             hasMaskPng ||
             timedTextOverlays.length > 0 ||
@@ -7009,7 +7208,9 @@ async function runLocalFfmpegToolInternal(
         const activeDownstreamPasses: string[] = [];
         if (!isGif && v2OverlaySegments.length > 0) activeDownstreamPasses.push('pip');
         if (!isGif && adjustmentLayerSegments.length > 0) activeDownstreamPasses.push('adj');
-        if (!isGif && parsedShapeClips.length > 0) activeDownstreamPasses.push('shape');
+        if (!isGif && (parsedShapeClips.length > 0 || shapeOverlayPngs.length > 0)) {
+          activeDownstreamPasses.push('shape');
+        }
         if (!canFuseSinglePass && hasTimelineFxClips) activeDownstreamPasses.push('fx');
         if (!canFuseSinglePass && (hasMaskPng || timedTextOverlays.length > 0 || hasWatermarkPng)) {
           activeDownstreamPasses.push('text');
@@ -7100,8 +7301,23 @@ async function runLocalFfmpegToolInternal(
               opts.chainsOut.push(`[${inIdx}:v]scale=${ovW}:${ovH},format=rgba[${scaledPad}]`);
             }
 
-            const xTerms: string[] = baseX !== 0 ? [String(baseX)] : [];
-            const yTerms: string[] = baseY !== 0 ? [String(baseY)] : [];
+            const hasMotionTrack = Boolean(item.motionKeyframes && item.motionKeyframes.length > 0);
+            const xTerms: string[] = [];
+            const yTerms: string[] = [];
+            if (hasMotionTrack) {
+              const adjMotionOrigin =
+                item.motionOriginSec !== undefined
+                  ? mapTimelineSecToExportSec(item.motionOriginSec)
+                  : adjStart;
+              const motionTimeVar = `max(0,t-${adjMotionOrigin.toFixed(3)})`;
+              const mxExpr = buildMotionAxisExpr(item.motionKeyframes!, 'x', motionTimeVar);
+              const myExpr = buildMotionAxisExpr(item.motionKeyframes!, 'y', motionTimeVar);
+              xTerms.push(`round((${mxExpr})*${outW}-${Math.round(ovW / 2)})`);
+              yTerms.push(`round((${myExpr})*${outH}-${Math.round(ovH / 2)})`);
+            } else {
+              if (baseX !== 0) xTerms.push(String(baseX));
+              if (baseY !== 0) yTerms.push(String(baseY));
+            }
             let enableExpr = `between(t,${stStr},${endStr})`;
 
             if (anim === 'slide_up') {
@@ -7642,6 +7858,9 @@ async function runLocalFfmpegToolInternal(
                   fadeInSec: effFadeIn,
                   fadeOutSec: seg.fadeOutSec,
                   deferMasterDsp: willMixExternalAudio,
+                  volumeKeyframes: seg.audioVolumeKeyframes,
+                  pan: seg.audioPan,
+                  preservePitch: seg.preservePitch !== false,
                 })
               : null;
 
@@ -8064,6 +8283,9 @@ async function runLocalFfmpegToolInternal(
                   fadeInSec: singleClipFadeIn,
                   fadeOutSec: singleClipFadeOut,
                   deferMasterDsp: willMixExternalAudio,
+                  volumeKeyframes: primaryClipMeta?.audioVolumeKeyframes,
+                  pan: primaryClipMeta?.audioPan,
+                  preservePitch: primaryClipMeta?.preservePitch !== false,
                 })
               : null;
             const gSeg = attachAudioComplex(complex, segAf, keepAudio, segRampAudio);
@@ -8186,6 +8408,9 @@ async function runLocalFfmpegToolInternal(
                   fadeInSec: singleClipFadeIn,
                   fadeOutSec: singleClipFadeOut,
                   deferMasterDsp: willMixExternalAudio,
+                  volumeKeyframes: primaryClipMeta?.audioVolumeKeyframes,
+                  pan: primaryClipMeta?.audioPan,
+                  preservePitch: primaryClipMeta?.preservePitch !== false,
                 })
               : null;
             const gMain = attachAudioComplex(complex, afList, keepAudio, mainRampAudio);
@@ -8517,13 +8742,19 @@ async function runLocalFfmpegToolInternal(
               ovPostOps.push(`setpts=PTS+${startT}/TB`);
               pipChains.push(`[${ovCurPad}]${ovPostOps.join(',')}[pip${ovIdx}]`);
             } else {
-              // [Roadmap Stage 2 #1, #2, #5] Full PiP parity: per-clip color/LUT/chromaKey, speedRamp, keyframes, clip animations & blend modes
+              // [Roadmap Stage 2 #1, #2, #5] Full PiP parity: per-clip rotate/flip, color/LUT/chromaKey, speedRamp, keyframes, clip animations & blend modes
               const pfx = `pip${ovIdx}_`;
-              const pipPreOps: string[] = [
+              const pipPreOps: string[] = [];
+              if (ov.rotateDeg === 90) pipPreOps.push('transpose=1');
+              else if (ov.rotateDeg === 180) pipPreOps.push('transpose=2,transpose=2');
+              else if (ov.rotateDeg === 270) pipPreOps.push('transpose=2');
+              if (ov.flipH) pipPreOps.push('hflip');
+              if (ov.flipV) pipPreOps.push('vflip');
+              pipPreOps.push(
                 `scale=${pipW}:${pipH}:force_original_aspect_ratio=increase`,
                 `crop=${pipW}:${pipH}`,
-                'setsar=1',
-              ];
+                'setsar=1'
+              );
               if (ov.colorGrading || clipLutVfsMap.has(ov)) {
                 pipPreOps.push(...buildColorGradeFilters(ov.colorGrading, clipLutVfsMap.get(ov) ?? null));
               }
@@ -8631,12 +8862,28 @@ async function runLocalFfmpegToolInternal(
                 );
                 pipPostOps.push(`colorkey=${ckCol}:${ckSim.toFixed(2)}:0.1`);
               }
-              const pipAvgOp =
-                pipKfs.length > 0
-                  ? pipKfs.reduce((s, k) => s + (Number.isFinite(k.opacity) ? k.opacity : 100), 0) / pipKfs.length
-                  : ov.opacity;
-              const pipAlpha = Math.min(1, Math.max(0.05, pipAvgOp / 100)).toFixed(2);
-              pipPostOps.push('format=rgba', `colorchannelmixer=aa=${pipAlpha}`);
+              const sortedPipOpKfs = [...pipKfs].sort((a, b) => a.timeOffsetSec - b.timeOffsetSec);
+              const pipOpVals = sortedPipOpKfs.map((k) => (Number.isFinite(k.opacity) ? k.opacity : 100));
+              const hasAnimPipOpacity =
+                sortedPipOpKfs.length >= 2 && Math.max(...pipOpVals) - Math.min(...pipOpVals) > 5;
+              if (hasAnimPipOpacity) {
+                const pipAlphaExpr = buildPiecewiseLerpExpr(
+                  sortedPipOpKfs,
+                  (k) => Math.max(0, Math.min(1, (Number.isFinite(k.opacity) ? k.opacity : 100) / 100)),
+                  't'
+                );
+                pipPostOps.push(
+                  'format=rgba',
+                  `geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(${pipAlphaExpr})'`
+                );
+              } else {
+                const pipAvgOp =
+                  pipKfs.length > 0
+                    ? pipOpVals.reduce((s, v) => s + v, 0) / pipOpVals.length
+                    : ov.opacity;
+                const pipAlpha = Math.min(1, Math.max(0, pipAvgOp / 100)).toFixed(2);
+                pipPostOps.push('format=rgba', `colorchannelmixer=aa=${pipAlpha}`);
+              }
               const pipMaskFilter = buildClipMaskAlphaFilter(ov.mask);
               if (pipMaskFilter) {
                 pipPostOps.push(pipMaskFilter);
@@ -8661,15 +8908,51 @@ async function runLocalFfmpegToolInternal(
             } else {
               const pipKfsForPos = !isFullFrame ? ov.keyframes ?? [] : [];
               const hasPipKfPos = pipKfsForPos.some((k) => Math.abs(k.posX) > 0.05 || Math.abs(k.posY) > 0.05);
-              const xOverlayExpr = hasPipKfPos
-                ? `'${pipX}+(${buildPiecewiseLerpExpr(pipKfsForPos, (k) => (k.posX / 100) * outW, `max(0,t-${startT.toFixed(3)})`)})'`
-                : String(pipX);
-              const yOverlayExpr = hasPipKfPos
-                ? `'${pipY}+(${buildPiecewiseLerpExpr(pipKfsForPos, (k) => (k.posY / 100) * outH, `max(0,t-${startT.toFixed(3)})`)})'`
-                : String(pipY);
-              pipChains.push(
-                `[${curVidPad}][pip${ovIdx}]overlay=x=${xOverlayExpr}:y=${yOverlayExpr}:enable='between(t,${startT},${endT})':eof_action=pass[${nextPad}]`
-              );
+              const pipZValsForCenter = pipKfsForPos.map((k) => Math.min(3, Math.max(0.5, k.zoom || 1)));
+              const hasPipKfZoom =
+                pipKfsForPos.length >= 2 && Math.max(...pipZValsForCenter) - Math.min(...pipZValsForCenter) > 0.03;
+              const zoomCenterX = hasPipKfZoom ? `+(${pipW}-w)/2` : '';
+              const zoomCenterY = hasPipKfZoom ? `+(${pipH}-h)/2` : '';
+              const xOverlayExpr =
+                hasPipKfPos || hasPipKfZoom
+                  ? `'${pipX}${zoomCenterX}${
+                      hasPipKfPos
+                        ? `+(${buildPiecewiseLerpExpr(pipKfsForPos, (k) => (k.posX / 100) * outW, `max(0,t-${startT.toFixed(3)})`)})`
+                        : ''
+                    }'`
+                  : String(pipX);
+              const yOverlayExpr =
+                hasPipKfPos || hasPipKfZoom
+                  ? `'${pipY}${zoomCenterY}${
+                      hasPipKfPos
+                        ? `+(${buildPiecewiseLerpExpr(pipKfsForPos, (k) => (k.posY / 100) * outH, `max(0,t-${startT.toFixed(3)})`)})`
+                        : ''
+                    }'`
+                  : String(pipY);
+              if (ovBlend && !isFullFrame) {
+                const ffBlendMode = ovBlend === 'add' ? 'addition' : ovBlend;
+                pipChains.push(`color=c=black@0.0:s=${outW}x${outH},format=rgba[bpzero${ovIdx}]`);
+                pipChains.push(
+                  `[bpzero${ovIdx}][pip${ovIdx}]overlay=x=${xOverlayExpr}:y=${yOverlayExpr}:enable='between(t,${startT},${endT})':eof_action=pass[bpplaced${ovIdx}]`
+                );
+                pipChains.push(`[bpplaced${ovIdx}]split=2[bprgb${ovIdx}][bpalpha_src${ovIdx}]`);
+                pipChains.push(`[${curVidPad}]split=2[bporig${ovIdx}][bpforblend${ovIdx}]`);
+                pipChains.push(`[bpforblend${ovIdx}]format=yuv420p[bpforblendy${ovIdx}]`);
+                pipChains.push(`[bprgb${ovIdx}]format=yuv420p[bprgby${ovIdx}]`);
+                pipChains.push(
+                  `[bpforblendy${ovIdx}][bprgby${ovIdx}]blend=all_mode=${ffBlendMode}:all_opacity=1[bpblended${ovIdx}]`
+                );
+                pipChains.push(`[bpalpha_src${ovIdx}]alphaextract[bpmask${ovIdx}]`);
+                pipChains.push(`[bpblended${ovIdx}]format=rgba[bpblendeda${ovIdx}]`);
+                pipChains.push(`[bpblendeda${ovIdx}][bpmask${ovIdx}]alphamerge[bpmasked${ovIdx}]`);
+                pipChains.push(
+                  `[bporig${ovIdx}][bpmasked${ovIdx}]overlay=0:0:enable='between(t,${startT},${endT})'[${nextPad}]`
+                );
+              } else {
+                pipChains.push(
+                  `[${curVidPad}][pip${ovIdx}]overlay=x=${xOverlayExpr}:y=${yOverlayExpr}:enable='between(t,${startT},${endT})':eof_action=pass[${nextPad}]`
+                );
+              }
             }
             curVidPad = nextPad;
 
@@ -8695,17 +8978,17 @@ async function runLocalFfmpegToolInternal(
                 'asetpts=PTS-STARTPTS',
                 'aformat=sample_rates=48000:channel_layouts=stereo',
               ];
-              const ovVolExpr = buildVolumeEnvelopeExpr(ov.audioVolumeKeyframes, masterFactor);
-              if (ovVolExpr) {
-                aChain.push(`volume='${ovVolExpr}':eval=frame`);
-              } else if (Math.abs(effGain - 1) > 0.01) {
-                aChain.push(`volume=${effGain.toFixed(3)}`);
-              }
               const ovPan = buildStereoPanFilter(ov.audioPan);
               if (ovPan) aChain.push(ovPan);
               aChain.push(...buildAtempoChain(ovAudSpeed, ov.preservePitch !== false));
               if (ov.reversed) {
                 aChain.push('areverse');
+              }
+              const ovVolExpr = buildVolumeEnvelopeExpr(ov.audioVolumeKeyframes, masterFactor);
+              if (ovVolExpr) {
+                aChain.push(`volume='${ovVolExpr}':eval=frame`);
+              } else if (Math.abs(effGain - 1) > 0.01) {
+                aChain.push(`volume=${effGain.toFixed(3)}`);
               }
               if (ov.fadeInSec > 0.05) {
                 const dIn = Math.min(ov.fadeInSec, Math.max(0.15, ovTimelineDur * 0.45));
@@ -8858,7 +9141,7 @@ async function runLocalFfmpegToolInternal(
         }
 
         // [Roadmap Stage 3B] Shape / Arrow / Regional Blur-Box & Pixelate-Box Censor Layer Pass
-        if (!isGif && parsedShapeClips.length > 0) {
+        if (!isGif && (parsedShapeClips.length > 0 || shapeOverlayPngs.length > 0)) {
           const [shpStart, shpEnd] = getPostPassRange('shape');
           beginStudioPass(
             shpStart,
@@ -8867,6 +9150,8 @@ async function runLocalFfmpegToolInternal(
             Math.max(0.5, totalDur)
           );
           const shpChains: string[] = [];
+          const shpInputs: string[] = [];
+          let nextShpInputIdx = 1;
           let curShpPad = '0:v';
           parsedShapeClips.forEach((shp, sIdx) => {
             const st = mapTimelineSecToExportSec(shp.timelineStart);
@@ -8881,25 +9166,33 @@ async function runLocalFfmpegToolInternal(
               const sB = `shpb_${sIdx}`;
               const sFx = `shpfx_${sIdx}`;
               const sOut = `shpo_${sIdx}`;
+              const hasShpMotion = Boolean(shp.motionKeyframes && shp.motionKeyframes.length > 0);
+              const shpLocalT = `max(0,t-${st.toFixed(3)})`;
+              const bxExpr = hasShpMotion
+                ? `'clip(round((${buildMotionAxisExpr(shp.motionKeyframes!, 'x', shpLocalT)})*${outW}-${Math.round(bw / 2)}),0,${Math.max(0, outW - bw)})'`
+                : String(bx);
+              const byExpr = hasShpMotion
+                ? `'clip(round((${buildMotionAxisExpr(shp.motionKeyframes!, 'y', shpLocalT)})*${outH}-${Math.round(bh / 2)}),0,${Math.max(0, outH - bh)})'`
+                : String(by);
               shpChains.push(`[${curShpPad}]split=2[${sA}][${sB}]`);
               if (shp.shapeType === 'blur_box') {
                 const blurRadius = Math.max(4, Math.min(28, Math.round(shp.blurStrength || 14)));
                 shpChains.push(
-                  `[${sB}]crop=${bw}:${bh}:${bx}:${by},boxblur=${blurRadius}:2[${sFx}]`
+                  `[${sB}]crop=${bw}:${bh}:${bxExpr}:${byExpr},boxblur=${blurRadius}:2[${sFx}]`
                 );
               } else {
                 const div = Math.max(4, Math.min(24, Math.round((shp.blurStrength || 14) * 0.7)));
                 const smW = makeEven(Math.max(4, Math.round(bw / div)));
                 const smH = makeEven(Math.max(4, Math.round(bh / div)));
                 shpChains.push(
-                  `[${sB}]crop=${bw}:${bh}:${bx}:${by},scale=${smW}:${smH}:flags=neighbor,scale=${bw}:${bh}:flags=neighbor[${sFx}]`
+                  `[${sB}]crop=${bw}:${bh}:${bxExpr}:${byExpr},scale=${smW}:${smH}:flags=neighbor,scale=${bw}:${bh}:flags=neighbor[${sFx}]`
                 );
               }
               shpChains.push(
-                `[${sA}][${sFx}]overlay=x=${bx}:y=${by}:enable='${enExpr}'[${sOut}]`
+                `[${sA}][${sFx}]overlay=x=${bxExpr}:y=${byExpr}:enable='${enExpr}'[${sOut}]`
               );
               curShpPad = sOut;
-            } else if (shp.shapeType === 'rect') {
+            } else if (shp.shapeType === 'rect' && !shapeOverlayPngIds.has(shp.id)) {
               const hexCol = (shp.color || '#F43F5E').replace('#', '0x');
               const op = Math.max(0.1, Math.min(1, (shp.opacity || 90) / 100)).toFixed(2);
               const tParam = shp.filled ? 'fill' : String(Math.max(2, Math.round(shp.strokeWidth || 4)));
@@ -8909,6 +9202,32 @@ async function runLocalFfmpegToolInternal(
               );
               curShpPad = sOut;
             }
+          });
+
+          // [S1-05/S1-06] Composite rasterized vector shapes (rect, circle, arrow + rotation + motionKeyframes)
+          shapeOverlayPngs.forEach((sov, pIdx) => {
+            const st = mapTimelineSecToExportSec(sov.startSec);
+            const en = Math.max(st + 0.08, mapTimelineSecToExportSec(sov.endSec));
+            const enExpr = `between(t,${st.toFixed(3)},${en.toFixed(3)})`;
+            const ovW = Math.max(2, makeEven(Math.round((sov.boxW / sov.canvasW) * outW)));
+            const ovH = Math.max(2, makeEven(Math.round((sov.boxH / sov.canvasH) * outH)));
+            shpInputs.push('-i', sov.vfsName);
+            const inIdx = nextShpInputIdx++;
+            const sScaled = `shppng_${pIdx}`;
+            const sOut = `shppngo_${pIdx}`;
+            shpChains.push(`[${inIdx}:v]scale=${ovW}:${ovH},format=rgba[${sScaled}]`);
+            const hasMotion = Boolean(sov.motionKeyframes && sov.motionKeyframes.length > 0);
+            const shpLocalT = `max(0,t-${st.toFixed(3)})`;
+            const xExpr = hasMotion
+              ? `'round((${buildMotionAxisExpr(sov.motionKeyframes!, 'x', shpLocalT)})*${outW}-${Math.round(ovW / 2)})'`
+              : String(Math.round(sov.centerX * outW - ovW / 2));
+            const yExpr = hasMotion
+              ? `'round((${buildMotionAxisExpr(sov.motionKeyframes!, 'y', shpLocalT)})*${outH}-${Math.round(ovH / 2)})'`
+              : String(Math.round(sov.centerY * outH - ovH / 2));
+            shpChains.push(
+              `[${curShpPad}][${sScaled}]overlay=x=${xExpr}:y=${yExpr}:enable='${enExpr}'[${sOut}]`
+            );
+            curShpPad = sOut;
           });
 
           if (shpChains.length > 0) {
@@ -8928,6 +9247,7 @@ async function runLocalFfmpegToolInternal(
               [
                 '-i',
                 currentFile,
+                ...shpInputs,
                 '-filter_complex',
                 shpChains.join(';'),
                 '-map',

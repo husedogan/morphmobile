@@ -35,6 +35,7 @@ import {
 } from '../../engine/videoTimelineEngine';
 import {formatBytes} from '../../data/models';
 import {checkExportMemoryRisk} from '../../engine/deviceGuard';
+import {hasNativeFfmpeg, isNativeApp} from '../../engine/nativeBridge';
 
 export const VIDEO_TRANSITION_OPTIONS: Array<{
   id: ClipTransitionType;
@@ -841,7 +842,7 @@ export const ExportConfirmPopup: React.FC<ExportConfirmPopupProps> = ({
     width: targetWidth,
     height: targetHeight,
     durationSec: totalTimelineDur,
-    isWasm: true,
+    isWasm: !(isNativeApp() && hasNativeFfmpeg()),
   });
 
   return createPortal(

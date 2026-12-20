@@ -1,9 +1,9 @@
 import {Directory, Filesystem} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
-import {MorphEnginesNative} from './morphEnginesBridge';
+import {MorphEnginesNative, hashNativeFileStreaming} from './morphEnginesBridge';
 import {ensureStoragePermission, isNativeApp, triggerWebDownload, writeBlobToNativeChunked} from './nativeBridge';
 import {getOwnApiHeaders} from './serverApi';
-import {extractGithubAssetDigest} from './downloadIntegrity';
+import {computeBlobHash, extractGithubAssetDigest, normalizeHexDigest} from './downloadIntegrity';
 
 declare const __MORPH_VERSION__: string;
 
@@ -15,7 +15,7 @@ export const PWA_WEB_URL = 'https://morphmobile.vercel.app';
 export const APP_VERSION: string =
   typeof __MORPH_VERSION__ === 'string' && __MORPH_VERSION__.trim().length > 0
     ? __MORPH_VERSION__
-    : '1.4.9-beta.4';
+    : '1.4.9-beta.5';
 
 export type VersionChannel = 'stable' | 'preview';
 
@@ -29,6 +29,29 @@ export interface UpdateDownloadProgress {
   message?: string;
 }
 
+export async function verifyApkDigest(
+  target: Blob | string,
+  expectedSha256?: string | null
+): Promise<{ok: boolean; status: 'verified' | 'mismatch' | 'unverified'; actualSha256?: string}> {
+  const expected = normalizeHexDigest(expectedSha256);
+  if (!expected || !/^[0-9a-f]{64}$/.test(expected)) {
+    return {ok: true, status: 'unverified'};
+  }
+  let actual = '';
+  if (typeof target === 'string') {
+    const res = await hashNativeFileStreaming(target, 'SHA-256');
+    actual = normalizeHexDigest(res?.hex);
+  } else {
+    actual = normalizeHexDigest(await computeBlobHash(target, 'SHA-256'));
+  }
+  if (!actual) {
+    return {ok: true, status: 'unverified'};
+  }
+  if (actual === expected) {
+    return {ok: true, status: 'verified', actualSha256: actual};
+  }
+  return {ok: false, status: 'mismatch', actualSha256: actual};
+}
 export function normalizeMorphRepoUrl(url: string | null | undefined): string {
   if (!url) return GITHUB_RELEASES_URL;
   return url.replace(/github\.com\/husedogan\/morph(?:mobile)?(?=\/|$)/gi, `github.com/${GITHUB_REPO}`);
@@ -259,7 +282,7 @@ export async function checkGithubUpdates(githubToken?: string): Promise<GithubUp
     apkDownloadUrl,
     apkSizeBytes,
     apkSha256,
-    apkIntegrityStatus: apkSha256 ? 'verified' : 'unverified',
+    apkIntegrityStatus: 'unverified',
     releaseTag,
     releaseChannel,
     commitMessage,
@@ -622,6 +645,14 @@ export async function downloadMorphApkInApp(
         forceRedownload: false,
       });
 
+      if (info?.apkSha256 && (res.filePath || res.uri)) {
+        const digestCheck = await verifyApkDigest(res.filePath || res.uri, info.apkSha256);
+        if (!digestCheck.ok) {
+          clearStoredApkMeta(fileName);
+          throw new Error('APK SHA-256 bütünlük doğrulaması başarısız oldu.');
+        }
+      }
+
       const finalSize = res.size || expectedSize || 15_000_000;
       const reused = Boolean(res.alreadyDownloaded);
       markApkAsDownloaded(res.fileName || fileName, finalSize, res.uri, undefined, res.filePath);
@@ -765,6 +796,12 @@ export async function downloadMorphApkInApp(
 
       if (!(await isValidApkBlob(blob))) {
         throw new Error('Invalid APK payload from stream endpoint');
+      }
+      if (info?.apkSha256) {
+        const digestCheck = await verifyApkDigest(blob, info.apkSha256);
+        if (!digestCheck.ok) {
+          throw new Error('APK SHA-256 bütünlük doğrulaması başarısız oldu.');
+        }
       }
 
       if (isNativeApp()) {

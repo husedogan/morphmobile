@@ -5,13 +5,109 @@ import {PickedFile} from '../data/models';
 import {canvasToBlob} from './imaging';
 import {ensurePdfWorker} from './pdfOps';
 
+const RTF_SKIP_DESTINATIONS = new Set([
+  'fonttbl',
+  'colortbl',
+  'stylesheet',
+  'info',
+  'pict',
+  'header',
+  'headerl',
+  'headerr',
+  'headerf',
+  'footer',
+  'footerl',
+  'footerr',
+  'footerf',
+  'listtable',
+  'listoverridetable',
+  'revtbl',
+  'rsidtbl',
+  'generator',
+  'mmathpr',
+  'themedata',
+  'colorschememapping',
+  'latentstyles',
+  'datastore',
+  'xmlnstbl',
+  'object',
+  'fldinst',
+]);
+
+function decodeWin1254Bytes(bytes: number[]): string {
+  if (bytes.length === 0) return '';
+  try {
+    return new TextDecoder('windows-1254').decode(new Uint8Array(bytes));
+  } catch {
+    try {
+      return new TextDecoder('windows-1252').decode(new Uint8Array(bytes));
+    } catch {
+      return String.fromCharCode(...bytes);
+    }
+  }
+}
+
+function stripRtfHeaderGroups(rtf: string): string {
+  let out = '';
+  let i = 0;
+  const len = rtf.length;
+  while (i < len) {
+    if (rtf[i] === '{') {
+      const rest = rtf.slice(i + 1);
+      const isIgnorable = /^\s*\\\*/.test(rest);
+      const destMatch = /^\s*\\([a-zA-Z]+)/.exec(rest);
+      const destName = destMatch ? destMatch[1].toLowerCase() : '';
+      if (isIgnorable || (destName && RTF_SKIP_DESTINATIONS.has(destName))) {
+        let depth = 1;
+        i++;
+        while (i < len && depth > 0) {
+          if (rtf[i] === '\\' && i + 1 < len) {
+            i += 2;
+            continue;
+          }
+          if (rtf[i] === '{') depth++;
+          else if (rtf[i] === '}') depth--;
+          i++;
+        }
+        continue;
+      }
+    }
+    out += rtf[i++];
+  }
+  return out;
+}
+
 function stripRtf(rtf: string): string {
-  return rtf
-    .replace(/\\par[d]?/g, '\n')
-    .replace(/\\tab/g, '\t')
-    .replace(/\\'[0-9a-fA-F]{2}/g, ' ')
+  const withoutGroups = stripRtfHeaderGroups(rtf);
+  const withUnicode = withoutGroups.replace(
+    /\\u(-?\d+)(?:\\'[0-9a-fA-F]{2}| ?[^\\{}]?)/g,
+    (_, numStr: string) => {
+      let code = parseInt(numStr, 10);
+      if (!Number.isFinite(code)) return '';
+      if (code < 0) code += 65536;
+      return String.fromCharCode(code);
+    }
+  );
+  const withHexDecoded = withUnicode.replace(/(?:\\'[0-9a-fA-F]{2})+/g, (seq) => {
+    const bytes: number[] = [];
+    const hexRe = /\\'([0-9a-fA-F]{2})/g;
+    let m: RegExpExecArray | null;
+    while ((m = hexRe.exec(seq)) !== null) {
+      bytes.push(parseInt(m[1], 16));
+    }
+    return decodeWin1254Bytes(bytes);
+  });
+
+  return withHexDecoded
+    .replace(/\\(par[d]?|line)\b ?/g, '\n')
+    .replace(/\\tab\b ?/g, '\t')
+    .replace(/\\~/g, ' ')
+    .replace(/\\_/g, '-')
+    .replace(/\\-/g, '')
+    .replace(/\\([\\{}])/g, '$1')
     .replace(/\\[a-zA-Z]+-?\d* ?/g, '')
     .replace(/[{}]/g, '')
+    .replace(/\r\n?/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -19,9 +115,14 @@ function stripRtf(rtf: string): string {
 function stripHtml(html: string): string {
   if (typeof DOMParser !== 'undefined') {
     const doc = new DOMParser().parseFromString(html, 'text/html');
+    doc.querySelectorAll('script, style, noscript').forEach((el) => el.remove());
     return (doc.body?.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim();
   }
-  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return html
+    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function parseCsvRows(raw: string, delimiter?: string): string[][] {
@@ -386,8 +487,25 @@ function wrapParagraph(ctx: CanvasRenderingContext2D, text: string, maxWidth: nu
     if (ctx.measureText(test).width <= maxWidth) {
       current = test;
     } else {
-      if (current) lines.push(current);
-      current = word;
+      if (current) {
+        lines.push(current);
+        current = '';
+      }
+      if (ctx.measureText(word).width <= maxWidth) {
+        current = word;
+      } else {
+        let chunk = '';
+        for (const ch of word) {
+          const nextChunk = chunk + ch;
+          if (chunk && ctx.measureText(nextChunk).width > maxWidth) {
+            lines.push(chunk);
+            chunk = ch;
+          } else {
+            chunk = nextChunk;
+          }
+        }
+        current = chunk;
+      }
     }
   }
   if (current) lines.push(current);
@@ -409,51 +527,58 @@ export async function documentToPdfBlob(
   const maxTextW = pageW - marginX * 2;
 
   const measureCanvas = document.createElement('canvas');
-  const mCtx = measureCanvas.getContext('2d');
-  if (!mCtx) throw new Error('Canvas unavailable');
-  mCtx.font = '400 24px "Plus Jakarta Sans", Arial, sans-serif';
+  const pageCanvas = document.createElement('canvas');
+  try {
+    const mCtx = measureCanvas.getContext('2d');
+    if (!mCtx) throw new Error('Canvas unavailable');
+    mCtx.font = '400 24px "Plus Jakarta Sans", Arial, sans-serif';
 
-  const wrappedLines: string[] = [];
-  for (const para of rawParagraphs) {
-    wrappedLines.push(...wrapParagraph(mCtx, para, maxTextW));
-  }
+    const wrappedLines: string[] = [];
+    for (const para of rawParagraphs) {
+      wrappedLines.push(...wrapParagraph(mCtx, para, maxTextW));
+    }
 
-  const linesPerPage = Math.max(10, Math.floor((pageH - marginY * 2) / lineH));
-  const totalPages = Math.max(1, Math.ceil(wrappedLines.length / linesPerPage));
-  const doc = await PDFDocument.create();
+    const linesPerPage = Math.max(10, Math.floor((pageH - marginY * 2) / lineH));
+    const totalPages = Math.max(1, Math.ceil(wrappedLines.length / linesPerPage));
+    const doc = await PDFDocument.create();
 
-  for (let p = 0; p < totalPages; p++) {
-    onProgress?.((p / totalPages) * 0.85);
-    const canvas = document.createElement('canvas');
-    canvas.width = pageW;
-    canvas.height = pageH;
-    const ctx = canvas.getContext('2d');
+    pageCanvas.width = pageW;
+    pageCanvas.height = pageH;
+    const ctx = pageCanvas.getContext('2d');
     if (!ctx) throw new Error('Canvas unavailable');
 
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, pageW, pageH);
-    ctx.fillStyle = '#18202C';
-    ctx.font = '400 24px "Plus Jakarta Sans", Arial, sans-serif';
-    ctx.textBaseline = 'top';
+    for (let p = 0; p < totalPages; p++) {
+      onProgress?.((p / totalPages) * 0.85);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, pageW, pageH);
+      ctx.fillStyle = '#18202C';
+      ctx.font = '400 24px "Plus Jakarta Sans", Arial, sans-serif';
+      ctx.textBaseline = 'top';
 
-    const slice = wrappedLines.slice(p * linesPerPage, (p + 1) * linesPerPage);
-    slice.forEach((line, idx) => {
-      ctx.fillText(line, marginX, marginY + idx * lineH);
-    });
+      const slice = wrappedLines.slice(p * linesPerPage, (p + 1) * linesPerPage);
+      slice.forEach((line, idx) => {
+        ctx.fillText(line, marginX, marginY + idx * lineH);
+      });
 
-    ctx.fillStyle = '#6E7B8F';
-    ctx.font = '500 18px "Plus Jakarta Sans", Arial, sans-serif';
-    ctx.fillText(`${p + 1} / ${totalPages}`, pageW - marginX - 60, pageH - 58);
+      ctx.fillStyle = '#6E7B8F';
+      ctx.font = '500 18px "Plus Jakarta Sans", Arial, sans-serif';
+      ctx.fillText(`${p + 1} / ${totalPages}`, pageW - marginX - 60, pageH - 58);
 
-    const jpgBlob = await canvasToBlob(canvas, 'jpg', 90);
-    const embedded = await doc.embedJpg(await jpgBlob.arrayBuffer());
-    const page = doc.addPage([595.28, 841.89]);
-    page.drawImage(embedded, {x: 0, y: 0, width: 595.28, height: 841.89});
+      const jpgBlob = await canvasToBlob(pageCanvas, 'jpg', 90);
+      const embedded = await doc.embedJpg(await jpgBlob.arrayBuffer());
+      const page = doc.addPage([595.28, 841.89]);
+      page.drawImage(embedded, {x: 0, y: 0, width: 595.28, height: 841.89});
+    }
+
+    onProgress?.(0.95);
+    const bytes = await doc.save();
+    return new Blob([new Uint8Array(bytes)], {type: 'application/pdf'});
+  } finally {
+    measureCanvas.width = 0;
+    measureCanvas.height = 0;
+    pageCanvas.width = 0;
+    pageCanvas.height = 0;
   }
-
-  onProgress?.(0.95);
-  const bytes = await doc.save();
-  return new Blob([new Uint8Array(bytes)], {type: 'application/pdf'});
 }
 
 function escapeXml(text: string): string {

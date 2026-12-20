@@ -11323,38 +11323,67 @@ public class MorphEnginesPlugin extends Plugin {
     // AndroidKeyStore AES/GCM Secret Vault + Streaming File Hash (1 MB buffer)
     // -------------------------------------------------------------------------
     private static final String VAULT_PREFS_NAME = "morph_secure_vault";
-    private static final String VAULT_KEY_ALIAS = "morph_vault_aes_v1";
+    private static final String VAULT_KEY_ALIAS_V1 = "morph_vault_aes_v1";
+    private static final String VAULT_KEY_ALIAS_V2 = "morph_vault_aes_v2";
+    private static final String VAULT_V2_PREFIX = "v2:";
     private static final String VAULT_KEYSTORE_PROVIDER = "AndroidKeyStore";
     private static final String VAULT_CIPHER_TRANSFORMATION = "AES/GCM/NoPadding";
     private static final int VAULT_GCM_IV_BYTES = 12;
     private static final int VAULT_GCM_TAG_BITS = 128;
     private static final int HASH_STREAM_BUFFER_BYTES = 1024 * 1024; // 1 MB
 
-    private SecretKey getOrCreateVaultSecretKey() throws Exception {
+    private SecretKey getOrCreateVaultSecretKeyV2() throws Exception {
         KeyStore keyStore = KeyStore.getInstance(VAULT_KEYSTORE_PROVIDER);
         keyStore.load(null);
-        if (keyStore.containsAlias(VAULT_KEY_ALIAS)) {
-            KeyStore.Entry entry = keyStore.getEntry(VAULT_KEY_ALIAS, null);
+        if (keyStore.containsAlias(VAULT_KEY_ALIAS_V2)) {
+            KeyStore.Entry entry = keyStore.getEntry(VAULT_KEY_ALIAS_V2, null);
             if (entry instanceof KeyStore.SecretKeyEntry) {
                 return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
             }
         }
         KeyGenerator keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, VAULT_KEYSTORE_PROVIDER);
         KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
-                VAULT_KEY_ALIAS,
+                VAULT_KEY_ALIAS_V2,
                 KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
         )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)
-                .setRandomizedEncryptionRequired(false)
+                .setRandomizedEncryptionRequired(true)
                 .build();
         keyGen.init(spec);
         return keyGen.generateKey();
     }
 
-    private void resetVaultKeyAndClearCorruptEntry(String key) {
+    private SecretKey getLegacyVaultSecretKeyV1() throws Exception {
+        KeyStore keyStore = KeyStore.getInstance(VAULT_KEYSTORE_PROVIDER);
+        keyStore.load(null);
+        if (keyStore.containsAlias(VAULT_KEY_ALIAS_V1)) {
+            KeyStore.Entry entry = keyStore.getEntry(VAULT_KEY_ALIAS_V1, null);
+            if (entry instanceof KeyStore.SecretKeyEntry) {
+                return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+            }
+        }
+        return null;
+    }
+
+    private void deleteVaultKeyAlias(String alias) {
         try {
+            KeyStore keyStore = KeyStore.getInstance(VAULT_KEYSTORE_PROVIDER);
+            keyStore.load(null);
+            if (keyStore.containsAlias(alias)) {
+                keyStore.deleteEntry(alias);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void resetVaultKeyAndClearCorruptEntry(String key, boolean deleteKeyAliases) {
+        try {
+            if (deleteKeyAliases) {
+                deleteVaultKeyAlias(VAULT_KEY_ALIAS_V2);
+                deleteVaultKeyAlias(VAULT_KEY_ALIAS_V1);
+            }
             Context ctx = getContext();
             if (ctx != null) {
                 ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
@@ -11384,16 +11413,18 @@ public class MorphEnginesPlugin extends Plugin {
             return;
         }
         try {
-            SecretKey secretKey = getOrCreateVaultSecretKey();
-            byte[] iv = new byte[VAULT_GCM_IV_BYTES];
-            new SecureRandom().nextBytes(iv);
+            SecretKey secretKey = getOrCreateVaultSecretKeyV2();
             Cipher cipher = Cipher.getInstance(VAULT_CIPHER_TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey, new GCMParameterSpec(VAULT_GCM_TAG_BITS, iv));
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey);
+            byte[] iv = cipher.getIV();
+            if (iv == null || iv.length != VAULT_GCM_IV_BYTES) {
+                throw new IllegalStateException("Unexpected GCM IV length from AndroidKeyStore");
+            }
             byte[] ciphertext = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
             byte[] combined = new byte[iv.length + ciphertext.length];
             System.arraycopy(iv, 0, combined, 0, iv.length);
             System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
-            String encoded = Base64.encodeToString(combined, Base64.NO_WRAP);
+            String encoded = VAULT_V2_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
             boolean saved = ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putString(key, encoded)
@@ -11401,6 +11432,30 @@ public class MorphEnginesPlugin extends Plugin {
             JSObject res = new JSObject();
             res.put("saved", saved);
             call.resolve(res);
+        } catch (KeyPermanentlyInvalidatedException err) {
+            deleteVaultKeyAlias(VAULT_KEY_ALIAS_V2);
+            try {
+                SecretKey freshKey = getOrCreateVaultSecretKeyV2();
+                Cipher cipher = Cipher.getInstance(VAULT_CIPHER_TRANSFORMATION);
+                cipher.init(Cipher.ENCRYPT_MODE, freshKey);
+                byte[] iv = cipher.getIV();
+                byte[] ciphertext = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+                byte[] combined = new byte[iv.length + ciphertext.length];
+                System.arraycopy(iv, 0, combined, 0, iv.length);
+                System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
+                String encoded = VAULT_V2_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
+                boolean saved = ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(key, encoded)
+                        .commit();
+                JSObject res = new JSObject();
+                res.put("saved", saved);
+                call.resolve(res);
+            } catch (Throwable retryErr) {
+                JSObject res = new JSObject();
+                res.put("saved", false);
+                call.resolve(res);
+            }
         } catch (Throwable err) {
             JSObject res = new JSObject();
             res.put("saved", false);
@@ -11428,10 +11483,12 @@ public class MorphEnginesPlugin extends Plugin {
             call.resolve(res);
             return;
         }
+        final boolean isV2 = encoded.startsWith(VAULT_V2_PREFIX);
+        final String payloadB64 = isV2 ? encoded.substring(VAULT_V2_PREFIX.length()) : encoded;
         try {
-            byte[] combined = Base64.decode(encoded, Base64.NO_WRAP);
+            byte[] combined = Base64.decode(payloadB64, Base64.NO_WRAP);
             if (combined.length <= VAULT_GCM_IV_BYTES) {
-                resetVaultKeyAndClearCorruptEntry(key);
+                resetVaultKeyAndClearCorruptEntry(key, false);
                 call.resolve(res);
                 return;
             }
@@ -11440,17 +11497,25 @@ public class MorphEnginesPlugin extends Plugin {
             System.arraycopy(combined, 0, iv, 0, VAULT_GCM_IV_BYTES);
             System.arraycopy(combined, VAULT_GCM_IV_BYTES, ciphertext, 0, ciphertext.length);
 
-            SecretKey secretKey = getOrCreateVaultSecretKey();
+            SecretKey secretKey = isV2 ? getOrCreateVaultSecretKeyV2() : getLegacyVaultSecretKeyV1();
+            if (secretKey == null) {
+                resetVaultKeyAndClearCorruptEntry(key, false);
+                call.resolve(res);
+                return;
+            }
             Cipher cipher = Cipher.getInstance(VAULT_CIPHER_TRANSFORMATION);
             cipher.init(Cipher.DECRYPT_MODE, secretKey, new GCMParameterSpec(VAULT_GCM_TAG_BITS, iv));
             byte[] plain = cipher.doFinal(ciphertext);
             res.put("value", new String(plain, StandardCharsets.UTF_8));
             call.resolve(res);
-        } catch (AEADBadTagException | KeyPermanentlyInvalidatedException | IllegalArgumentException err) {
-            resetVaultKeyAndClearCorruptEntry(key);
+        } catch (KeyPermanentlyInvalidatedException err) {
+            resetVaultKeyAndClearCorruptEntry(key, true);
+            call.resolve(res);
+        } catch (AEADBadTagException | IllegalArgumentException err) {
+            resetVaultKeyAndClearCorruptEntry(key, false);
             call.resolve(res);
         } catch (Throwable err) {
-            resetVaultKeyAndClearCorruptEntry(key);
+            resetVaultKeyAndClearCorruptEntry(key, false);
             call.resolve(res);
         }
     }

@@ -96,6 +96,8 @@ import {
   toggleQueuePause,
 } from '../engine/downloadQueueStore';
 import {expandUrlPattern} from '../engine/urlBatchGenerator';
+import {loadCookieVaultRaw, saveCookieVaultRaw} from '../engine/cookieVault';
+import {setPendingDownloadRuntimeHints} from '../engine/linkDownloader';
 
 export interface LinkDownloadFailureState {
   url: string;
@@ -567,6 +569,16 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [embedChapters, setEmbedChapters] = useState<boolean>(() => prefs?.proDlEmbedMetadata !== false);
   const [embedMetadata, setEmbedMetadata] = useState<boolean>(() => prefs?.proDlEmbedMetadata !== false);
   const [cookieText, setCookieText] = useState(() => loadSavedCookieProfile());
+
+  useEffect(() => {
+    let alive = true;
+    void loadCookieVaultRaw().then((val) => {
+      if (alive && val) setCookieText(val);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [showExtrasDrawer]);
 
   // History
   const [history, setHistory] = useState<DownloadHistoryEntry[]>(() => loadDownloadHistory());
@@ -1165,7 +1177,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         quality: q,
         thumbnailUrl: meta?.thumbnailUrl,
       });
-      if (cookieText.trim()) saveCookieProfile(cookieText);
+      if (cookieText.trim()) void saveCookieVaultRaw(cookieText);
       const opts = buildDownloadOptions(fmt, q, overrideEngine, committedStart, committedEnd);
       const metaTitleClean = meta?.title ? cleanMediaPageTitle(meta.title) : '';
       if (metaTitleClean && !isGenericMediaLabel(metaTitleClean)) {
@@ -4894,9 +4906,28 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             prefs={prefs}
             onUpdatePrefs={(patch) => onChangePrefs?.((prev) => ({...prev, ...patch}))}
             partialDownloads={partialDownloads}
-            onApplyVerifiedResumeUrl={(_part, freshUrl) => {
+            onApplyVerifiedResumeUrl={(part, freshUrl) => {
+              const mimeLow = (part.mimeType || '').toLowerCase();
+              const resumeFmt: 'video' | 'audio' | 'file' = mimeLow.startsWith('audio/')
+                ? 'audio'
+                : mimeLow.startsWith('video/')
+                  ? 'video'
+                  : 'file';
               setUrl(freshUrl);
+              setFormat(resumeFmt);
               setActiveTab('single');
+              if (part.hashKey) {
+                setPendingDownloadRuntimeHints(freshUrl, {resumeHashKey: part.hashKey});
+              }
+              void Promise.resolve(
+                onRun(freshUrl, {
+                  format: resumeFmt,
+                  engine: 'builtin',
+                  ...(part.referer ? {referer: part.referer} : {}),
+                })
+              ).finally(() => {
+                if (isNativeApp()) void refreshPartialDownloads();
+              });
             }}
             onClose={() => setShowExtrasDrawer(false)}
           />

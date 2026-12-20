@@ -27,19 +27,23 @@ jobs:
         id: meta
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          PATCH=$(echo "$VERSION" | awk -F. '{print $3}' | sed 's/[^0-9].*//')
-          if [ $((PATCH % 2)) -eq 1 ]; then
-            PRERELEASE=true
-            CHANNEL="Beta"
-          else
-            PRERELEASE=false
-            CHANNEL="Kararlı"
-          fi
+          case "$VERSION" in
+            *-*)
+              IS_PRE=true
+              LATEST=false
+              CHANNEL="Beta"
+              ;;
+            *)
+              IS_PRE=false
+              LATEST=true
+              CHANNEL="Kararlı"
+              ;;
+          esac
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "tag=v$VERSION" >> $GITHUB_OUTPUT
-          echo "prerelease=$PRERELEASE" >> $GITHUB_OUTPUT
           echo "channel=$CHANNEL" >> $GITHUB_OUTPUT
-          case "$VERSION" in *-*) echo "is_pre=true" >> $GITHUB_OUTPUT; echo "latest=false" >> $GITHUB_OUTPUT ;; *) echo "is_pre=false" >> $GITHUB_OUTPUT; echo "latest=true" >> $GITHUB_OUTPUT ;; esac
+          echo "is_pre=$IS_PRE" >> $GITHUB_OUTPUT
+          echo "latest=$LATEST" >> $GITHUB_OUTPUT
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -224,6 +228,7 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
@@ -255,7 +260,7 @@ jobs:
           fi
 
       - name: Sync public showcase docs to husedogan/morph (no source code)
-        if: steps.public_repo.outputs.enabled == 'true'
+        if: steps.public_repo.outputs.enabled == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         env:
           PUBLIC_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
           PUBLIC_REPO: husedogan/morph
@@ -294,7 +299,7 @@ jobs:
           rm -rf "$TMP_PUB"
 
       - name: Publish Public GitHub Release (husedogan/morph)
-        if: steps.public_repo.outputs.enabled == 'true'
+        if: steps.public_repo.outputs.enabled == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: softprops/action-gh-release@v2
         with:
           repository: husedogan/morph

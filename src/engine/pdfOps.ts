@@ -43,8 +43,11 @@ export function ensurePdfWorker(): Promise<void> {
   return pdfWorkerReadyPromise;
 }
 
-export function parsePageRanges(ranges: string): number[][] {
+export function parsePageRanges(ranges: string, maxPage?: number): number[][] {
   if (!ranges.trim()) return [];
+  const cap = typeof maxPage === 'number' && Number.isFinite(maxPage) && maxPage > 0
+    ? Math.floor(maxPage)
+    : 5000;
   return ranges
     .split(/[,;]+/)
     .map((part) => {
@@ -52,10 +55,15 @@ export function parsePageRanges(ranges: string): number[][] {
       if (!text) return [];
       if (text.includes('-')) {
         const [a, b] = text.split('-', 2);
-        const start = parseInt(a.trim(), 10);
-        const end = parseInt(b.trim(), 10);
-        if (!Number.isFinite(start) || start <= 0) return [];
-        const finalEnd = Number.isFinite(end) ? Math.max(1, end) : start;
+        const rawStart = parseInt(a.trim(), 10);
+        const rawEnd = parseInt(b.trim(), 10);
+        if (!Number.isFinite(rawStart) || rawStart <= 0) return [];
+        const rawFinalEnd = Number.isFinite(rawEnd) ? Math.max(1, rawEnd) : rawStart;
+        if (typeof maxPage === 'number' && maxPage > 0) {
+          if (Math.min(rawStart, rawFinalEnd) > cap) return [];
+        }
+        const start = Math.min(cap, rawStart);
+        const finalEnd = Math.min(cap, rawFinalEnd);
         const arr: number[] = [];
         if (start <= finalEnd) {
           for (let p = start; p <= finalEnd; p++) arr.push(p);
@@ -65,7 +73,7 @@ export function parsePageRanges(ranges: string): number[][] {
         return arr;
       }
       const page = parseInt(text, 10);
-      return Number.isFinite(page) && page > 0 ? [page] : [];
+      return Number.isFinite(page) && page > 0 && page <= cap ? [page] : [];
     })
     .filter((group) => group.length > 0);
 }
@@ -81,8 +89,9 @@ export async function imagesToPdfBlob(
   for (let i = 0; i < files.length; i++) {
     onProgress?.(i / files.length);
     const decoded = await decodeImage(files[i], 3200);
+    let canvas: HTMLCanvasElement | null = null;
     try {
-      const canvas = document.createElement('canvas');
+      canvas = document.createElement('canvas');
       canvas.width = decoded.width;
       canvas.height = decoded.height;
       const ctx = canvas.getContext('2d');
@@ -103,13 +112,22 @@ export async function imagesToPdfBlob(
 
       const [pageW, pageH] = pageSizePts ?? [decoded.width, decoded.height];
       const page = doc.addPage([pageW, pageH]);
+      const scale = pageSizePts
+        ? Math.min(pageW / Math.max(1, decoded.width), pageH / Math.max(1, decoded.height))
+        : 1;
+      const drawW = pageSizePts ? decoded.width * scale : pageW;
+      const drawH = pageSizePts ? decoded.height * scale : pageH;
       page.drawImage(embedded, {
-        x: 0,
-        y: 0,
-        width: pageW,
-        height: pageH,
+        x: (pageW - drawW) / 2,
+        y: (pageH - drawH) / 2,
+        width: drawW,
+        height: drawH,
       });
     } finally {
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
       decoded.bitmap.close();
     }
   }
@@ -150,7 +168,7 @@ export async function splitPdfBlobs(
   const total = src.getPageCount();
   if (total === 0) throw new Error('PDF has no pages.');
 
-  const parsedGroups = parsePageRanges(ranges);
+  const parsedGroups = parsePageRanges(ranges, total);
   let chunks: number[][];
   if (parsedGroups.length > 0) {
     chunks = parsedGroups;
@@ -198,7 +216,7 @@ export async function removePdfPagesBlob(
   if (total === 0) throw new Error('PDF sayfası bulunamadı.');
 
   const toDelete = new Set<number>();
-  for (const group of parsePageRanges(rangesToDelete)) {
+  for (const group of parsePageRanges(rangesToDelete, total)) {
     for (const p of group) {
       if (p >= 1 && p <= total) toDelete.add(p - 1);
     }
@@ -238,7 +256,7 @@ export async function extractOrReversePdfBlob(
   if (mode === 'reverse') {
     for (let i = total - 1; i >= 0; i--) targetIndices.push(i);
   } else {
-    const parsed = parsePageRanges(customRanges);
+    const parsed = parsePageRanges(customRanges, total);
     for (const group of parsed) {
       for (const p of group) {
         if (p >= 1 && p <= total) targetIndices.push(p - 1);
@@ -317,20 +335,25 @@ export async function pdfToImagesBlobs(
       const viewport = page.getViewport({scale});
 
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(viewport.width));
-      canvas.height = Math.max(1, Math.round(viewport.height));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas unavailable');
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      try {
+        canvas.width = Math.max(1, Math.round(viewport.width));
+        canvas.height = Math.max(1, Math.round(viewport.height));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas unavailable');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      await page.render({canvasContext: ctx, viewport, canvas}).promise;
-      const blob = await canvasToBlob(canvas, fmt, quality);
-      outputs.push({
-        name: `${baseName}-${pageNum}.${fmt}`,
-        blob,
-      });
-      page.cleanup();
+        await page.render({canvasContext: ctx, viewport, canvas}).promise;
+        const blob = await canvasToBlob(canvas, fmt, quality);
+        outputs.push({
+          name: `${baseName}-${pageNum}.${fmt}`,
+          blob,
+        });
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+        page.cleanup();
+      }
     }
   } finally {
     await loadingTask.destroy();
@@ -357,34 +380,39 @@ export async function grayscalePdfBlob(
       const renderVp = page.getViewport({scale: 1.85});
 
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(renderVp.width));
-      canvas.height = Math.max(1, Math.round(renderVp.height));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas unavailable');
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      try {
+        canvas.width = Math.max(1, Math.round(renderVp.width));
+        canvas.height = Math.max(1, Math.round(renderVp.height));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas unavailable');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      await page.render({canvasContext: ctx, viewport: renderVp, canvas}).promise;
-      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const px = imgData.data;
-      for (let i = 0; i < px.length; i += 4) {
-        const g = Math.round(0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]);
-        px[i] = g;
-        px[i + 1] = g;
-        px[i + 2] = g;
+        await page.render({canvasContext: ctx, viewport: renderVp, canvas}).promise;
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const px = imgData.data;
+        for (let i = 0; i < px.length; i += 4) {
+          const g = Math.round(0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]);
+          px[i] = g;
+          px[i + 1] = g;
+          px[i + 2] = g;
+        }
+        ctx.putImageData(imgData, 0, 0);
+
+        const jpgBlob = await canvasToBlob(canvas, 'jpg', 86);
+        const embedded = await outDoc.embedJpg(await jpgBlob.arrayBuffer());
+        const outPage = outDoc.addPage([origVp.width, origVp.height]);
+        outPage.drawImage(embedded, {
+          x: 0,
+          y: 0,
+          width: origVp.width,
+          height: origVp.height,
+        });
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+        page.cleanup();
       }
-      ctx.putImageData(imgData, 0, 0);
-
-      const jpgBlob = await canvasToBlob(canvas, 'jpg', 86);
-      const embedded = await outDoc.embedJpg(await jpgBlob.arrayBuffer());
-      const outPage = outDoc.addPage([origVp.width, origVp.height]);
-      outPage.drawImage(embedded, {
-        x: 0,
-        y: 0,
-        width: origVp.width,
-        height: origVp.height,
-      });
-      page.cleanup();
     }
   } finally {
     await loadingTask.destroy();

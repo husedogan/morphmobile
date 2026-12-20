@@ -6217,7 +6217,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     );
   };
 
-  const handleMoveShapeClip = (shapeId: string, nextStartSec: number) => {
+  const handleMoveShapeClip = (shapeId: string, nextStartSec: number, commit = false) => {
     setProject((prev) => {
       const updated = {
         ...prev,
@@ -6230,6 +6230,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       projectRef.current = updated;
       return updated;
     });
+    if (commit) commitDragSnapshot();
   };
 
   const handleDeleteShapeClip = (shapeId: string) => {
@@ -6370,7 +6371,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   };
 
   // [VE-13] Draggable timeline keyframe diamonds + Prev/Next keyframe navigation
-  const handleMoveKeyframe = (clipId: string, keyframeId: string, nextOffsetSec: number) => {
+  const handleMoveKeyframe = (
+    clipId: string,
+    keyframeId: string,
+    nextOffsetSec: number,
+    commit = false
+  ) => {
     setProject((prev) => {
       const updated = {
         ...prev,
@@ -6389,6 +6395,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       projectRef.current = updated;
       return updated;
     });
+    if (commit) commitDragSnapshot();
   };
 
   const handleJumpKeyframe = (direction: 'prev' | 'next') => {
@@ -9672,26 +9679,32 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         if (m > maxW) maxW = m;
       }
 
+      const hasMotionTrack = Boolean(tItem.motionKeyframes && tItem.motionKeyframes.length > 0);
       const hasCustomPos =
-        typeof tItem.customPosX === 'number' && typeof tItem.customPosY === 'number';
+        hasMotionTrack ||
+        (typeof tItem.customPosX === 'number' && typeof tItem.customPosY === 'number');
       if (hasCustomPos) {
         ctx.textAlign = 'center';
       }
 
-      const centerY = hasCustomPos
-        ? ch * (tItem.customPosY as number)
-        : tItem.posY === 'top'
-          ? Math.max(blockH / 2 + fontPx, ch * 0.14)
-          : tItem.posY === 'center'
-            ? ch * 0.5
-            : Math.min(ch - blockH / 2 - fontPx, ch * 0.85);
-      const anchorX = hasCustomPos
-        ? cw * (tItem.customPosX as number)
-        : tItem.align === 'left'
-          ? cw * 0.1
-          : tItem.align === 'right'
-            ? cw * 0.9
-            : cw * 0.5;
+      const centerY = hasMotionTrack
+        ? ch * 0.5
+        : hasCustomPos
+          ? ch * (tItem.customPosY as number)
+          : tItem.posY === 'top'
+            ? Math.max(blockH / 2 + fontPx, ch * 0.14)
+            : tItem.posY === 'center'
+              ? ch * 0.5
+              : Math.min(ch - blockH / 2 - fontPx, ch * 0.85);
+      const anchorX = hasMotionTrack
+        ? cw * 0.5
+        : hasCustomPos
+          ? cw * (tItem.customPosX as number)
+          : tItem.align === 'left'
+            ? cw * 0.1
+            : tItem.align === 'right'
+              ? cw * 0.9
+              : cw * 0.5;
 
       ctx.save();
       if (animOverride) {
@@ -9845,6 +9858,35 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     [drawTextClipToCanvas]
   );
 
+  const downsampleMotionKeyframes = useCallback(
+    (
+      pts: ReadonlyArray<{timeOffsetSec: number; x: number; y: number}> | undefined,
+      maxPts = 24
+    ): Array<{timeOffsetSec: number; x: number; y: number}> | undefined => {
+      if (!pts || pts.length === 0) return undefined;
+      const sorted = [...pts]
+        .filter(
+          (p) =>
+            Number.isFinite(p.timeOffsetSec) && Number.isFinite(p.x) && Number.isFinite(p.y)
+        )
+        .sort((a, b) => a.timeOffsetSec - b.timeOffsetSec)
+        .map((p) => ({
+          timeOffsetSec: Number(Math.max(0, p.timeOffsetSec).toFixed(3)),
+          x: Number(Math.max(0, Math.min(1, p.x)).toFixed(4)),
+          y: Number(Math.max(0, Math.min(1, p.y)).toFixed(4)),
+        }));
+      if (sorted.length === 0) return undefined;
+      if (sorted.length <= maxPts) return sorted;
+      const out: Array<{timeOffsetSec: number; x: number; y: number}> = [];
+      for (let i = 0; i < maxPts; i++) {
+        const idx = Math.round((i * (sorted.length - 1)) / (maxPts - 1));
+        out.push(sorted[idx]);
+      }
+      return out;
+    },
+    []
+  );
+
   // Render ALL timed text/caption clips with exact timeline windows, tight PNGs & native FFmpeg anim priority
   const buildTimedTextOverlays = useCallback((): Array<{
     pngDataUrl: string;
@@ -9860,6 +9902,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     cropH?: number;
     canvasW?: number;
     canvasH?: number;
+    motionKeyframes?: Array<{timeOffsetSec: number; x: number; y: number}>;
+    motionOriginSec?: number;
   }> => {
     const activeTexts = project.textClips
       .filter((tItem) => tItem.text.trim().length > 0 && tItem.durationSec > 0.05)
@@ -9881,6 +9925,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       cropH?: number;
       canvasW?: number;
       canvasH?: number;
+      motionKeyframes?: Array<{timeOffsetSec: number; x: number; y: number}>;
+      motionOriginSec?: number;
     }> = [];
 
     const NATIVE_FFMPEG_TEXT_ANIMS = new Set([
@@ -9936,6 +9982,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const hasIn = inAnim !== 'none';
       const hasOut = Boolean(outAnim && outAnim !== 'none');
       const hasLoop = Boolean(loopAnim && loopAnim !== 'none');
+      const motionKfs = downsampleMotionKeyframes(tItem.motionKeyframes, 24);
+      const motionFields = motionKfs
+        ? {motionKeyframes: motionKfs, motionOriginSec: startSec}
+        : {};
 
       // Native FFmpeg-supported In / Out(fade) / Loop(pulse|blink|float|shake|wave) clips emit 1 single tight-cropped PNG
       if (isSimpleNativeClip(tItem)) {
@@ -9948,6 +9998,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             animation: inAnim,
             ...(hasOut ? {animOut: outAnim} : {}),
             ...(hasLoop ? {loopAnimation: loopAnim, loopSpeed: tItem.loopAnimationSpeed ?? 1} : {}),
+            ...motionFields,
           });
         }
         continue;
@@ -9966,6 +10017,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             ...(NATIVE_FFMPEG_LOOP_ANIMS.has(loopAnim) && hasLoop
               ? {loopAnimation: loopAnim, loopSpeed: tItem.loopAnimationSpeed ?? 1}
               : {}),
+            ...motionFields,
           });
         }
         continue;
@@ -10035,7 +10087,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           const animStyle = evaluateTextAnimation(tItem, midLocal, dur);
           const cropped = renderCroppedTextClipPng(tItem, cw, ch, animStyle);
           if (cropped) {
-            list.push({...cropped, startSec: fStart, endSec: fEnd, animation: 'none'});
+            list.push({...cropped, startSec: fStart, endSec: fEnd, animation: 'none', ...motionFields});
             steppedFramesUsed++;
           }
         }
@@ -10056,6 +10108,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               startSec: Number((startSec + inDur).toFixed(3)),
               endSec: Number((startSec + outStartLocal).toFixed(3)),
               animation: 'none',
+              ...motionFields,
             });
           }
         }
@@ -10066,7 +10119,142 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       }
     }
     return list;
-  }, [project.textClips, renderCroppedTextClipPng, targetDimensions]);
+  }, [downsampleMotionKeyframes, project.textClips, renderCroppedTextClipPng, targetDimensions]);
+
+  // [S1-05/S1-06] Rasterize vector shapes (rect, circle, arrow + rotation) into tight RGBA PNGs for exact FFmpeg parity
+  const buildVectorShapeOverlays = useCallback((): Array<{
+    id: string;
+    pngDataUrl: string;
+    startSec: number;
+    endSec: number;
+    centerX: number;
+    centerY: number;
+    boxW: number;
+    boxH: number;
+    canvasW: number;
+    canvasH: number;
+    motionKeyframes?: Array<{timeOffsetSec: number; x: number; y: number}>;
+  }> => {
+    const shapes = (project.shapeClips ?? []).filter(
+      (s) =>
+        (s.shapeType === 'rect' || s.shapeType === 'circle' || s.shapeType === 'arrow') &&
+        s.durationSec > 0.05
+    );
+    if (shapes.length === 0) return [];
+    const cw = Math.min(1920, Math.max(320, targetDimensions.w));
+    const ch = Math.min(1920, Math.max(320, targetDimensions.h));
+    const out: Array<{
+      id: string;
+      pngDataUrl: string;
+      startSec: number;
+      endSec: number;
+      centerX: number;
+      centerY: number;
+      boxW: number;
+      boxH: number;
+      canvasW: number;
+      canvasH: number;
+      motionKeyframes?: Array<{timeOffsetSec: number; x: number; y: number}>;
+    }> = [];
+
+    for (const shape of shapes) {
+      const bw = Math.max(16, Math.round(shape.w * cw));
+      const bh = Math.max(16, Math.round(shape.h * ch));
+      const scaleFactor = Math.max(1, Math.min(cw, ch) / 480);
+      const strokePx = Math.max(2, Math.round((shape.strokeWidth || 4) * scaleFactor));
+      const rotDeg = Number(shape.rotation) || 0;
+      const pad = strokePx * 2 + 8;
+      let boxW = bw + pad * 2;
+      let boxH = bh + pad * 2;
+      if (Math.abs(rotDeg) > 0.5) {
+        const rad = (rotDeg * Math.PI) / 180;
+        const c = Math.abs(Math.cos(rad));
+        const s = Math.abs(Math.sin(rad));
+        boxW = Math.ceil(bw * c + bh * s) + pad * 2;
+        boxH = Math.ceil(bw * s + bh * c) + pad * 2;
+      }
+      boxW = Math.max(16, Math.min(cw, (boxW + 1) & ~1));
+      boxH = Math.max(16, Math.min(ch, (boxH + 1) & ~1));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = boxW;
+      canvas.height = boxH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.05, Math.min(1, (shape.opacity ?? 90) / 100));
+      ctx.translate(boxW / 2, boxH / 2);
+      if (Math.abs(rotDeg) > 0.5) {
+        ctx.rotate((rotDeg * Math.PI) / 180);
+      }
+
+      const color = shape.color || '#F43F5E';
+      if (shape.shapeType === 'rect') {
+        const radius = Math.min(Math.round(4 * scaleFactor), Math.floor(Math.min(bw, bh) / 4));
+        ctx.beginPath();
+        ctx.roundRect(-bw / 2, -bh / 2, bw, bh, radius);
+        if (shape.filled) {
+          ctx.fillStyle = color;
+          ctx.fill();
+        }
+        ctx.lineWidth = strokePx;
+        ctx.strokeStyle = color;
+        ctx.stroke();
+      } else if (shape.shapeType === 'circle') {
+        ctx.beginPath();
+        ctx.ellipse(0, 0, Math.max(2, bw / 2), Math.max(2, bh / 2), 0, 0, Math.PI * 2);
+        if (shape.filled) {
+          ctx.fillStyle = color;
+          ctx.fill();
+        }
+        ctx.lineWidth = strokePx;
+        ctx.strokeStyle = color;
+        ctx.stroke();
+      } else if (shape.shapeType === 'arrow') {
+        // Mirror PreviewMonitor.tsx SVG arrow (viewBox 0 0 100 40)
+        const sx = bw / 100;
+        const sy = bh / 40;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(2, (shape.strokeWidth || 4) * 1.4 * Math.min(sx, sy));
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-bw / 2 + 6 * sx, 0);
+        ctx.lineTo(-bw / 2 + 82 * sx, 0);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-bw / 2 + 68 * sx, -bh / 2 + 8 * sy);
+        ctx.lineTo(-bw / 2 + 88 * sx, 0);
+        ctx.lineTo(-bw / 2 + 68 * sx, -bh / 2 + 32 * sy);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      try {
+        const pngDataUrl = canvas.toDataURL('image/png');
+        const startSec = Math.max(0, Number(shape.timelineStart.toFixed(3)));
+        const endSec = Number((startSec + Math.max(0.1, shape.durationSec)).toFixed(3));
+        const motionKfs = downsampleMotionKeyframes(shape.motionKeyframes, 24);
+        out.push({
+          id: shape.id,
+          pngDataUrl,
+          startSec,
+          endSec,
+          centerX: Number((shape.x + shape.w / 2).toFixed(4)),
+          centerY: Number((shape.y + shape.h / 2).toFixed(4)),
+          boxW,
+          boxH,
+          canvasW: cw,
+          canvasH: ch,
+          ...(motionKfs ? {motionKeyframes: motionKfs} : {}),
+        });
+      } catch {
+        // Skip tainted/failed canvas
+      }
+    }
+    return out;
+  }, [downsampleMotionKeyframes, project.shapeClips, targetDimensions]);
 
   // Render pixel-accurate transparent-hole Mask Overlay PNG (circle / framed rect) for instant FFmpeg compositing
   const buildMaskOverlayPngDataUrl = useCallback((): string => {
@@ -10350,6 +10538,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     }
     if (project.shapeClips && project.shapeClips.length > 0) {
       payload.shapeClipsJson = JSON.stringify(project.shapeClips);
+      const vectorShapeOverlays = buildVectorShapeOverlays();
+      if (vectorShapeOverlays.length > 0) {
+        if (action === 'snapshot') {
+          const activeShapesAtPlayhead = vectorShapeOverlays.filter(
+            (ov) => playhead >= ov.startSec && playhead <= ov.endSec
+          );
+          if (activeShapesAtPlayhead.length > 0) {
+            payload.shapeOverlayPngsJson = JSON.stringify(activeShapesAtPlayhead);
+          }
+        } else {
+          payload.shapeOverlayPngsJson = JSON.stringify(vectorShapeOverlays);
+        }
+      }
     }
     if (project.inOutRange?.enabled && project.inOutRange.outSec > project.inOutRange.inSec + 0.1) {
       payload.inOutEnabled = '1';

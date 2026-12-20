@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {MorphTabBar} from './MorphTabBar';
 import {
   Copy,
@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {ExportItem, formatBytes} from '../data/models';
-import {DuplicateScanResult, findDuplicateFiles} from '../engine/duplicateFinder';
+import {DuplicateGroup, DuplicateScanResult, findDuplicateFiles} from '../engine/duplicateFinder';
 import {
   SmartAlbum,
   deleteExportItem,
@@ -21,15 +21,20 @@ import {
   listSmartAlbums,
   listTrashedItems,
   purgeExpiredTrash,
+  restoreAllTrashedItems,
   restoreExportItem,
   saveSmartAlbum,
   setItemTags,
 } from '../engine/libraryDb';
+import {hashNativeFileStreaming} from '../engine/morphEnginesBridge';
+import {isNativeApp} from '../engine/nativeBridge';
+import {useModalFocusTrap} from '../utils/focusTrap';
 
 export interface LibrarySmartDrawerProps {
   open: boolean;
   lang: Lang;
   items: ExportItem[];
+  trashRetentionDays?: number;
   onChanged: () => void;
   onApplySmartAlbumFilter?: (itemIds: string[] | null, albumName?: string) => void;
   onToast?: (msg: string) => void;
@@ -42,13 +47,18 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
   open,
   lang,
   items,
+  trashRetentionDays = 14,
   onChanged,
   onApplySmartAlbumFilter,
   onToast,
   onClose,
 }) => {
   const isTr = lang === 'tr';
+  const retentionDays = Math.max(1, Math.floor(trashRetentionDays || 14));
   const [tab, setTab] = useState<SmartTab>('trash');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalFocusTrap(dialogRef, open);
 
   // UX-03 Trash
   const [trashed, setTrashed] = useState<ExportItem[]>([]);
@@ -82,23 +92,75 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
     void reloadMeta();
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const runDuplicateScan = async () => {
     setScanningDups(true);
     try {
+      const blobItems = items.filter((it) => it.blob && it.blob.size > 0 && it.size > 0);
       const res = await findDuplicateFiles(
-        items
-          .filter((it) => it.blob && it.size > 0)
-          .map((it) => ({
-            id: it.id,
-            name: it.name,
-            size: it.size,
-            createdAt: it.createdAt,
-            readBytes: async () => new Uint8Array(await it.blob.arrayBuffer()),
-          }))
+        blobItems.map((it) => ({
+          id: it.id,
+          name: it.name,
+          size: it.size,
+          createdAt: it.createdAt,
+          readBytes: async () => new Uint8Array(await it.blob.arrayBuffer()),
+        }))
       );
-      setDupResult(res);
+
+      // S1-14: On Android, stream-hash disk-backed files (blob.size === 0) via native SHA-256 instead of hashing 0 bytes
+      const mergedGroups: DuplicateGroup[] = [...res.groups];
+      let totalDuplicateFiles = res.totalDuplicateFiles;
+      let totalReclaimableBytes = res.totalReclaimableBytes;
+
+      if (isNativeApp()) {
+        const diskItems = items.filter(
+          (it) => (!it.blob || it.blob.size === 0) && it.size > 0 && Boolean(it.nativeUri || it.nativePath)
+        );
+        const bySize = new Map<number, ExportItem[]>();
+        for (const it of diskItems) {
+          const bucket = bySize.get(it.size) ?? [];
+          bucket.push(it);
+          bySize.set(it.size, bucket);
+        }
+        const byHash = new Map<string, {size: number; items: Array<{id: string; name: string; createdAt: number}>}>();
+        for (const [size, bucket] of bySize.entries()) {
+          if (bucket.length < 2) continue;
+          for (const it of bucket) {
+            const targetPath = it.nativeUri || it.nativePath || '';
+            if (!targetPath) continue;
+            const hashed = await hashNativeFileStreaming(targetPath, 'SHA-256');
+            if (!hashed?.hex) continue;
+            const entry = byHash.get(hashed.hex) ?? {size, items: []};
+            entry.items.push({id: it.id, name: it.name, createdAt: it.createdAt});
+            byHash.set(hashed.hex, entry);
+          }
+        }
+        for (const [sha256, entry] of byHash.entries()) {
+          if (entry.items.length < 2) continue;
+          const sorted = [...entry.items].sort((a, b) => a.createdAt - b.createdAt);
+          const dupCount = sorted.length - 1;
+          const reclaimableBytes = dupCount * entry.size;
+          totalDuplicateFiles += dupCount;
+          totalReclaimableBytes += reclaimableBytes;
+          mergedGroups.push({sha256, size: entry.size, items: sorted, reclaimableBytes});
+        }
+        mergedGroups.sort((a, b) => b.reclaimableBytes - a.reclaimableBytes);
+      }
+
+      setDupResult({groups: mergedGroups, totalDuplicateFiles, totalReclaimableBytes});
     } finally {
       setScanningDups(false);
     }
@@ -165,8 +227,14 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={isTr ? 'Kitaplık Akıllı Araçları' : 'Library Smart Tools'}
+      onClick={onClose}
     >
-      <div className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
           <div>
             <h2 className="text-sm font-extrabold text-[var(--ink)]">
@@ -174,8 +242,8 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
             </h2>
             <p className="text-[11px] text-[var(--muted)]">
               {isTr
-                ? '30 günlük geri dönüşüm, SHA-256 yinelenen bulucu ve akıllı albümler'
-                : '30-day trash recovery, SHA-256 duplicate finder & smart albums'}
+                ? `${retentionDays} günlük geri dönüşüm, SHA-256 yinelenen bulucu ve akıllı albümler`
+                : `${retentionDays}-day trash recovery, SHA-256 duplicate finder & smart albums`}
             </p>
           </div>
           <button
@@ -210,25 +278,46 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
         <div className="flex-1 space-y-3 overflow-y-auto p-4">
           {tab === 'trash' && (
             <>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-[var(--muted)]">
                   {isTr
-                    ? 'Silinen öğeler 30 gün boyunca burada saklanır.'
-                    : 'Trashed items are kept for 30 days before auto-purge.'}
+                    ? `Silinen öğeler ${retentionDays} gün boyunca burada saklanır.`
+                    : `Trashed items are kept for ${retentionDays} days before auto-purge.`}
                 </p>
                 {trashed.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      for (const it of trashed) await deleteExportItem(it.id);
-                      await purgeExpiredTrash(0);
-                      await reloadMeta();
-                      onChanged();
-                    }}
-                    className="shrink-0 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-2.5 py-1 text-[11px] font-bold text-[var(--danger)]"
-                  >
-                    {isTr ? 'Boşalt' : 'Empty'}
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const restored = await restoreAllTrashedItems();
+                        await reloadMeta();
+                        onChanged();
+                        if (restored > 0) {
+                          onToast?.(
+                            isTr
+                              ? `${restored} öğe geri yüklendi.`
+                              : `${restored} item(s) restored.`
+                          );
+                        }
+                      }}
+                      className="flex shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--ink)]"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>{isTr ? 'Tümünü Geri Yükle' : 'Restore All'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        for (const it of trashed) await deleteExportItem(it.id);
+                        await purgeExpiredTrash(0);
+                        await reloadMeta();
+                        onChanged();
+                      }}
+                      className="shrink-0 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-2.5 py-1 text-[11px] font-bold text-[var(--danger)]"
+                    >
+                      {isTr ? 'Boşalt' : 'Empty'}
+                    </button>
+                  </div>
                 )}
               </div>
               {loadingTrash ? (
@@ -449,6 +538,7 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
                         await deleteSmartAlbum(alb.id);
                         await reloadMeta();
                       }}
+                      aria-label={isTr ? `${alb.name} albümünü sil` : `Delete album ${alb.name}`}
                       className="rounded-lg p-1.5 text-[var(--danger)]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />

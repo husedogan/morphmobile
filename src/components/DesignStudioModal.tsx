@@ -1,8 +1,9 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {MorphTabBar} from './MorphTabBar';
-import {Download, FileText, Layers, LayoutTemplate, Palette, Plus, Sparkles, Type, X} from 'lucide-react';
+import {Download, FileText, Layers, LayoutTemplate, Palette, Plus, Shapes, Sparkles, Trash2, Type, X} from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {OFFLINE_DESIGN_TEMPLATES} from '../data/designTemplates';
+import {useModalFocusTrap} from '../utils/focusTrap';
 import {
   BrandKit,
   CANVAS_SIZE_PRESETS,
@@ -10,7 +11,9 @@ import {
   DesignDocument,
   DesignLayer,
   applyBrandKitToDocument,
+  computeSnapPosition,
   exportDesignDocToPdfBytes,
+  isLightHexColor,
   magicResizeDocument,
   serializeDesignTemplateJson,
 } from '../engine/designEngine';
@@ -63,6 +66,36 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
   );
   const [sideTab, setSideTab] = useState<'templates' | 'layers' | 'resize' | 'brand'>('templates');
   const [busy, setBusy] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const [snapGuides, setSnapGuides] = useState<{x: number[]; y: number[]}>({x: [], y: []});
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    layerId: string;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
+
+  useModalFocusTrap(dialogRef, open);
+
+  useEffect(() => {
+    if (!open) {
+      setExportError('');
+      setSnapGuides({x: [], y: []});
+      dragRef.current = null;
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   const page = doc.pages[0];
   const selectedLayer = useMemo(
@@ -84,8 +117,20 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
     }));
   };
 
+  const deleteLayer = (id: string) => {
+    setDoc((prev) => ({
+      ...prev,
+      updatedAt: Date.now(),
+      pages: prev.pages.map((p, idx) =>
+        idx === 0 ? {...p, layers: p.layers.filter((l) => l.id !== id)} : p
+      ),
+    }));
+    setSelectedLayerId((cur) => (cur === id ? null : cur));
+  };
+
   const addTextLayer = () => {
     const id = `txt_${Date.now()}`;
+    const defaultTextColor = isLightHexColor(page.background) ? '#0F172A' : '#FFFFFF';
     const nextLayer: DesignLayer = {
       id,
       kind: 'text',
@@ -97,7 +142,7 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
       text: isTr ? 'Başlık Metni' : 'Headline Text',
       fontSize: 56,
       fontWeight: 'bold',
-      color: '#FFFFFF',
+      color: defaultTextColor,
     };
     setDoc((prev) => ({
       ...prev,
@@ -108,11 +153,20 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
 
   const handleExportPdf = async () => {
     setBusy(true);
+    setExportError('');
     try {
       const pdfBytes = await exportDesignDocToPdfBytes(doc);
       const blob = new Blob([new Uint8Array(pdfBytes)], {type: 'application/pdf'});
       const safeTitle = doc.title.replace(/[^a-zA-Z0-9_-]+/g, '_').toLowerCase() || 'morph_design';
       onExportFile?.(blob, `${safeTitle}.pdf`, isTr ? 'Tasarım Stüdyosu PDF' : 'Design Studio PDF');
+    } catch (err) {
+      setExportError(
+        err instanceof Error && err.message
+          ? err.message
+          : isTr
+            ? 'PDF dışa aktarılamadı. Lütfen tekrar deneyin.'
+            : 'Failed to export PDF. Please try again.'
+      );
     } finally {
       setBusy(false);
     }
@@ -127,8 +181,62 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
 
   const previewScale = Math.min(320 / doc.width, 320 / doc.height);
 
+  const handleLayerPointerDown = (e: React.PointerEvent<HTMLDivElement>, layer: DesignLayer) => {
+    e.stopPropagation();
+    setSelectedLayerId(layer.id);
+    if (layer.locked) return;
+    dragRef.current = {
+      layerId: layer.id,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startX: layer.x,
+      startY: layer.y,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors
+    }
+  };
+
+  const handleLayerPointerMove = (e: React.PointerEvent<HTMLDivElement>, layer: DesignLayer) => {
+    const drag = dragRef.current;
+    if (!drag || drag.layerId !== layer.id || drag.pointerId !== e.pointerId) return;
+    const dx = (e.clientX - drag.startClientX) / Math.max(0.01, previewScale);
+    const dy = (e.clientY - drag.startClientY) / Math.max(0.01, previewScale);
+    const rawX = Math.round(drag.startX + dx);
+    const rawY = Math.round(drag.startY + dy);
+    const others = page.layers.filter((l) => l.id !== layer.id && !l.hidden);
+    const snapped = computeSnapPosition(
+      {x: rawX, y: rawY, width: layer.width, height: layer.height},
+      others,
+      doc.width,
+      doc.height,
+      12
+    );
+    updateLayer(layer.id, {x: snapped.x, y: snapped.y});
+    setSnapGuides({x: snapped.guidesX, y: snapped.guidesY});
+  };
+
+  const handleLayerPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragRef.current && dragRef.current.pointerId === e.pointerId) {
+      dragRef.current = null;
+      setSnapGuides({x: [], y: []});
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore release errors
+      }
+    }
+  };
+
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={isTr ? 'Tasarım Stüdyosu' : 'Design Studio'}
@@ -176,10 +284,25 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
           </div>
         </div>
 
+        {/* Export Error Banner */}
+        {exportError && (
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3.5 py-2 text-xs font-semibold text-[var(--danger)]">
+            <span className="min-w-0 flex-1">{exportError}</span>
+            <button
+              type="button"
+              onClick={() => setExportError('')}
+              aria-label={isTr ? 'Hata mesajını kapat' : 'Dismiss error'}
+              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[11px] font-bold hover:bg-[var(--danger)]/15"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
         {/* Live Canvas Preview */}
         <div className="flex items-center justify-center border-b border-[var(--line)] bg-[var(--inset)] p-4">
           <div
-            className="relative overflow-hidden rounded-xl border border-[var(--line)] shadow-lg"
+            className="relative select-none overflow-hidden rounded-xl border border-[var(--line)] shadow-lg"
             style={{
               width: Math.round(doc.width * previewScale),
               height: Math.round(doc.height * previewScale),
@@ -197,13 +320,24 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
                 height: layer.height * previewScale,
                 opacity: layer.opacity ?? 1,
                 outline: active ? '2px solid #38BDF8' : undefined,
-                cursor: 'pointer',
+                cursor: layer.locked ? 'default' : 'grab',
+                touchAction: 'none',
+              };
+              const dragHandlers = {
+                onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => handleLayerPointerDown(e, layer),
+                onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => handleLayerPointerMove(e, layer),
+                onPointerUp: handleLayerPointerEnd,
+                onPointerCancel: handleLayerPointerEnd,
+                onLostPointerCapture: () => {
+                  dragRef.current = null;
+                  setSnapGuides({x: [], y: []});
+                },
               };
               if (layer.kind === 'shape') {
                 return (
                   <div
                     key={layer.id}
-                    onClick={() => setSelectedLayerId(layer.id)}
+                    {...dragHandlers}
                     style={{
                       ...style,
                       backgroundColor: layer.fill || '#3B82F6',
@@ -213,11 +347,23 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
                   />
                 );
               }
+              if (layer.kind === 'image' && layer.imageDataUrl) {
+                return (
+                  <div key={layer.id} {...dragHandlers} style={style}>
+                    <img
+                      src={layer.imageDataUrl}
+                      alt={layer.name}
+                      draggable={false}
+                      className="h-full w-full object-cover pointer-events-none"
+                    />
+                  </div>
+                );
+              }
               if (layer.kind === 'text') {
                 return (
                   <div
                     key={layer.id}
-                    onClick={() => setSelectedLayerId(layer.id)}
+                    {...dragHandlers}
                     style={{
                       ...style,
                       color: layer.color || '#FFFFFF',
@@ -235,25 +381,70 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
               }
               return null;
             })}
+            {snapGuides.x.map((gx, i) => (
+              <div
+                key={`gx-${i}`}
+                className="pointer-events-none absolute top-0 bottom-0 w-px bg-sky-400"
+                style={{left: gx * previewScale}}
+              />
+            ))}
+            {snapGuides.y.map((gy, i) => (
+              <div
+                key={`gy-${i}`}
+                className="pointer-events-none absolute right-0 left-0 h-px bg-sky-400"
+                style={{top: gy * previewScale}}
+              />
+            ))}
           </div>
         </div>
 
         {/* Selected Layer Quick Editor */}
-        {selectedLayer && selectedLayer.kind === 'text' && (
+        {selectedLayer && (
           <div className="flex items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-3 py-2">
-            <Type className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
-            <input
-              value={selectedLayer.text ?? ''}
-              onChange={(e) => updateLayer(selectedLayer.id, {text: e.target.value})}
-              className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs text-[var(--ink)]"
-            />
-            <input
-              type="color"
-              value={selectedLayer.color || '#FFFFFF'}
-              onChange={(e) => updateLayer(selectedLayer.id, {color: e.target.value})}
-              aria-label={isTr ? 'Metin rengi' : 'Text color'}
-              className="h-8 w-8 rounded-lg border border-[var(--line)] bg-transparent"
-            />
+            {selectedLayer.kind === 'text' ? (
+              <>
+                <Type className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                <input
+                  value={selectedLayer.text ?? ''}
+                  onChange={(e) => updateLayer(selectedLayer.id, {text: e.target.value})}
+                  className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs text-[var(--ink)]"
+                />
+                <input
+                  type="color"
+                  value={selectedLayer.color || '#FFFFFF'}
+                  onChange={(e) => updateLayer(selectedLayer.id, {color: e.target.value})}
+                  aria-label={isTr ? 'Metin rengi' : 'Text color'}
+                  className="h-8 w-8 rounded-lg border border-[var(--line)] bg-transparent"
+                />
+              </>
+            ) : selectedLayer.kind === 'shape' ? (
+              <>
+                <Shapes className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--ink)]">
+                  {selectedLayer.name}
+                </span>
+                <input
+                  type="color"
+                  value={selectedLayer.fill || '#3B82F6'}
+                  onChange={(e) => updateLayer(selectedLayer.id, {fill: e.target.value})}
+                  aria-label={isTr ? 'Şekil rengi' : 'Shape color'}
+                  className="h-8 w-8 rounded-lg border border-[var(--line)] bg-transparent"
+                />
+              </>
+            ) : (
+              <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--ink)]">
+                {selectedLayer.name}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => deleteLayer(selectedLayer.id)}
+              aria-label={isTr ? 'Katmanı sil' : 'Delete layer'}
+              title={isTr ? 'Katmanı sil' : 'Delete layer'}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--inset)] text-[var(--danger)] hover:border-[var(--danger)]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 

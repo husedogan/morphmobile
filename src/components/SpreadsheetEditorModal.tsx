@@ -1,6 +1,9 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Download, FileSpreadsheet, Plus, Save, X} from 'lucide-react';
 import {Lang} from '../data/i18n';
+import {PickedFile} from '../data/models';
+import {extractStructuredRows} from '../engine/officeOps';
+import {useModalFocusTrap} from '../utils/focusTrap';
 import {
   SpreadsheetSheet,
   colIndexToLetter,
@@ -9,6 +12,7 @@ import {
   exportSheetToXlsxBytes,
   importSheetFromXlsxBytes,
   sheetFromCsv,
+  sheetFromRows,
   sheetToCsv,
   toCellRef,
 } from '../engine/spreadsheetEngine';
@@ -34,9 +38,27 @@ export const SpreadsheetEditorModal: React.FC<SpreadsheetEditorModalProps> = ({
   const [sheet, setSheet] = useState<SpreadsheetSheet>(() => createEmptySheet(16, 8));
   const [selectedRef, setSelectedRef] = useState('A1');
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalFocusTrap(dialogRef, open);
 
   useEffect(() => {
     if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    setLoadError('');
     if (!file) {
       setSheet(createEmptySheet(16, 8));
       setSelectedRef('A1');
@@ -50,18 +72,42 @@ export const SpreadsheetEditorModal: React.FC<SpreadsheetEditorModalProps> = ({
           const bytes = new Uint8Array(await file.arrayBuffer());
           const loaded = await importSheetFromXlsxBytes(bytes);
           if (!cancelled) setSheet(loaded);
+        } else if (lower.endsWith('.ods') || lower.endsWith('.xls')) {
+          const ext = lower.endsWith('.ods') ? 'ods' : 'xls';
+          const mime = file.type || 'application/octet-stream';
+          const tempPicked: PickedFile = {
+            id: 'sheet_editor_import',
+            file: file instanceof File ? file : new File([file], fileName, {type: mime}),
+            name: fileName,
+            baseName: fileName.replace(/\.[^.]+$/, ''),
+            ext,
+            size: file.size,
+            mime,
+            kind: 'document',
+          };
+          const rows = await extractStructuredRows(tempPicked);
+          if (!cancelled) setSheet(sheetFromRows(rows));
         } else {
           const text = await file.text();
           if (!cancelled) setSheet(sheetFromCsv(text));
         }
-      } catch {
-        if (!cancelled) setSheet(createEmptySheet(16, 8));
+      } catch (err) {
+        if (!cancelled) {
+          setSheet(createEmptySheet(16, 8));
+          setLoadError(
+            err instanceof Error && err.message
+              ? err.message
+              : isTr
+                ? 'Tablo dosyası bozuk veya desteklenmiyor. Boş tablo açıldı.'
+                : 'Spreadsheet file is corrupt or unsupported. Opened an empty sheet.'
+          );
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, file, fileName]);
+  }, [open, file, fileName, isTr]);
 
   const rawFormula = sheet.cells[selectedRef] ?? '';
   const evaluatedSelected = useMemo(
@@ -80,7 +126,7 @@ export const SpreadsheetEditorModal: React.FC<SpreadsheetEditorModalProps> = ({
     });
   };
 
-  const baseName = fileName.replace(/\.(xlsx|csv)$/i, '') || 'tablo';
+  const baseName = fileName.replace(/\.(xlsx|xls|ods|csv|tsv)$/i, '') || 'tablo';
 
   const handleExport = async (kind: 'xlsx' | 'csv') => {
     setSaving(true);
@@ -103,6 +149,8 @@ export const SpreadsheetEditorModal: React.FC<SpreadsheetEditorModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={isTr ? 'Tablo Düzenleyici' : 'Spreadsheet Editor'}
@@ -148,6 +196,21 @@ export const SpreadsheetEditorModal: React.FC<SpreadsheetEditorModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Load Error Banner */}
+        {loadError && (
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3.5 py-2 text-xs font-semibold text-[var(--danger)]">
+            <span className="min-w-0 flex-1">{loadError}</span>
+            <button
+              type="button"
+              onClick={() => setLoadError('')}
+              aria-label={isTr ? 'Hata mesajını kapat' : 'Dismiss error'}
+              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[11px] font-bold hover:bg-[var(--danger)]/15"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {/* Formula Bar */}
         <div className="flex items-center gap-2 border-b border-[var(--line)] bg-[var(--inset)] px-3 py-2">
@@ -217,14 +280,14 @@ export const SpreadsheetEditorModal: React.FC<SpreadsheetEditorModalProps> = ({
         </div>
 
         {/* Footer quick row/col add */}
-        <div className="flex items-center justify-between border-t border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-[11px]">
           <span className="text-[var(--muted)]">
             {isTr ? 'Formüller: SUM, AVG, MIN, MAX, COUNT, IF, ROUND, CONCAT' : 'Formulas: SUM, AVG, MIN, MAX, COUNT, IF, ROUND, CONCAT'}
           </span>
           <button
             type="button"
             onClick={() => setSheet((prev) => ({...prev, rows: prev.rows + 5}))}
-            className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 font-bold text-[var(--ink)]"
+            className="flex shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 font-bold text-[var(--ink)]"
           >
             <Plus className="h-3 w-3" />
             <span>{isTr ? '+5 Satır' : '+5 Rows'}</span>

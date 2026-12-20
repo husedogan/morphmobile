@@ -70,33 +70,38 @@ export function usePdfPagePreviews(
         for (let pageNum = 1; pageNum <= limit; pageNum++) {
           if (cancelled) break;
           const page = await pdf.getPage(pageNum);
-          if (cancelled) {
-            page.cleanup();
-            break;
-          }
-          const baseVp = page.getViewport({scale: 1});
-          const scale = Math.max(0.25, Math.min(2.5, targetWidth / Math.max(1, baseVp.width)));
-          const vp = page.getViewport({scale});
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(vp.width));
-          canvas.height = Math.max(1, Math.round(vp.height));
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            await page.render({canvasContext: ctx, viewport: vp, canvas}).promise;
-            const url = canvas.toDataURL('image/jpeg', 0.84);
-            collected.push({
-              pageNum,
-              url,
-              width: Math.round(baseVp.width),
-              height: Math.round(baseVp.height),
-            });
-            if (!cancelled) {
-              setPages([...collected]);
+          let canvas: HTMLCanvasElement | null = null;
+          try {
+            if (cancelled) break;
+            const baseVp = page.getViewport({scale: 1});
+            const scale = Math.max(0.25, Math.min(2.5, targetWidth / Math.max(1, baseVp.width)));
+            const vp = page.getViewport({scale});
+            canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(vp.width));
+            canvas.height = Math.max(1, Math.round(vp.height));
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              await page.render({canvasContext: ctx, viewport: vp, canvas}).promise;
+              const url = canvas.toDataURL('image/jpeg', 0.84);
+              collected.push({
+                pageNum,
+                url,
+                width: Math.round(baseVp.width),
+                height: Math.round(baseVp.height),
+              });
+              if (!cancelled) {
+                setPages([...collected]);
+              }
             }
+          } finally {
+            if (canvas) {
+              canvas.width = 0;
+              canvas.height = 0;
+            }
+            page.cleanup();
           }
-          page.cleanup();
         }
       } catch (err) {
         if (!cancelled) {
@@ -1508,6 +1513,12 @@ export const PdfWatermarkVisualPreview: React.FC<{
               updateFromPointer(e.clientX, e.clientY);
             }}
             onPointerUp={(e) => {
+              draggingRef.current = false;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            }}
+            onPointerCancel={(e) => {
               draggingRef.current = false;
               if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                 e.currentTarget.releasePointerCapture(e.pointerId);

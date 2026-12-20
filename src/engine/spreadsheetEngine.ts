@@ -170,6 +170,89 @@ function evaluateCondition(condExpr: string, resolveToken: (tok: string) => stri
   return Boolean(v && v !== '0' && v !== 'FALSE');
 }
 
+function isFormulaError(val: string): boolean {
+  return val.startsWith('#');
+}
+
+function isSingleQuotedLiteral(expr: string): boolean {
+  if (expr.length < 2) return false;
+  const q = expr[0];
+  if ((q !== '"' && q !== "'") || expr[expr.length - 1] !== q) return false;
+  for (let i = 1; i < expr.length - 1; i++) {
+    if (expr[i] === q) return false;
+  }
+  return true;
+}
+
+function matchWholeFunctionCall(expr: string): {fnName: string; argText: string} | null {
+  const m = /^([A-Z]+)\(/i.exec(expr);
+  if (!m || !expr.endsWith(')')) return null;
+  let depth = 0;
+  let inStr: '"' | "'" | null = null;
+  for (let i = m[0].length - 1; i < expr.length; i++) {
+    const ch = expr[i];
+    if (inStr) {
+      if (ch === inStr) inStr = null;
+    } else if (ch === '"' || ch === "'") {
+      inStr = ch;
+    } else if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        if (i === expr.length - 1) {
+          return {fnName: m[1].toUpperCase(), argText: expr.slice(m[0].length, -1)};
+        }
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function findInnermostFunctionCall(
+  expr: string
+): {start: number; end: number; fnName: string; argText: string} | null {
+  const stack: Array<{start: number; openIdx: number; fnName: string | null}> = [];
+  let inStr: '"' | "'" | null = null;
+
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (inStr) {
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inStr = ch;
+      continue;
+    }
+    if (ch === '(') {
+      let nameStart = i;
+      while (nameStart > 0 && /[A-Z]/i.test(expr[nameStart - 1])) {
+        nameStart--;
+      }
+      const hasName =
+        nameStart < i && (nameStart === 0 || !/[A-Z0-9_]/i.test(expr[nameStart - 1]));
+      stack.push({
+        start: hasName ? nameStart : i,
+        openIdx: i,
+        fnName: hasName ? expr.slice(nameStart, i).toUpperCase() : null,
+      });
+    } else if (ch === ')' && stack.length > 0) {
+      const top = stack.pop()!;
+      if (top.fnName) {
+        return {
+          start: top.start,
+          end: i + 1,
+          fnName: top.fnName,
+          argText: expr.slice(top.openIdx + 1, i),
+        };
+      }
+    }
+  }
+  return null;
+}
+
 export function evaluateSheetCell(
   sheet: SpreadsheetSheet,
   ref: string,
@@ -184,105 +267,141 @@ export function evaluateSheetCell(
   const nextVisiting = new Set(visiting);
   nextVisiting.add(key);
 
+  const evalFunctionCall = (fnName: string, argText: string): string => {
+    const args = splitFormulaArgs(argText);
+
+    const collectValues = (argList: string[]): string[] => {
+      const out: string[] = [];
+      for (const a of argList) {
+        if (/^[A-Z]+\d+:[A-Z]+\d+$/i.test(a)) {
+          for (const r of expandCellRange(a)) {
+            const v = evaluateSheetCell(sheet, r, nextVisiting);
+            if (isFormulaError(v)) throw new Error(v);
+            out.push(v);
+          }
+        } else {
+          const v = evalSub(a);
+          if (isFormulaError(v)) throw new Error(v);
+          out.push(v);
+        }
+      }
+      return out;
+    };
+
+    const collectNumbers = (argList: string[]): number[] =>
+      collectValues(argList)
+        .map((s) => (s.trim() === '' ? NaN : Number(s)))
+        .filter((n) => Number.isFinite(n));
+
+    if (fnName === 'SUM') {
+      return String(collectNumbers(args).reduce((a, b) => a + b, 0));
+    }
+    if (fnName === 'AVG' || fnName === 'AVERAGE') {
+      const nums = collectNumbers(args);
+      return nums.length === 0 ? '0' : String(nums.reduce((a, b) => a + b, 0) / nums.length);
+    }
+    if (fnName === 'MIN') {
+      const nums = collectNumbers(args);
+      return nums.length === 0 ? '0' : String(Math.min(...nums));
+    }
+    if (fnName === 'MAX') {
+      const nums = collectNumbers(args);
+      return nums.length === 0 ? '0' : String(Math.max(...nums));
+    }
+    if (fnName === 'COUNT') {
+      return String(collectNumbers(args).length);
+    }
+    if (fnName === 'ABS') {
+      const v = evalSub(args[0] || '0');
+      if (isFormulaError(v)) return v;
+      const n = Number(v);
+      return Number.isFinite(n) ? String(Math.abs(n)) : '#VALUE!';
+    }
+    if (fnName === 'ROUND') {
+      const v0 = evalSub(args[0] || '0');
+      if (isFormulaError(v0)) return v0;
+      const v1 = evalSub(args[1] || '0');
+      if (isFormulaError(v1)) return v1;
+      const n = Number(v0);
+      const digits = Number(v1);
+      if (!Number.isFinite(n) || !Number.isFinite(digits)) return '#VALUE!';
+      const p = Math.pow(10, Math.max(0, Math.min(8, Math.round(digits || 0))));
+      return String(Math.round(n * p) / p);
+    }
+    if (fnName === 'IF') {
+      const cond = evaluateCondition(args[0] || '', (t) => {
+        const res = evalSub(t);
+        if (isFormulaError(res)) throw new Error(res);
+        return res;
+      });
+      return cond ? evalSub(args[1] || '') : evalSub(args[2] || '');
+    }
+    if (fnName === 'CONCAT') {
+      return collectValues(args).join('');
+    }
+    if (fnName === 'LEN') {
+      const v = evalSub(args[0] || '');
+      if (isFormulaError(v)) return v;
+      return String(v.length);
+    }
+    if (fnName === 'UPPER') {
+      const v = evalSub(args[0] || '');
+      if (isFormulaError(v)) return v;
+      return v.toUpperCase();
+    }
+    if (fnName === 'LOWER') {
+      const v = evalSub(args[0] || '');
+      if (isFormulaError(v)) return v;
+      return v.toLowerCase();
+    }
+    return '#NAME?';
+  };
+
   const evalSub = (exprRaw: string): string => {
     const expr = exprRaw.trim();
     if (!expr) return '';
-    if ((expr.startsWith('"') && expr.endsWith('"')) || (expr.startsWith("'") && expr.endsWith("'"))) {
+    if (isFormulaError(expr)) return expr;
+    if (isSingleQuotedLiteral(expr)) {
       return expr.slice(1, -1);
     }
     if (/^[A-Z]+\d+$/i.test(expr)) {
       return evaluateSheetCell(sheet, expr, nextVisiting);
     }
 
-    // Function call: NAME(args...)
-    const fnMatch = /^([A-Z]+)\(([\s\S]*)\)$/i.exec(expr);
-    if (fnMatch) {
-      const fnName = fnMatch[1].toUpperCase();
-      const args = splitFormulaArgs(fnMatch[2]);
+    // Whole-expression single function call (preserves string-returning functions like IF/CONCAT)
+    const wholeFn = matchWholeFunctionCall(expr);
+    if (wholeFn) {
+      return evalFunctionCall(wholeFn.fnName, wholeFn.argText);
+    }
 
-      const collectValues = (argList: string[]): string[] => {
-        const out: string[] = [];
-        for (const a of argList) {
-          if (/^[A-Z]+\d+:[A-Z]+\d+$/i.test(a)) {
-            for (const r of expandCellRange(a)) {
-              const v = evaluateSheetCell(sheet, r, nextVisiting);
-              if (v === '#CYCLE!') throw new Error('#CYCLE!');
-              out.push(v);
-            }
-          } else {
-            const v = evalSub(a);
-            if (v === '#CYCLE!') throw new Error('#CYCLE!');
-            out.push(v);
-          }
-        }
-        return out;
-      };
-
-      const collectNumbers = (argList: string[]): number[] =>
-        collectValues(argList)
-          .map((s) => (s.trim() === '' ? NaN : Number(s)))
-          .filter((n) => Number.isFinite(n));
-
-      if (fnName === 'SUM') {
-        return String(collectNumbers(args).reduce((a, b) => a + b, 0));
-      }
-      if (fnName === 'AVG' || fnName === 'AVERAGE') {
-        const nums = collectNumbers(args);
-        return nums.length === 0 ? '0' : String(nums.reduce((a, b) => a + b, 0) / nums.length);
-      }
-      if (fnName === 'MIN') {
-        const nums = collectNumbers(args);
-        return nums.length === 0 ? '0' : String(Math.min(...nums));
-      }
-      if (fnName === 'MAX') {
-        const nums = collectNumbers(args);
-        return nums.length === 0 ? '0' : String(Math.max(...nums));
-      }
-      if (fnName === 'COUNT') {
-        return String(collectNumbers(args).length);
-      }
-      if (fnName === 'ABS') {
-        const n = Number(evalSub(args[0] || '0'));
-        return Number.isFinite(n) ? String(Math.abs(n)) : '#VALUE!';
-      }
-      if (fnName === 'ROUND') {
-        const n = Number(evalSub(args[0] || '0'));
-        const digits = Number(evalSub(args[1] || '0'));
-        if (!Number.isFinite(n)) return '#VALUE!';
-        const p = Math.pow(10, Math.max(0, Math.min(8, Math.round(digits || 0))));
-        return String(Math.round(n * p) / p);
-      }
-      if (fnName === 'IF') {
-        const cond = evaluateCondition(args[0] || '', (t) => evalSub(t));
-        return cond ? evalSub(args[1] || '') : evalSub(args[2] || '');
-      }
-      if (fnName === 'CONCAT') {
-        return collectValues(args).join('');
-      }
-      if (fnName === 'LEN') {
-        return String(evalSub(args[0] || '').length);
-      }
-      if (fnName === 'UPPER') {
-        return evalSub(args[0] || '').toUpperCase();
-      }
-      if (fnName === 'LOWER') {
-        return evalSub(args[0] || '').toLowerCase();
-      }
-      return '#NAME?';
+    // Iteratively resolve innermost FUNC(...) calls inside compound expressions (e.g. =SUM(A1:A3)+SUM(B1:B3) or =SUM(A1:A3)+10)
+    let resolvedExpr = expr;
+    for (let iter = 0; iter < 64; iter++) {
+      const inner = findInnermostFunctionCall(resolvedExpr);
+      if (!inner) break;
+      const fnVal = evalFunctionCall(inner.fnName, inner.argText);
+      if (isFormulaError(fnVal)) return fnVal;
+      resolvedExpr =
+        resolvedExpr.slice(0, inner.start) + fnVal + resolvedExpr.slice(inner.end);
     }
 
     // Substitute inline cell refs inside arithmetic expressions (e.g. A1+B1*2)
-    let cycleHit = false;
-    const replaced = expr.replace(/\b([A-Z]+\d+)\b/gi, (match) => {
+    let errHit: string | null = null;
+    const replaced = resolvedExpr.replace(/\b([A-Z]+\d+)\b/gi, (match) => {
       const v = evaluateSheetCell(sheet, match, nextVisiting);
-      if (v === '#CYCLE!') {
-        cycleHit = true;
+      if (isFormulaError(v)) {
+        if (!errHit) errHit = v;
         return '0';
       }
+      if (v.trim() === '') return '0';
       const n = Number(v);
-      return Number.isFinite(n) ? String(n) : '0';
+      if (!Number.isFinite(n)) {
+        if (!errHit) errHit = '#VALUE!';
+        return '0';
+      }
+      return String(n);
     });
-    if (cycleHit) return '#CYCLE!';
+    if (errHit) return errHit;
     const num = evaluateArithmetic(replaced);
     return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(6)));
   };
@@ -298,47 +417,97 @@ export function createEmptySheet(rows = 20, cols = 8, name = 'Sheet1'): Spreadsh
   return {name, rows, cols, cells: {}};
 }
 
-export function sheetFromCsv(csv: string, name = 'Sheet1'): SpreadsheetSheet {
-  const lines = csv.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+export function sheetFromRows(rows: string[][], name = 'Sheet1'): SpreadsheetSheet {
   const cells: Record<string, string> = {};
   let maxCols = 6;
-  let rowCount = 0;
-
-  for (let r = 0; r < lines.length; r++) {
-    const line = lines[r];
-    if (r === lines.length - 1 && line === '') continue;
-    const cols: string[] = [];
-    let cur = '';
-    let inQ = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (inQ) {
-        if (ch === '"' && line[i + 1] === '"') {
-          cur += '"';
-          i++;
-        } else if (ch === '"') {
-          inQ = false;
-        } else {
-          cur += ch;
-        }
-      } else if (ch === '"') {
-        inQ = true;
-      } else if (ch === ',') {
-        cols.push(cur);
-        cur = '';
-      } else {
-        cur += ch;
-      }
-    }
-    cols.push(cur);
+  for (let r = 0; r < rows.length; r++) {
+    const cols = rows[r];
     maxCols = Math.max(maxCols, cols.length);
     for (let c = 0; c < cols.length; c++) {
-      if (cols[c] !== '') cells[toCellRef(rowCount, c)] = cols[c];
+      if (cols[c] !== '') cells[toCellRef(r, c)] = cols[c];
     }
-    rowCount += 1;
   }
+  return {name, rows: Math.max(12, rows.length + 4), cols: Math.max(6, maxCols + 2), cells};
+}
 
-  return {name, rows: Math.max(12, rowCount + 4), cols: Math.max(6, maxCols + 2), cells};
+function parseDelimitedRows(rawText: string): string[][] {
+  const text = rawText.replace(/^\uFEFF/, '');
+  if (!text.trim()) return [];
+  // Detect delimiter (\t, ;, ,) outside quotes on the first non-empty line
+  const firstLine = text.split(/\r?\n/).find((l) => l.trim().length > 0) || '';
+  const countOutsideQuotes = (line: string, delim: string): number => {
+    let inQ = false;
+    let count = 0;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQ && line[i + 1] === '"') {
+          i++;
+        } else {
+          inQ = !inQ;
+        }
+      } else if (!inQ && ch === delim) {
+        count++;
+      }
+    }
+    return count;
+  };
+  const tabCount = countOutsideQuotes(firstLine, '\t');
+  const semiCount = countOutsideQuotes(firstLine, ';');
+  const commaCount = countOutsideQuotes(firstLine, ',');
+  const delim =
+    tabCount > 0 && tabCount >= semiCount && tabCount >= commaCount
+      ? '\t'
+      : semiCount > commaCount
+        ? ';'
+        : ',';
+
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delim) {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r') {
+      if (text[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
+export function sheetFromCsv(csv: string, name = 'Sheet1'): SpreadsheetSheet {
+  return sheetFromRows(parseDelimitedRows(csv), name);
 }
 
 export function sheetToCsv(sheet: SpreadsheetSheet, evaluateFormulas = true): string {
@@ -451,6 +620,15 @@ export async function exportSheetToXlsxBytes(sheet: SpreadsheetSheet): Promise<U
   return zip.generateAsync({type: 'uint8array', compression: 'DEFLATE'});
 }
 
+function decodeXmlEntities(s: string): string {
+  return s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
 /** Reads an OOXML .xlsx file back into a SpreadsheetSheet (preserving formulas, inlineStr, sharedStrings, and numbers) */
 export async function importSheetFromXlsxBytes(xlsxBytes: Uint8Array): Promise<SpreadsheetSheet> {
   const zip = await JSZip.loadAsync(xlsxBytes);
@@ -464,13 +642,7 @@ export async function importSheetFromXlsxBytes(xlsxBytes: Uint8Array): Promise<S
       const tRe = /<t[^>]*>([\s\S]*?)<\/t>/g;
       let tm: RegExpExecArray | null;
       while ((tm = tRe.exec(m[0])) !== null) {
-        texts.push(
-          tm[1]
-            .replace(/&amp;/g, '&')
-            .replace(/&lt;/g, '<')
-            .replace(/&gt;/g, '>')
-            .replace(/&quot;/g, '"')
-        );
+        texts.push(decodeXmlEntities(tm[1]));
       }
       sharedStrings.push(texts.join(''));
     }
@@ -500,13 +672,13 @@ export async function importSheetFromXlsxBytes(xlsxBytes: Uint8Array): Promise<S
     const cellType = typeM ? typeM[1] : '';
     const fM = /<f[^>]*>([\s\S]*?)<\/f>/.exec(body);
     if (fM) {
-      cells[ref] = '=' + fM[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+      cells[ref] = '=' + decodeXmlEntities(fM[1]);
       continue;
     }
     if (cellType === 'inlineStr') {
       const tM = /<t[^>]*>([\s\S]*?)<\/t>/.exec(body);
       if (tM) {
-        cells[ref] = tM[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
+        cells[ref] = decodeXmlEntities(tM[1]);
       }
       continue;
     }

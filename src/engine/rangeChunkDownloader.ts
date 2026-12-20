@@ -172,6 +172,7 @@ async function idbPutChunk(
       tx.objectStore(STORE_META).put({...meta, updatedAt: Date.now()});
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     } catch {
       resolve();
     }
@@ -190,6 +191,7 @@ async function idbDeleteCheckpoint(db: IDBDatabase | null, key: string, totalChu
       tx.objectStore(STORE_META).delete(key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     } catch {
       resolve();
     }
@@ -231,16 +233,23 @@ export async function clearResumeCheckpoints(): Promise<void> {
   const db = await openResumeDb();
   if (!db) return;
   return new Promise((resolve) => {
+    const finish = () => {
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors
+      }
+      resolve();
+    };
     try {
       const tx = db.transaction([STORE_CHUNKS, STORE_META], 'readwrite');
       tx.objectStore(STORE_CHUNKS).clear();
       tx.objectStore(STORE_META).clear();
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
     } catch {
-      resolve();
-    } finally {
-      db.close();
+      finish();
     }
   });
 }

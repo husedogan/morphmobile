@@ -44,6 +44,19 @@ import {
 } from './morphEnginesBridge';
 import {ensureStoragePermission, isNativeApp, writeBlobToNativeChunked} from './nativeBridge';
 import {MAX_WEB_MEMORY_BYTES, downloadWithParallelRange} from './rangeChunkDownloader';
+import {SiteHeaderRule, matchSiteHeaders} from './urlBatchGenerator';
+
+function resolveCustomSiteHeaders(prefs: Prefs | undefined, targetUrl: string): Record<string, string> {
+  const raw = prefs?.dlSiteHeaders;
+  if (!raw || typeof raw !== 'string' || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return {};
+    return matchSiteHeaders(parsed as SiteHeaderRule[], targetUrl);
+  } catch {
+    return {};
+  }
+}
 import {getOwnApiHeaders} from './serverApi';
 
 // Thresholds to prevent 32-bit WASM / mobile WebView Out-Of-Memory crashes on 2-hour videos
@@ -2756,7 +2769,9 @@ async function runSingleEngineAttempt(
         ? `Platform akışı hazır (${resolvedPlatform.suggestedName || 'stream'}${resolvedPlatform.expectedBytes ? `, ~${formatBytes(resolvedPlatform.expectedBytes)}` : ''})`
         : 'Doğrudan bağlantı akışı başlatılıyor'
     );
+    const nativeSiteRuleHeaders = resolveCustomSiteHeaders(prefs, normalized);
     const extraHeaders: Record<string, string> = {
+      ...nativeSiteRuleHeaders,
       ...(prefs.dlFullHeaders !== false && extraOptions?.extraHeaders ? extraOptions.extraHeaders : {}),
     };
     if (extraOptions?.referer?.trim()) extraHeaders['Referer'] = extraOptions.referer.trim();
@@ -2781,9 +2796,11 @@ async function runSingleEngineAttempt(
     /(?:drive\.google\.com|dropbox\.com|mediafire\.com|gofile\.io|pixeldrain\.|buzzheavier\.com|bzzhr\.co|disk\.yandex\.|yadi\.sk|krakenfiles\.com|1fichier\.com|qiwi\.gg|workupload\.com|mega\.nz|mega\.co\.nz|rapidgator\.net|turbobit\.net|nitroflare\.com)/i.test(
       normalized
     );
-  const webExtraHeaders: Record<string, string> = {};
+  const webSiteRuleHeaders = resolveCustomSiteHeaders(prefs, normalized);
+  const webExtraHeaders: Record<string, string> = {...webSiteRuleHeaders};
   if (extraOptions?.referer?.trim()) webExtraHeaders.Referer = extraOptions.referer.trim();
   if (extraOptions?.origin?.trim()) webExtraHeaders.Origin = extraOptions.origin.trim();
+  if (extraOptions?.userAgent?.trim()) webExtraHeaders['User-Agent'] = extraOptions.userAgent.trim();
   const hasSplitAudioPair = Boolean(extraOptions?.audioUrl?.trim() || extraOptions?.pairedAudioUrl?.trim());
   const hasWebTrimRange = hasActiveTrimRange(extraOptions, mode);
   const webMeteredGuard = createMeteredGuard(net, prefs, lang);
@@ -2875,10 +2892,10 @@ async function runSingleEngineAttempt(
       url: normalized,
       format: mode,
       quality: effectiveQuality,
-      referer: extraOptions?.referer?.trim() || undefined,
+      referer: extraOptions?.referer?.trim() || webSiteRuleHeaders.Referer || undefined,
       origin: extraOptions?.origin?.trim() || undefined,
       cookie: extraOptions?.cookie?.trim() || undefined,
-      userAgent: extraOptions?.userAgent?.trim() || undefined,
+      userAgent: extraOptions?.userAgent?.trim() || webSiteRuleHeaders['User-Agent'] || undefined,
       audioUrl: effectiveAudioUrl,
       forceHls: extraOptions?.forceHls === true ? true : undefined,
       trimStart: extraOptions?.trimStart?.trim() || undefined,

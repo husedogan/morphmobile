@@ -71,6 +71,14 @@ export interface ExtractedEntry {
   blob: Blob;
 }
 
+export function isSafeZipEntryPath(entryName: string): boolean {
+  const normalized = entryName.replace(/\\/g, '/');
+  if (normalized.startsWith('/') || /^[a-zA-Z]:/.test(normalized)) {
+    return false;
+  }
+  return !normalized.split('/').some((seg) => seg === '..');
+}
+
 export async function extractZipArchive(
   archive: File,
   onProgress?: (ratio: number, step: string) => void
@@ -89,7 +97,9 @@ export async function extractZipArchive(
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     const normalized = entry.name.replace(/\\/g, '/');
-    if (normalized.startsWith('/') || normalized.includes('..')) continue;
+    if (!isSafeZipEntryPath(normalized)) {
+      continue;
+    }
 
     const declaredSize = Number(
       (entry as unknown as {_data?: {uncompressedSize?: number}})._data?.uncompressedSize

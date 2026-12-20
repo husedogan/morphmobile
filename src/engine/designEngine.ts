@@ -269,11 +269,14 @@ export function magicResizeDocument(
 }
 
 // ============================================================================
-// DS-07: Multi-Page Slide Deck -> Vector PDF Export (pdf-lib)
+// DS-07: Multi-Page Slide Deck -> PDF Export (pdf-lib)
 // ============================================================================
 
-function hexToRgbTuple(hex?: string): [number, number, number] {
-  const clean = (hex || '#000000').replace('#', '').trim();
+export function hexToRgbTuple(hex?: string): [number, number, number] {
+  let clean = (hex || '#000000').replace('#', '').trim();
+  if (clean.length === 3) {
+    clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+  }
   if (clean.length !== 6) return [0.06, 0.09, 0.16];
   const r = parseInt(clean.slice(0, 2), 16) / 255;
   const g = parseInt(clean.slice(2, 4), 16) / 255;
@@ -285,18 +288,262 @@ function hexToRgbTuple(hex?: string): [number, number, number] {
   ];
 }
 
+export function isLightHexColor(hex?: string): boolean {
+  const [r, g, b] = hexToRgbTuple(hex);
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance > 0.55;
+}
+
+function sanitizeWinAnsiText(text: string): string {
+  return text
+    .replace(/İ/g, 'I')
+    .replace(/ı/g, 'i')
+    .replace(/Ş/g, 'S')
+    .replace(/ş/g, 's')
+    .replace(/Ğ/g, 'G')
+    .replace(/ğ/g, 'g')
+    .replace(/₺/g, 'TL')
+    .replace(/★/g, '*')
+    .replace(/☆/g, '*')
+    .replace(/[—–]/g, '-')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/·/g, '-')
+    .replace(/•/g, '*')
+    .replace(/…/g, '...')
+    .replace(/[^\x20-\x7E\xA0-\xFF\r\n\t]/g, '');
+}
+
+function drawRoundedRectCanvas(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function wrapCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const paragraphs = text.replace(/\r\n/g, '\n').split('\n');
+  const lines: string[] = [];
+  for (const para of paragraphs) {
+    if (!para) {
+      lines.push('');
+      continue;
+    }
+    const words = para.split(/\s+/);
+    let current = '';
+    for (const word of words) {
+      const test = current ? `${current} ${word}` : word;
+      if (ctx.measureText(test).width <= maxWidth) {
+        current = test;
+      } else {
+        if (current) {
+          lines.push(current);
+          current = '';
+        }
+        if (ctx.measureText(word).width <= maxWidth) {
+          current = word;
+        } else {
+          let chunk = '';
+          for (const ch of word) {
+            const next = chunk + ch;
+            if (chunk && ctx.measureText(next).width > maxWidth) {
+              lines.push(chunk);
+              chunk = ch;
+            } else {
+              chunk = next;
+            }
+          }
+          current = chunk;
+        }
+      }
+    }
+    if (current) lines.push(current);
+  }
+  return lines;
+}
+
+function loadCanvasImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Image load failed'));
+    img.src = src;
+  });
+}
+
+async function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+  const blob = await new Promise<Blob | null>((resolve) => {
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((b) => resolve(b), 'image/png');
+    } else {
+      resolve(null);
+    }
+  });
+  if (blob) {
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+  const dataUrl = canvas.toDataURL('image/png');
+  const base64 = dataUrl.split(',')[1] || '';
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function renderPageToPngBytes(
+  page: DesignPage,
+  docWidth: number,
+  docHeight: number,
+  ptW: number,
+  ptH: number
+): Promise<Uint8Array | null> {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const pixelScale = 2;
+  const cw = Math.max(1, Math.round(ptW * pixelScale));
+  const ch = Math.max(1, Math.round(ptH * pixelScale));
+  canvas.width = cw;
+  canvas.height = ch;
+
+  try {
+    const sx = cw / Math.max(1, docWidth);
+    const sy = ch / Math.max(1, docHeight);
+    ctx.save();
+    ctx.scale(sx, sy);
+
+    ctx.fillStyle = page.background || '#FFFFFF';
+    ctx.fillRect(0, 0, docWidth, docHeight);
+
+    for (const layer of page.layers) {
+      if (layer.hidden) continue;
+      ctx.save();
+      ctx.globalAlpha = layer.opacity ?? 1;
+
+      if (layer.rotation) {
+        const cx = layer.x + layer.width / 2;
+        const cy = layer.y + layer.height / 2;
+        ctx.translate(cx, cy);
+        ctx.rotate((layer.rotation * Math.PI) / 180);
+        ctx.translate(-cx, -cy);
+      }
+
+      if (layer.kind === 'shape') {
+        ctx.fillStyle = layer.fill || '#3B82F6';
+        if (layer.shape === 'circle') {
+          ctx.beginPath();
+          ctx.ellipse(
+            layer.x + layer.width / 2,
+            layer.y + layer.height / 2,
+            layer.width / 2,
+            layer.height / 2,
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+        } else {
+          const radius =
+            layer.shape === 'pill'
+              ? Math.min(layer.width, layer.height) / 2
+              : (layer.borderRadius ?? 4);
+          drawRoundedRectCanvas(ctx, layer.x, layer.y, layer.width, layer.height, radius);
+          ctx.fill();
+        }
+        if (layer.stroke && layer.strokeWidth) {
+          ctx.strokeStyle = layer.stroke;
+          ctx.lineWidth = layer.strokeWidth;
+          ctx.stroke();
+        }
+      } else if (layer.kind === 'image' && layer.imageDataUrl) {
+        try {
+          const img = await loadCanvasImage(layer.imageDataUrl);
+          ctx.drawImage(img, layer.x, layer.y, layer.width, layer.height);
+        } catch {
+          // Skip broken image layer without aborting export
+        }
+      } else if (layer.kind === 'text' && layer.text) {
+        const fontSize = layer.fontSize ?? 32;
+        const fontWeight = layer.fontWeight === 'bold' ? '700' : '400';
+        const fontFamily =
+          layer.fontFamily || 'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+        ctx.fillStyle = layer.color || '#0F172A';
+        ctx.textBaseline = 'top';
+        const align = layer.textAlign ?? 'left';
+        ctx.textAlign = align;
+
+        ctx.beginPath();
+        ctx.rect(layer.x, layer.y, layer.width, layer.height);
+        ctx.clip();
+
+        const lineHeight = fontSize * (layer.lineHeight ?? 1.15);
+        const lines = wrapCanvasText(ctx, layer.text, Math.max(1, layer.width));
+        const drawX =
+          align === 'center'
+            ? layer.x + layer.width / 2
+            : align === 'right'
+              ? layer.x + layer.width
+              : layer.x;
+
+        for (let i = 0; i < lines.length; i++) {
+          const drawY = layer.y + i * lineHeight;
+          if (drawY > layer.y + layer.height) break;
+          ctx.fillText(lines[i], drawX, drawY);
+        }
+      }
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+    return await canvasToPngBytes(canvas);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
 export async function exportDesignDocToPdfBytes(doc: DesignDocument): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const boldFont = await pdf.embedFont(StandardFonts.HelveticaBold);
 
-  // Convert canvas px to PDF points (72 DPI standard: 1px ~ 0.5pt keeps slides crisp and standard size)
+  // Convert canvas px to PDF points (72 DPI standard)
   const ptScale = 792 / Math.max(1, Math.max(doc.width, doc.height));
   const ptW = Math.max(100, Math.round(doc.width * ptScale));
   const ptH = Math.max(100, Math.round(doc.height * ptScale));
 
+  let fallbackFont: Awaited<ReturnType<typeof pdf.embedFont>> | null = null;
+  let fallbackBoldFont: Awaited<ReturnType<typeof pdf.embedFont>> | null = null;
+
   for (const page of doc.pages) {
     const pdfPage = pdf.addPage([ptW, ptH]);
+
+    const pngBytes = await renderPageToPngBytes(page, doc.width, doc.height, ptW, ptH);
+    if (pngBytes) {
+      const embeddedPng = await pdf.embedPng(pngBytes);
+      pdfPage.drawImage(embeddedPng, {x: 0, y: 0, width: ptW, height: ptH});
+      continue;
+    }
+
+    // Non-DOM fallback: WinAnsi-safe vector rendering
+    if (!fallbackFont) fallbackFont = await pdf.embedFont(StandardFonts.Helvetica);
+    if (!fallbackBoldFont) fallbackBoldFont = await pdf.embedFont(StandardFonts.HelveticaBold);
+
     const [bgR, bgG, bgB] = hexToRgbTuple(page.background);
     pdfPage.drawRectangle({x: 0, y: 0, width: ptW, height: ptH, color: rgb(bgR, bgG, bgB)});
 
@@ -331,20 +578,24 @@ export async function exportDesignDocToPdfBytes(doc: DesignDocument): Promise<Ui
       } else if (layer.kind === 'text' && layer.text) {
         const [tr, tg, tb] = hexToRgbTuple(layer.color || '#0F172A');
         const fontSize = Math.max(6, (layer.fontSize ?? 32) * ptScale);
-        // Strip non-WinAnsi chars safely when using StandardFonts fallback
-        const safeText = layer.text
-          .replace(/İ/g, 'I')
-          .replace(/ı/g, 'i')
-          .replace(/Ş/g, 'S')
-          .replace(/ş/g, 's')
-          .replace(/Ğ/g, 'G')
-          .replace(/ğ/g, 'g');
+        const activeFont = layer.fontWeight === 'bold' ? fallbackBoldFont : fallbackFont;
+        const safeText = sanitizeWinAnsiText(layer.text);
+        if (!safeText) continue;
+        let textX = lx;
+        if (layer.textAlign === 'center' || layer.textAlign === 'right') {
+          const measured = activeFont.widthOfTextAtSize(safeText.split('\n')[0] || '', fontSize);
+          textX =
+            layer.textAlign === 'center'
+              ? lx + Math.max(0, (lw - measured) / 2)
+              : lx + Math.max(0, lw - measured);
+        }
         pdfPage.drawText(safeText, {
-          x: lx,
+          x: textX,
           y: ly + lh - fontSize,
           size: fontSize,
-          font: layer.fontWeight === 'bold' ? boldFont : font,
+          font: activeFont,
           color: rgb(tr, tg, tb),
+          opacity: layer.opacity ?? 1,
           maxWidth: lw,
         });
       }

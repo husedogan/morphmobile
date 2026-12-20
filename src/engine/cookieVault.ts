@@ -147,7 +147,8 @@ export function summarizeCookieDomains(
   return Array.from(map.values()).sort((a, b) => a.domain.localeCompare(b.domain));
 }
 
-import {deleteNativeVaultSecret} from './morphEnginesBridge';
+import {deleteNativeVaultSecret, loadNativeVaultSecret, saveNativeVaultSecret} from './morphEnginesBridge';
+import {isNativeApp} from './nativeBridge';
 
 export function removeCookiesForDomain(records: CookieRecord[], domain: string): CookieRecord[] {
   const target = domain.trim().toLowerCase().replace(/^\./, '');
@@ -166,4 +167,82 @@ export async function clearCookieVaultStorage(storageKey: string): Promise<void>
       // Ignore storage access errors
     }
   }
+}
+
+/**
+ * S1-15: Unified async Cookie Vault reader (AndroidKeyStore on native with one-time
+ * migration from legacy plaintext localStorage; localStorage on Web/PWA).
+ */
+export async function loadCookieVaultRaw(storageKey = 'morph_dl_cookies_v1'): Promise<string> {
+  try {
+    if (isNativeApp()) {
+      const nativeRaw = await loadNativeVaultSecret(storageKey);
+      if (nativeRaw && nativeRaw.trim()) {
+        if (typeof localStorage !== 'undefined') {
+          try {
+            localStorage.removeItem(storageKey);
+          } catch {
+            // Ignore storage access errors
+          }
+        }
+        return nativeRaw;
+      }
+      if (typeof localStorage !== 'undefined') {
+        const legacy = localStorage.getItem(storageKey) || '';
+        if (legacy.trim()) {
+          const migrated = await saveNativeVaultSecret(storageKey, legacy);
+          if (migrated) {
+            try {
+              localStorage.removeItem(storageKey);
+            } catch {
+              // Ignore storage access errors
+            }
+          }
+          return legacy;
+        }
+      }
+      return '';
+    }
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem(storageKey) || '';
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return '';
+}
+
+/**
+ * S1-15: Unified async Cookie Vault writer (AndroidKeyStore on native with zero plaintext
+ * localStorage fallback; localStorage on Web/PWA).
+ */
+export async function saveCookieVaultRaw(
+  raw: string,
+  storageKey = 'morph_dl_cookies_v1'
+): Promise<boolean> {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    await clearCookieVaultStorage(storageKey);
+    return true;
+  }
+  if (isNativeApp()) {
+    const saved = await saveNativeVaultSecret(storageKey, trimmed);
+    if (saved && typeof localStorage !== 'undefined') {
+      try {
+        localStorage.removeItem(storageKey);
+      } catch {
+        // Ignore storage access errors
+      }
+    }
+    return saved;
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(storageKey, trimmed);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }

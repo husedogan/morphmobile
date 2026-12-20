@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {MorphTabBar} from './MorphTabBar';
 import {
   CheckCircle2,
@@ -38,6 +38,7 @@ import {
   isWithinScheduleWindow,
   sanitizeCustomSiteHeaders,
 } from '../engine/urlBatchGenerator';
+import {useModalFocusTrap} from '../utils/focusTrap';
 
 const LEGACY_COOKIE_STORAGE_KEY = 'morph_dl_cookies_v1';
 
@@ -66,6 +67,21 @@ export const DownloaderExtrasDrawer: React.FC<DownloaderExtrasDrawerProps> = ({
 }) => {
   const isTr = lang === 'tr';
   const [tab, setTab] = useState<DlExtrasTab>('resume');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalFocusTrap(dialogRef, open);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   // DL-07 Resume with New URL
   const [selectedPartKey, setSelectedPartKey] = useState('');
@@ -287,8 +303,14 @@ export const DownloaderExtrasDrawer: React.FC<DownloaderExtrasDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={isTr ? 'Gelişmiş İndirme Araçları' : 'Advanced Download Tools'}
+      onClick={onClose}
     >
-      <div className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
           <div>
             <h2 className="text-sm font-extrabold text-[var(--ink)]">
@@ -591,6 +613,7 @@ export const DownloaderExtrasDrawer: React.FC<DownloaderExtrasDrawerProps> = ({
                               )
                             )
                           }
+                          aria-label={isTr ? 'Ayna URL sil' : 'Remove mirror URL'}
                           className="text-[var(--danger)]"
                         >
                           <Trash2 className="h-3 w-3" />
@@ -608,6 +631,7 @@ export const DownloaderExtrasDrawer: React.FC<DownloaderExtrasDrawerProps> = ({
                       <button
                         type="button"
                         onClick={() => handleAddMirror(item.id)}
+                        aria-label={isTr ? 'Ayna URL ekle' : 'Add mirror URL'}
                         className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
                       >
                         <Plus className="h-3.5 w-3.5" />
@@ -642,7 +666,7 @@ export const DownloaderExtrasDrawer: React.FC<DownloaderExtrasDrawerProps> = ({
                 <input
                   value={newUa}
                   onChange={(e) => setNewUa(e.target.value)}
-                  placeholder="User-Agent (opsiyonel)"
+                  placeholder={isTr ? 'User-Agent (opsiyonel)' : 'User-Agent (optional)'}
                   className="h-8 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs text-[var(--ink)]"
                 />
                 <button
@@ -667,6 +691,7 @@ export const DownloaderExtrasDrawer: React.FC<DownloaderExtrasDrawerProps> = ({
                   <button
                     type="button"
                     onClick={() => persistSiteRules(siteRules.filter((r) => r.domain !== rule.domain))}
+                    aria-label={isTr ? `${rule.domain} kuralını sil` : `Remove header rule for ${rule.domain}`}
                     className="rounded-lg p-1.5 text-[var(--danger)]"
                   >
                     <Trash2 className="h-3.5 w-3.5" />

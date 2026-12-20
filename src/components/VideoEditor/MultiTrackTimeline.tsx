@@ -632,11 +632,13 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.stopPropagation();
     e.preventDefault();
+    const pointerId = e.pointerId;
     const startX = e.clientX;
     const safePx = Math.max(24, clipWidthPx);
     let latestSec = initOffsetSec;
     let moved = false;
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       const dx = ev.clientX - startX;
       if (Math.abs(dx) > 3) moved = true;
       if (!moved) return;
@@ -649,13 +651,15 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
     };
-    const onCancel = () => {
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       cleanupKf();
       if (moved) {
         onMoveKeyframe?.(clip.id, kfId, initOffsetSec, false);
       }
     };
-    const onUp = () => {
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       cleanupKf();
       if (moved) {
         onMoveKeyframe?.(clip.id, kfId, latestSec, true);
@@ -673,12 +677,14 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     e.stopPropagation();
     const trackEl = timelineTrackRef.current;
     if (!trackEl) return;
+    const pointerId = e.pointerId;
     const startX = e.clientX;
     const trackW = Math.max(120, trackEl.getBoundingClientRect().width);
     const initStart = shape.timelineStart;
     let latestStart = initStart;
     let moved = false;
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       const dx = ev.clientX - startX;
       if (Math.abs(dx) > 3) moved = true;
       if (!moved) return;
@@ -691,13 +697,15 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
     };
-    const onCancel = () => {
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       cleanupShape();
       if (moved) {
         onMoveShapeClip?.(shape.id, initStart, false);
       }
     };
-    const onUp = () => {
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       cleanupShape();
       if (moved) {
         onMoveShapeClip?.(shape.id, latestStart, true);

@@ -359,6 +359,19 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+async function withDb<T>(fn: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  const db = await openDb();
+  try {
+    return await fn(db);
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // Ignore close errors
+    }
+  }
+}
+
 const MAX_IDB_BLOB_BYTES = 100 * 1024 * 1024; // Avoid choking mobile WebView IndexedDB on multi-hour videos
 
 interface StoredExportRecord {
@@ -377,28 +390,36 @@ interface StoredExportRecord {
   tags?: string[];
 }
 
-export async function loadLibraryItems(includeTrashed = false): Promise<ExportItem[]> {
+export async function loadLibraryItems(
+  includeTrashed = false,
+  options?: {skipPreviewUrl?: boolean}
+): Promise<ExportItem[]> {
   try {
-    const db = await openDb();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_EXPORTS, 'readonly');
-      const store = tx.objectStore(STORE_EXPORTS);
-      const req = store.getAll();
-      req.onsuccess = () => {
-        const allRows = req.result as StoredExportRecord[];
-        const rows = allRows
-          .filter((r) => (includeTrashed ? true : !r.deletedAt))
-          .sort((a, b) => b.createdAt - a.createdAt)
-          .slice(0, 200);
-        resolve(
-          rows.map((r) => ({
-            ...r,
-            previewUrl:
-              r.mime.startsWith('image/') && r.blob.size > 0 ? URL.createObjectURL(r.blob) : undefined,
-          }))
-        );
-      };
-      req.onerror = () => reject(req.error);
+    return await withDb(async (db) => {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readonly');
+        const store = tx.objectStore(STORE_EXPORTS);
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const allRows = req.result as StoredExportRecord[];
+          const rows = allRows
+            .filter((r) => (includeTrashed ? true : !r.deletedAt))
+            .sort((a, b) => b.createdAt - a.createdAt)
+            .slice(0, 200);
+          resolve(
+            rows.map((r) => ({
+              ...r,
+              previewUrl:
+                !options?.skipPreviewUrl && r.mime.startsWith('image/') && r.blob.size > 0
+                  ? URL.createObjectURL(r.blob)
+                  : undefined,
+            }))
+          );
+        };
+        req.onerror = () => reject(req.error);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
   } catch {
     return [];
@@ -432,16 +453,15 @@ function isMorphDiskBackedRecord(r: StoredExportRecord): boolean {
  * - Removes stale disk-backed records whose files were deleted outside the app.
  */
 export async function reconcileLibraryWithDisk(): Promise<ExportItem[]> {
-  const current = await loadLibraryItems();
-  if (!isNativeApp()) return current;
+  if (!isNativeApp()) return loadLibraryItems();
 
   let diskRes: NativeMorphDiskListResult;
   try {
     diskRes = await MorphEnginesNative.listPublicMorphFiles();
   } catch {
-    return current;
+    return loadLibraryItems();
   }
-  if (!diskRes || !Array.isArray(diskRes.files)) return current;
+  if (!diskRes || !Array.isArray(diskRes.files)) return loadLibraryItems();
 
   const diskByName = new Map<string, NativeMorphDiskFile>(
     diskRes.files.map((f) => [f.name, f] as const)
@@ -450,74 +470,79 @@ export async function reconcileLibraryWithDisk(): Promise<ExportItem[]> {
     diskRes.files.map((f) => [f.uri, f] as const)
   );
 
-  const db = await openDb();
-  const rawRows = await new Promise<StoredExportRecord[]>((resolve, reject) => {
-    const tx = db.transaction(STORE_EXPORTS, 'readonly');
-    const req = tx.objectStore(STORE_EXPORTS).getAll();
-    req.onsuccess = () => resolve((req.result as StoredExportRecord[]) || []);
-    req.onerror = () => reject(req.error);
-  }).catch(() => [] as StoredExportRecord[]);
+  let changed = false;
+  try {
+    await withDb(async (db) => {
+      const rawRows = await new Promise<StoredExportRecord[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readonly');
+        const req = tx.objectStore(STORE_EXPORTS).getAll();
+        req.onsuccess = () => resolve((req.result as StoredExportRecord[]) || []);
+        req.onerror = () => reject(req.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      }).catch(() => [] as StoredExportRecord[]);
 
-  const toPut: StoredExportRecord[] = [];
-  const toDeleteIds: string[] = [];
-  const matchedDiskNames = new Set<string>();
+      const toPut: StoredExportRecord[] = [];
+      const toDeleteIds: string[] = [];
+      const matchedDiskNames = new Set<string>();
 
-  for (const row of rawRows) {
-    const diskMatch =
-      (row.nativeUri ? diskByUri.get(row.nativeUri) : undefined) || diskByName.get(row.name);
-    if (diskMatch) {
-      matchedDiskNames.add(diskMatch.name);
-      const expectedPath = `Download/Morph/${diskMatch.name}`;
-      const needsUpdate =
-        row.size !== diskMatch.size ||
-        row.nativeUri !== diskMatch.uri ||
-        row.nativePath !== expectedPath ||
-        row.nativeDirectory !== Directory.ExternalStorage;
-      if (needsUpdate) {
+      for (const row of rawRows) {
+        const diskMatch =
+          (row.nativeUri ? diskByUri.get(row.nativeUri) : undefined) || diskByName.get(row.name);
+        if (diskMatch) {
+          matchedDiskNames.add(diskMatch.name);
+          const expectedPath = `Download/Morph/${diskMatch.name}`;
+          const needsUpdate =
+            row.size !== diskMatch.size ||
+            row.nativeUri !== diskMatch.uri ||
+            row.nativePath !== expectedPath ||
+            row.nativeDirectory !== Directory.ExternalStorage;
+          if (needsUpdate) {
+            toPut.push({
+              ...row,
+              size: diskMatch.size,
+              mime: row.mime || diskMatch.mimeType,
+              nativeUri: diskMatch.uri,
+              nativePath: expectedPath,
+              nativeDirectory: Directory.ExternalStorage,
+            });
+          }
+        } else if (isMorphDiskBackedRecord(row) && row.blob.size === 0) {
+          toDeleteIds.push(row.id);
+        }
+      }
+
+      for (const f of diskRes.files) {
+        if (matchedDiskNames.has(f.name)) continue;
         toPut.push({
-          ...row,
-          size: diskMatch.size,
-          mime: row.mime || diskMatch.mimeType,
-          nativeUri: diskMatch.uri,
-          nativePath: expectedPath,
+          id: stableDiskId(f.name),
+          name: f.name,
+          mime: f.mimeType || 'application/octet-stream',
+          size: f.size,
+          createdAt: f.lastModified > 0 ? f.lastModified : Date.now(),
+          tool: 'Download/Morph',
+          blob: new Blob([], {type: f.mimeType || 'application/octet-stream'}),
+          nativeUri: f.uri,
+          nativePath: `Download/Morph/${f.name}`,
           nativeDirectory: Directory.ExternalStorage,
         });
       }
-    } else if (isMorphDiskBackedRecord(row) && row.blob.size === 0) {
-      toDeleteIds.push(row.id);
-    }
-  }
 
-  for (const f of diskRes.files) {
-    if (matchedDiskNames.has(f.name)) continue;
-    toPut.push({
-      id: stableDiskId(f.name),
-      name: f.name,
-      mime: f.mimeType || 'application/octet-stream',
-      size: f.size,
-      createdAt: f.lastModified > 0 ? f.lastModified : Date.now(),
-      tool: 'Download/Morph',
-      blob: new Blob([], {type: f.mimeType || 'application/octet-stream'}),
-      nativeUri: f.uri,
-      nativePath: `Download/Morph/${f.name}`,
-      nativeDirectory: Directory.ExternalStorage,
+      if (toPut.length === 0 && toDeleteIds.length === 0) {
+        return;
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        for (const id of toDeleteIds) store.delete(id);
+        for (const rec of toPut) store.put(rec);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+      changed = true;
     });
-  }
-
-  if (toPut.length === 0 && toDeleteIds.length === 0) {
-    return current;
-  }
-
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
-      const store = tx.objectStore(STORE_EXPORTS);
-      for (const id of toDeleteIds) store.delete(id);
-      for (const rec of toPut) store.put(rec);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    notifyLibraryChanged();
+    if (changed) notifyLibraryChanged();
   } catch {
     // Ignore IDB write error
   }
@@ -537,36 +562,37 @@ export async function saveExportItems(items: ExportItem[]): Promise<SaveExportIt
   const persistedIds: string[] = [];
   const ephemeralTooLargeIds: string[] = [];
   try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
-      const store = tx.objectStore(STORE_EXPORTS);
-      for (const item of items) {
-        const isTooLargeForIdb = (item.blob?.size ?? 0) > MAX_IDB_BLOB_BYTES;
-        if (isTooLargeForIdb && !item.nativeUri && !item.nativePath) {
-          ephemeralTooLargeIds.push(item.id);
-        } else {
-          persistedIds.push(item.id);
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        for (const item of items) {
+          const isTooLargeForIdb = (item.blob?.size ?? 0) > MAX_IDB_BLOB_BYTES;
+          if (isTooLargeForIdb && !item.nativeUri && !item.nativePath) {
+            ephemeralTooLargeIds.push(item.id);
+          } else {
+            persistedIds.push(item.id);
+          }
+          const safeBlob = isTooLargeForIdb
+            ? new Blob([], {type: item.mime || 'application/octet-stream'})
+            : item.blob;
+          store.put({
+            id: item.id,
+            name: item.name,
+            mime: item.mime,
+            size: item.size,
+            createdAt: item.createdAt,
+            tool: item.tool,
+            blob: safeBlob,
+            nativeUri: item.nativeUri,
+            nativePath: item.nativePath,
+            nativeDirectory: item.nativeDirectory,
+          } satisfies StoredExportRecord);
         }
-        const safeBlob = isTooLargeForIdb
-          ? new Blob([], {type: item.mime || 'application/octet-stream'})
-          : item.blob;
-        store.put({
-          id: item.id,
-          name: item.name,
-          mime: item.mime,
-          size: item.size,
-          createdAt: item.createdAt,
-          tool: item.tool,
-          blob: safeBlob,
-          nativeUri: item.nativeUri,
-          nativePath: item.nativePath,
-          nativeDirectory: item.nativeDirectory,
-        } satisfies StoredExportRecord);
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
-      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
     notifyLibraryChanged();
     return {persistedIds, ephemeralTooLargeIds};
@@ -586,13 +612,14 @@ export async function saveExportItems(items: ExportItem[]): Promise<SaveExportIt
 
 export async function deleteExportItem(id: string): Promise<void> {
   try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
-      tx.objectStore(STORE_EXPORTS).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('IndexedDB delete failed'));
-      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        tx.objectStore(STORE_EXPORTS).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('IndexedDB delete failed'));
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
     notifyLibraryChanged();
   } catch {
@@ -604,23 +631,25 @@ export async function renameExportItem(id: string, newName: string): Promise<boo
   const clean = newName.trim().replace(/[\\/:*?"<>|]+/g, '_');
   if (!clean) return false;
   try {
-    const db = await openDb();
-    const updated = await new Promise<boolean>((resolve, reject) => {
-      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
-      const store = tx.objectStore(STORE_EXPORTS);
-      const getReq = store.get(id);
-      getReq.onsuccess = () => {
-        const rec = getReq.result as ExportItem | undefined;
-        if (!rec) {
-          resolve(false);
-          return;
-        }
-        rec.name = clean;
-        store.put(rec);
-        tx.oncomplete = () => resolve(true);
-      };
-      getReq.onerror = () => reject(getReq.error);
-      tx.onerror = () => reject(tx.error);
+    const updated = await withDb(async (db) => {
+      return await new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        const getReq = store.get(id);
+        getReq.onsuccess = () => {
+          const rec = getReq.result as ExportItem | undefined;
+          if (!rec) {
+            resolve(false);
+            return;
+          }
+          rec.name = clean;
+          store.put(rec);
+          tx.oncomplete = () => resolve(true);
+        };
+        getReq.onerror = () => reject(getReq.error);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
     if (updated) notifyLibraryChanged();
     return updated;
@@ -631,12 +660,14 @@ export async function renameExportItem(id: string, newName: string): Promise<boo
 
 export async function clearAllExports(): Promise<void> {
   try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
-      tx.objectStore(STORE_EXPORTS).clear();
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        tx.objectStore(STORE_EXPORTS).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
     notifyLibraryChanged();
   } catch {
@@ -707,26 +738,28 @@ export async function autoCleanLibrary(
   }
 
   try {
-    const items = await loadLibraryItems(false);
+    const items = await loadLibraryItems(false, {skipPreviewUrl: true});
     const starredIds = readPersistedStarredIds();
     const candidates = selectAutoCleanCandidates(items, days, now, starredIds);
     if (candidates.length > 0) {
-      const db = await openDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
-        const store = tx.objectStore(STORE_EXPORTS);
-        for (const c of candidates) {
-          const getReq = store.get(c.id);
-          getReq.onsuccess = () => {
-            const rec = getReq.result as StoredExportRecord | undefined;
-            if (rec && !rec.starred && !rec.deletedAt) {
-              rec.deletedAt = now;
-              store.put(rec);
-            }
-          };
-        }
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
+      await withDb(async (db) => {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+          const store = tx.objectStore(STORE_EXPORTS);
+          for (const c of candidates) {
+            const getReq = store.get(c.id);
+            getReq.onsuccess = () => {
+              const rec = getReq.result as StoredExportRecord | undefined;
+              if (rec && !rec.starred && !rec.deletedAt) {
+                rec.deletedAt = now;
+                store.put(rec);
+              }
+            };
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+        });
       });
       notifyLibraryChanged();
     }
@@ -741,23 +774,25 @@ export async function autoCleanLibrary(
   }
 }
 
-/** UX-03: Soft-delete item into 30-day Trash Bin. */
+/** UX-03: Soft-delete item into Trash Bin. */
 export async function softDeleteExportItem(id: string, now = Date.now()): Promise<boolean> {
   try {
-    const db = await openDb();
-    const ok = await new Promise<boolean>((resolve, reject) => {
-      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
-      const store = tx.objectStore(STORE_EXPORTS);
-      const req = store.get(id);
-      req.onsuccess = () => {
-        const rec = req.result as StoredExportRecord | undefined;
-        if (!rec) return resolve(false);
-        rec.deletedAt = now;
-        store.put(rec);
-        tx.oncomplete = () => resolve(true);
-      };
-      req.onerror = () => reject(req.error);
-      tx.onerror = () => reject(tx.error);
+    const ok = await withDb(async (db) => {
+      return await new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        const req = store.get(id);
+        req.onsuccess = () => {
+          const rec = req.result as StoredExportRecord | undefined;
+          if (!rec) return resolve(false);
+          rec.deletedAt = now;
+          store.put(rec);
+          tx.oncomplete = () => resolve(true);
+        };
+        req.onerror = () => reject(req.error);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
     if (ok) notifyLibraryChanged();
     return ok;
@@ -769,20 +804,22 @@ export async function softDeleteExportItem(id: string, now = Date.now()): Promis
 /** UX-03: Restore a soft-deleted item from Trash Bin. */
 export async function restoreExportItem(id: string): Promise<boolean> {
   try {
-    const db = await openDb();
-    const ok = await new Promise<boolean>((resolve, reject) => {
-      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
-      const store = tx.objectStore(STORE_EXPORTS);
-      const req = store.get(id);
-      req.onsuccess = () => {
-        const rec = req.result as StoredExportRecord | undefined;
-        if (!rec) return resolve(false);
-        delete rec.deletedAt;
-        store.put(rec);
-        tx.oncomplete = () => resolve(true);
-      };
-      req.onerror = () => reject(req.error);
-      tx.onerror = () => reject(tx.error);
+    const ok = await withDb(async (db) => {
+      return await new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        const req = store.get(id);
+        req.onsuccess = () => {
+          const rec = req.result as StoredExportRecord | undefined;
+          if (!rec) return resolve(false);
+          delete rec.deletedAt;
+          store.put(rec);
+          tx.oncomplete = () => resolve(true);
+        };
+        req.onerror = () => reject(req.error);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
     if (ok) notifyLibraryChanged();
     return ok;
@@ -791,9 +828,41 @@ export async function restoreExportItem(id: string): Promise<boolean> {
   }
 }
 
+/** Feature #4: Restore all soft-deleted items from Trash Bin in one transaction. */
+export async function restoreAllTrashedItems(): Promise<number> {
+  try {
+    const restoredCount = await withDb(async (db) => {
+      return await new Promise<number>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        const req = store.getAll();
+        let count = 0;
+        req.onsuccess = () => {
+          const rows = (req.result as StoredExportRecord[]) || [];
+          for (const rec of rows) {
+            if (typeof rec.deletedAt === 'number' && rec.deletedAt > 0) {
+              delete rec.deletedAt;
+              store.put(rec);
+              count += 1;
+            }
+          }
+        };
+        req.onerror = () => reject(req.error);
+        tx.oncomplete = () => resolve(count);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+    if (restoredCount > 0) notifyLibraryChanged();
+    return restoredCount;
+  } catch {
+    return 0;
+  }
+}
+
 /** UX-03: List items currently in Trash Bin. */
 export async function listTrashedItems(): Promise<ExportItem[]> {
-  const all = await loadLibraryItems(true);
+  const all = await loadLibraryItems(true, {skipPreviewUrl: true});
   return all.filter((i) => typeof i.deletedAt === 'number' && i.deletedAt > 0);
 }
 
@@ -814,13 +883,15 @@ export async function purgeExpiredTrash(retentionDays = 30, now = Date.now()): P
     const trashed = await listTrashedItems();
     const expiredIds = selectExpiredTrashIds(trashed, retentionDays, now);
     if (expiredIds.length === 0) return 0;
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_EXPORTS, 'readwrite');
-      const store = tx.objectStore(STORE_EXPORTS);
-      for (const id of expiredIds) store.delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        for (const id of expiredIds) store.delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
     notifyLibraryChanged();
     return expiredIds.length;
@@ -897,31 +968,33 @@ export function filterItemsBySmartAlbum<T extends {mime: string; tool: string; s
 export async function setItemTags(id: string, tags: string[]): Promise<string[]> {
   const normalized = normalizeTagList(tags);
   try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([STORE_ITEM_META, STORE_EXPORTS], 'readwrite');
-      const metaStore = tx.objectStore(STORE_ITEM_META);
-      const getMeta = metaStore.get(id);
-      getMeta.onsuccess = () => {
-        const existing = (getMeta.result as LibraryItemMeta | undefined) || {
-          id,
-          tags: [],
-          albumIds: [],
-          updatedAt: Date.now(),
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction([STORE_ITEM_META, STORE_EXPORTS], 'readwrite');
+        const metaStore = tx.objectStore(STORE_ITEM_META);
+        const getMeta = metaStore.get(id);
+        getMeta.onsuccess = () => {
+          const existing = (getMeta.result as LibraryItemMeta | undefined) || {
+            id,
+            tags: [],
+            albumIds: [],
+            updatedAt: Date.now(),
+          };
+          metaStore.put({...existing, tags: normalized, updatedAt: Date.now()});
         };
-        metaStore.put({...existing, tags: normalized, updatedAt: Date.now()});
-      };
-      const expStore = tx.objectStore(STORE_EXPORTS);
-      const getExp = expStore.get(id);
-      getExp.onsuccess = () => {
-        const rec = getExp.result as StoredExportRecord | undefined;
-        if (rec) {
-          rec.tags = normalized;
-          expStore.put(rec);
-        }
-      };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+        const expStore = tx.objectStore(STORE_EXPORTS);
+        const getExp = expStore.get(id);
+        getExp.onsuccess = () => {
+          const rec = getExp.result as StoredExportRecord | undefined;
+          if (rec) {
+            rec.tags = normalized;
+            expStore.put(rec);
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
     notifyLibraryChanged();
   } catch {
@@ -932,12 +1005,14 @@ export async function setItemTags(id: string, tags: string[]): Promise<string[]>
 
 export async function listSmartAlbums(): Promise<SmartAlbum[]> {
   try {
-    const db = await openDb();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_ALBUMS, 'readonly');
-      const req = tx.objectStore(STORE_ALBUMS).getAll();
-      req.onsuccess = () => resolve((req.result as SmartAlbum[]).sort((a, b) => b.createdAt - a.createdAt));
-      req.onerror = () => reject(req.error);
+    return await withDb(async (db) => {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_ALBUMS, 'readonly');
+        const req = tx.objectStore(STORE_ALBUMS).getAll();
+        req.onsuccess = () => resolve((req.result as SmartAlbum[]).sort((a, b) => b.createdAt - a.createdAt));
+        req.onerror = () => reject(req.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
   } catch {
     return [];
@@ -946,12 +1021,14 @@ export async function listSmartAlbums(): Promise<SmartAlbum[]> {
 
 export async function saveSmartAlbum(album: SmartAlbum): Promise<void> {
   try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_ALBUMS, 'readwrite');
-      tx.objectStore(STORE_ALBUMS).put(album);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_ALBUMS, 'readwrite');
+        tx.objectStore(STORE_ALBUMS).put(album);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
   } catch {
     // Ignore
@@ -960,12 +1037,14 @@ export async function saveSmartAlbum(album: SmartAlbum): Promise<void> {
 
 export async function deleteSmartAlbum(id: string): Promise<void> {
   try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_ALBUMS, 'readwrite');
-      tx.objectStore(STORE_ALBUMS).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_ALBUMS, 'readwrite');
+        tx.objectStore(STORE_ALBUMS).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
   } catch {
     // Ignore
@@ -995,12 +1074,14 @@ export function buildReaderDocKey(name: string, size: number, lastModified = 0):
 
 export async function getPdfReaderState(key: string): Promise<PdfReaderState | null> {
   try {
-    const db = await openDb();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_READER_STATE, 'readonly');
-      const req = tx.objectStore(STORE_READER_STATE).get(key);
-      req.onsuccess = () => resolve((req.result as PdfReaderState | undefined) ?? null);
-      req.onerror = () => reject(req.error);
+    return await withDb(async (db) => {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_READER_STATE, 'readonly');
+        const req = tx.objectStore(STORE_READER_STATE).get(key);
+        req.onsuccess = () => resolve((req.result as PdfReaderState | undefined) ?? null);
+        req.onerror = () => reject(req.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
   } catch {
     return null;
@@ -1025,12 +1106,14 @@ export async function savePdfReaderState(
     updatedAt: Date.now(),
   };
   try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_READER_STATE, 'readwrite');
-      tx.objectStore(STORE_READER_STATE).put(next);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_READER_STATE, 'readwrite');
+        tx.objectStore(STORE_READER_STATE).put(next);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
     });
   } catch {
     // Ignore IDB errors

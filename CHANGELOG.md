@@ -1,5 +1,26 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.5] - Pre-release
+
+### Fixed
+- **P0 (4/4 — Critical Security & Crashes):**
+  - `server.ts`: Added `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-presentation` (without `allow-same-origin`) on `/api/idm-proxy` HTML responses (`S1-01`).
+  - `server.ts`: Removed `file` and `httpproxy` from `ffmpeg -protocol_whitelist` (`http,https,tcp,tls,crypto`), added `-follow_redirects 0`, and pre-validated HLS playlist/key URIs via `assertSafeUrl` (`S1-02`).
+  - `designEngine.ts` & `DesignStudioModal.tsx`: Replaced WinAnsi-only PDF export with 2x offscreen canvas PNG-to-PDF rendering (full Unicode, `★`, `₺`, Turkish support, canvas zeroing, `try/catch` error banner) (`S1-03`).
+  - `PdfAndArchiveProModal.tsx`: Fixed `signStageRef` letterbox coordinate shift on sign/redact overlays (`S1-04`).
+- **P1 (25/26 — Video/FFmpeg Export Parity, Core, Android, PDF/Docs/QR):**
+  - **Video & Export:** Closed **`F-43`** (`S1-05`) — text & shape `motionKeyframes` exported via piecewise-linear FFmpeg expressions (video + snapshot); vector shapes (`rect`, `circle`, `arrow` + rotation) rasterized to RGBA PNG overlays (`S1-06`); PiP `rotateDeg`/`flipH`/`flipV`, centered zoom offset, animated opacity & `blendMode` (`S1-07`); audio volume keyframe envelope moved after `atempo`/`areverse` and wired into `buildRampAudioGraph` (`S1-08`).
+  - **Core, Image, Audio & Archive:** Aligned Crop Flip+Straighten transform order (`S1-09`); fixed batch crop active `targetFileId` (`S1-10`); passed selected codec/sample-rate & exit-code checks in 2-Pass LUFS (`S1-11`); deduplicated identical filenames in `createSevenZipArchive` (`S1-12`); added `catch` blocks + error UI in `ToolFlow` and `ResultView` (`S1-13`).
+  - **Android, Library, Downloader & CI:** Duplicate cleaner checks `blob.size > 0` + native `hashNativeFileStreaming` (`S1-14`); unified async AndroidKeyStore ↔ web `localStorage` cookie bridge (`S1-15`); post-download APK SHA-256 verification before install (`S1-16`); CI release/docs sync gated to `main`/`v*` tags (`S1-17`); `/api/sniff-page` same-origin cookie guard (`S1-18`). *(Intentional safeguard: `S1-19` kept `isTrustedApiOrigin` rejecting spoofable `Host` headers per `F-31` & Rule 17.)*
+  - **PDF, Office, Sheet & QR:** `.p12` leaf cert matching + UTF-16BE metadata + uncompressed PDF/A-2b XMP (`S1-20`); `.p12` byte zero-fill & password clearing (`S1-21`); Unicode font in `fillAndFlattenPdfForm` & `doc.isEncrypted` guard (`S1-22`); clamped `parsePageRanges` & aspect-preserving `imagesToPdfBlob` (`S1-23`); rotated `burnRedactionsSafely`, `CropBox` & Unicode Bates/HeaderFooter (`S1-24`); `/Rotate` + `CropBox` + long-word wrap in `pdfTextEdit` (`S1-25`); nested `Escape`/focusTrap guards (`S1-26`); cancelled in-flight `RenderTask` (`S1-27`); XLSX XML entity order, compound formula eval & `#DIV/0!` preservation (`S1-28`); `.ods`/`.xls`/`.tsv`/`;`-CSV & corrupt `.xlsx` error handling (`S1-29`); QR camera `MediaStream`/rAF leak fix & Batch QR colors/BOM (`S1-30`).
+- **P2 (24/24) & P3 (15/15):** Timeline drag undo commit & `pointerId` guards, `0%` opacity keyframes, `AudioContext`/canvas/`loadingTask` cleanup, `deviceGuard` real native detection, `libraryDb` shared/closed IDB + `tx.onabort` + `skipPreviewUrl`, `dlSiteHeaders`, `.morphpart` `resumeHashKey`, `mirrorUrls` & `downloadQueueStore` sync, Simple Mode `expGlobalSearch` gate, Trash soft-delete & dynamic retention label, `TRUST_PROXY=0` `X-Forwarded-*` guard, `AndroidKeyStore` `v2` randomized IV + alias reset, `expSystemGuideFaq`/`expLocalAiModels` reset, CI `CHANNEL` sync, `useModalFocusTrap`/a11y/TR-EN/361px polish.
+
+### Added
+- **Unified Archive Extract (`ZIP_EXTRACT`):** Seamless `.rar`/`.7z` extraction via dynamic `import('./archiveExtras')` (zero static preload).
+- **Batch Recipe Apply (`ImageDevelopPanel`):** Apply current color/light recipe to all selected images in one tap.
+- **PDF Pro Page Info Badge:** Real-time `W×H pt · Rotation°` badge in sign/redact stage header.
+- **Library Trash Restore All (`LibrarySmartDrawer`):** One-tap "Tümünü Geri Yükle / Restore All" button.
+
 ## [1.4.9-beta.4] - Pre-release
 
 ### Fixed

@@ -350,6 +350,18 @@ async function cropImageWithTransforms(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
+  const targetExt = rect.circleMask
+    ? 'png'
+    : ['png', 'webp'].includes(srcExt.toLowerCase())
+      ? srcExt.toLowerCase()
+      : 'jpg';
+  const targetMime = targetExt === 'png' ? 'image/png' : targetExt === 'webp' ? 'image/webp' : 'image/jpeg';
+
+  if (targetExt === 'jpg') {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, outW, outH);
+  }
+
   if (rect.circleMask) {
     const r = Math.min(outW, outH) / 2;
     ctx.save();
@@ -365,12 +377,6 @@ async function cropImageWithTransforms(
   oriented.width = 0;
   oriented.height = 0;
 
-  const targetExt = rect.circleMask
-    ? 'png'
-    : ['png', 'webp'].includes(srcExt.toLowerCase())
-      ? srcExt.toLowerCase()
-      : 'jpg';
-  const targetMime = targetExt === 'png' ? 'image/png' : targetExt === 'webp' ? 'image/webp' : 'image/jpeg';
   const blob = await new Promise<Blob | null>((resolve) =>
     outCanvas.toBlob((b) => resolve(b), targetMime, targetExt === 'png' ? undefined : quality / 100)
   );
@@ -1514,6 +1520,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
   // [Roadmap 2 #18, #19 & 3C] Local Pro job runner state for AVIF, mixed batch, batch crop, PDF OCR, metadata write
   const [customBusy, setCustomBusy] = useState<{label: string; pct: number} | null>(null);
   const [customResult, setCustomResult] = useState<CustomExportResultState | null>(null);
+  const [customError, setCustomError] = useState<string | null>(null);
   const simpleMode = Boolean(prefs?.simpleMode);
 
   const commitCustomOutputs = useCallback(
@@ -1674,6 +1681,31 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           lang={lang}
           onClose={() => setCustomResult(null)}
         />
+      )}
+      {customError && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[82] flex items-center justify-center bg-black/55 px-4 backdrop-blur-sm"
+          onClick={() => setCustomError(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm space-y-3 rounded-3xl border border-rose-500/40 bg-[var(--surface)] p-5 shadow-2xl"
+          >
+            <p className="text-sm font-extrabold text-[var(--ink)]">
+              {lang === 'tr' ? 'İşlem Tamamlanamadı' : 'Operation Failed'}
+            </p>
+            <p className="break-words text-xs leading-relaxed text-[var(--muted)]">{customError}</p>
+            <button
+              type="button"
+              onClick={() => setCustomError(null)}
+              className="morph-accent-btn flex min-h-[42px] w-full items-center justify-center rounded-2xl text-xs font-bold"
+            >
+              {lang === 'tr' ? 'Tamam' : 'OK'}
+            </button>
+          </div>
+        </div>
       )}
     </>
   );
@@ -1927,6 +1959,14 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                   );
                 }
                 await commitCustomOutputs(title, outputs, notices.length > 0 ? notices.join(' · ') : undefined);
+              } catch (err) {
+                setCustomError(
+                  err instanceof Error
+                    ? err.message
+                    : lang === 'tr'
+                      ? 'Toplu dönüştürme sırasında hata oluştu.'
+                      : 'Batch conversion failed.'
+                );
               } finally {
                 setCustomBusy(null);
               }
@@ -2012,6 +2052,14 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                   );
                 }
                 await commitCustomOutputs(title, outputs, notices.length > 0 ? notices.join(' · ') : undefined);
+              } catch (err) {
+                setCustomError(
+                  err instanceof Error
+                    ? err.message
+                    : lang === 'tr'
+                      ? 'Görsel dönüştürme başarısız oldu.'
+                      : 'Image conversion failed.'
+                );
               } finally {
                 setCustomBusy(null);
               }
@@ -2269,8 +2317,11 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           onApply={(rect) => {
             // [Roadmap 3C] Handle Batch Crop, 90° Rotate, Flip H/V, Circle Avatar Mask, and custom filename template
             const applyBatch = Boolean(rect.applyToAll) && imageFiles.length > 1;
+            const activeTarget =
+              (rect.targetFileId ? imageFiles.find((f) => f.id === rect.targetFileId) : undefined) ?? primaryImg;
             const needsExtended =
               applyBatch ||
+              activeTarget.id !== primaryImg.id ||
               Boolean(rect.rotate90Deg) ||
               Boolean(rect.flipH) ||
               Boolean(rect.flipV) ||
@@ -2287,7 +2338,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
               });
               return;
             }
-            const targetsToCrop = applyBatch ? imageFiles : [primaryImg];
+            const targetsToCrop = applyBatch ? imageFiles : [activeTarget];
             void (async () => {
               const title = applyBatch
                 ? lang === 'tr'
@@ -2320,6 +2371,14 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                     : 'Automatic EXIF/GPS stripping applied.'
                   : undefined;
                 await commitCustomOutputs(title, outputs, notice);
+              } catch (err) {
+                setCustomError(
+                  err instanceof Error
+                    ? err.message
+                    : lang === 'tr'
+                      ? 'Görsel kırpılırken hata oluştu.'
+                      : 'Failed to crop image.'
+                );
               } finally {
                 setCustomBusy(null);
               }
@@ -2347,6 +2406,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
         onOpenPdfPro={onOpenPdfPro}
         onCommitCustomOutputs={commitCustomOutputs}
         onSetCustomBusy={setCustomBusy}
+        onCustomError={setCustomError}
         onExport={(opts) => {
           const def = ALL_TOOLS[selectedTool];
           const title = def ? t(def.titleKey, lang) : selectedTool;
@@ -3614,6 +3674,7 @@ const LocalToolConfig: React.FC<{
     notice?: string
   ) => Promise<void>;
   onSetCustomBusy?: (busy: {label: string; pct: number} | null) => void;
+  onCustomError?: (msg: string) => void;
   onExport: (opts: ToolOptions) => void;
 }> = ({
   toolId,
@@ -3626,6 +3687,7 @@ const LocalToolConfig: React.FC<{
   onOpenPdfPro,
   onCommitCustomOutputs,
   onSetCustomBusy,
+  onCustomError,
   onExport,
 }) => {
   // Compress
@@ -6689,6 +6751,14 @@ const LocalToolConfig: React.FC<{
               : 'Auto EXIF/GPS stripping applied to images.'
             : undefined;
           await onCommitCustomOutputs(t('ToolBatchRename', lang), outputs, notice);
+        } catch (err) {
+          onCustomError?.(
+            err instanceof Error
+              ? err.message
+              : lang === 'tr'
+                ? 'Toplu adlandırma başarısız oldu.'
+                : 'Batch rename failed.'
+          );
         } finally {
           onSetCustomBusy?.(null);
         }

@@ -123,7 +123,8 @@ export function buildLoudnormPass2Args(
   inputPath: string,
   outputPath: string,
   target: LoudnessTargetId,
-  measured: LoudnormMeasuredStats
+  measured: LoudnormMeasuredStats,
+  options?: {codec?: ExtendedAudioCodecId; bitrateKbps?: number; sampleRateHz?: number}
 ): string[] {
   const t = LOUDNESS_TARGETS[target];
   const filter =
@@ -131,7 +132,34 @@ export function buildLoudnormPass2Args(
     `measured_I=${measured.input_i}:measured_TP=${measured.input_tp}:` +
     `measured_LRA=${measured.input_lra}:measured_thresh=${measured.input_thresh}:` +
     `offset=${measured.target_offset}:linear=true:print_format=summary`;
-  return ['-i', inputPath, '-af', filter, '-ar', '48000', '-y', outputPath];
+  const sr = options?.sampleRateHz ?? 48000;
+  const args = ['-i', inputPath, '-vn', '-af', filter, '-ar', String(sr)];
+  const codec = options?.codec;
+  if (codec) {
+    const br = `${options?.bitrateKbps ?? AUDIO_CONVERT_PROFILES[codec].defaultBitrateKbps ?? 192}k`;
+    switch (codec) {
+      case 'flac':
+        args.push('-c:a', 'flac', '-compression_level', '5');
+        break;
+      case 'opus':
+        args.push('-c:a', 'libopus', '-b:a', br, '-vbr', 'on');
+        break;
+      case 'alac':
+        args.push('-c:a', 'alac');
+        break;
+      case 'mp3':
+        args.push('-c:a', 'libmp3lame', '-b:a', br);
+        break;
+      case 'aac':
+        args.push('-c:a', 'aac', '-b:a', br);
+        break;
+      case 'wav':
+        args.push('-c:a', 'pcm_s16le');
+        break;
+    }
+  }
+  args.push('-y', outputPath);
+  return args;
 }
 
 // ============================================================================

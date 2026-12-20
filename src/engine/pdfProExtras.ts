@@ -113,12 +113,31 @@ export async function fillAndFlattenPdfForm(
   const bytes = await file.arrayBuffer();
   const doc = await PDFDocument.load(bytes, {ignoreEncryption: true});
   const form = doc.getForm();
+
+  const hasNonAsciiText = Object.values(values).some(
+    (v) => typeof v === 'string' && /[^\x20-\x7E]/.test(v)
+  );
+  let unicodeFont: Awaited<ReturnType<typeof doc.embedFont>> | null = null;
+  if (hasNonAsciiText) {
+    try {
+      const ttfBytes = await loadBundledUnicodeTtf();
+      if (ttfBytes && ttfBytes.length > 0) {
+        const {default: fontkit} = await import('@pdf-lib/fontkit');
+        doc.registerFontkit(fontkit);
+        unicodeFont = await doc.embedFont(ttfBytes, {subset: true});
+      }
+    } catch {
+      unicodeFont = null;
+    }
+  }
+
   for (const field of form.getFields()) {
     const name = field.getName();
     if (!(name in values)) continue;
     const val = values[name];
     if (field instanceof PDFTextField && typeof val === 'string') {
-      field.setText(val);
+      const safeVal = !unicodeFont && /[^\x20-\x7E]/.test(val) ? toAsciiSafePdfText(val) : val;
+      field.setText(safeVal);
     } else if (field instanceof PDFCheckBox && typeof val === 'boolean') {
       if (val) field.check();
       else field.uncheck();
@@ -126,6 +145,13 @@ export async function fillAndFlattenPdfForm(
       field.select(val);
     } else if (field instanceof PDFRadioGroup && typeof val === 'string' && val) {
       field.select(val);
+    }
+  }
+  if (unicodeFont) {
+    try {
+      form.updateFieldAppearances(unicodeFont);
+    } catch {
+      // Continue to flatten/save even if a custom widget lacks standard appearance
     }
   }
   if (flatten) {
@@ -137,7 +163,7 @@ export async function fillAndFlattenPdfForm(
     }
   }
   const saved = await doc.save();
-  return new Blob([saved.buffer as ArrayBuffer], {type: 'application/pdf'});
+  return new Blob([new Uint8Array(saved)], {type: 'application/pdf'});
 }
 
 export function toAsciiSafePdfText(str: string): string {
@@ -430,6 +456,9 @@ export async function encryptPdfWithPassword(
   const {PDFDocument: CantooPDFDocument} = await import('@cantoo/pdf-lib');
   const bytes = new Uint8Array(await file.arrayBuffer());
   const doc = await CantooPDFDocument.load(bytes, {ignoreEncryption: true});
+  if (doc.isEncrypted) {
+    throw new Error('Bu PDF zaten şifreli. Yeniden şifrelemeden önce kilidini açın.');
+  }
   doc.encrypt({
     userPassword,
     ownerPassword: opts.ownerPassword?.trim() || userPassword,

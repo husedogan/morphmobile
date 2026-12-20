@@ -45,6 +45,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
   const [previewItem, setPreviewItem] = useState<{item: ExportItem; url: string} | null>(null);
   const [previewVideoError, setPreviewVideoError] = useState(false);
   const [zippingAll, setZippingAll] = useState(false);
+  const [zipError, setZipError] = useState<string | null>(null);
   const ownedPreviewUrlRef = useRef<string | null>(null);
   const prevCloseSignalRef = useRef<number>(closePreviewSignal);
 
@@ -54,6 +55,7 @@ export const ResultView: React.FC<ResultViewProps> = ({
   const handleDownloadAllAsZip = async () => {
     if (zippingAll || !canZipAll) return;
     setZippingAll(true);
+    setZipError(null);
     try {
       const packable = result.items
         .filter((it) => it.blob && it.blob.size > 0)
@@ -86,6 +88,14 @@ export const ResultView: React.FC<ResultViewProps> = ({
         tool: result.tool,
         blob: zipBlob,
       });
+    } catch (err) {
+      setZipError(
+        err instanceof Error
+          ? err.message
+          : lang === 'tr'
+            ? 'ZIP arşivi oluşturulamadı.'
+            : 'Failed to create ZIP archive.'
+      );
     } finally {
       setZippingAll(false);
     }
@@ -545,6 +555,15 @@ export const ResultView: React.FC<ResultViewProps> = ({
                   : `Download All as Single ZIP (${result.items.length})`}
             </span>
           </button>
+        )}
+        {zipError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span className="break-words leading-snug">{zipError}</span>
+          </div>
         )}
         <div className={isNativeApp() ? 'grid grid-cols-1 gap-2.5 min-[340px]:grid-cols-2' : ''}>
           <button

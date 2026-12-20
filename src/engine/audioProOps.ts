@@ -1613,7 +1613,8 @@ export function mergeOrMixAudioBuffers(
 ): AudioBuffer {
   const sr = primary.sampleRate;
   const numCh = Math.max(primary.numberOfChannels, secondary.numberOfChannels);
-  const gain2 = Math.max(0, Math.min(2, Number(secondaryGain) || 0.85));
+  const parsedGain = Number(secondaryGain);
+  const gain2 = Math.max(0, Math.min(2, Number.isFinite(parsedGain) ? parsedGain : 0.85));
 
   const srRatio = secondary.sampleRate / sr;
   const secResampledLen =

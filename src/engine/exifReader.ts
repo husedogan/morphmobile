@@ -119,6 +119,7 @@ function getStringTag(view: DataView, tiffStart: number, entry?: RawIfdEntry): s
 function getUintTag(view: DataView, tiffStart: number, le: boolean, entry?: RawIfdEntry): number | undefined {
   if (!entry) return undefined;
   const off = entryDataOffset(entry, tiffStart);
+  if (entry.type === 1 && off + 1 <= view.byteLength) return view.getUint8(off);
   if (entry.type === 3 && off + 2 <= view.byteLength) return view.getUint16(off, le);
   if (entry.type === 4 && off + 4 <= view.byteLength) return view.getUint32(off, le);
   return undefined;

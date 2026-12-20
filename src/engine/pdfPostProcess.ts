@@ -5,7 +5,7 @@
  * and A4 saddle-stitch booklet imposition). Zero new npm packages.
  */
 
-import {PDFDocument, PDFName, PDFDict, PDFStream, PDFRawStream, PDFNumber, PDFString, PDFHexString, StandardFonts, rgb} from 'pdf-lib';
+import {PDFArray, PDFDocument, PDFName, PDFDict, PDFStream, PDFRawStream, PDFNumber, PDFString, PDFHexString, StandardFonts, rgb} from 'pdf-lib';
 
 /* ---------------- PDF-02: Safe Text-Stripping Redaction ---------------- */
 
@@ -46,7 +46,10 @@ export async function burnRedactionsSafely(
     for (let p = 1; p <= totalPages; p++) {
       if (redactedPages.has(p)) {
         const srcPage = srcDoc.getPage(p - 1);
-        const {width, height} = srcPage.getSize();
+        const {width: rawW, height: rawH} = srcPage.getSize();
+        const rot = ((srcPage.getRotation().angle % 360) + 360) % 360;
+        const width = rot === 90 || rot === 270 ? rawH : rawW;
+        const height = rot === 90 || rot === 270 ? rawW : rawH;
         const pngBytes = await options.renderPageToPng(p, boxesByPage[p] || []);
         const img = await outDoc.embedPng(pngBytes);
         const newPage = outDoc.addPage([width, height]);
@@ -94,14 +97,18 @@ export async function cropPdfPages(
 
   for (const p of targets) {
     const page = doc.getPage(p - 1);
-    const {width, height} = page.getSize();
+    const cb = page.getCropBox();
+    const originX = Number.isFinite(cb.x) ? cb.x : 0;
+    const originY = Number.isFinite(cb.y) ? cb.y : 0;
+    const width = cb.width || page.getSize().width;
+    const height = cb.height || page.getSize().height;
     const left = Math.max(0, Math.min(width * 0.4, marginsPt.left));
     const right = Math.max(0, Math.min(width * 0.4, marginsPt.right));
     const bottom = Math.max(0, Math.min(height * 0.4, marginsPt.bottom));
     const top = Math.max(0, Math.min(height * 0.4, marginsPt.top));
     const newW = Math.max(36, width - left - right);
     const newH = Math.max(36, height - top - bottom);
-    page.setCropBox(left, bottom, newW, newH);
+    page.setCropBox(originX + left, originY + bottom, newW, newH);
   }
   return doc.save({useObjectStreams: true});
 }
@@ -114,17 +121,50 @@ export interface BatesOptions {
   fontSize?: number;
 }
 
+async function embedOptionalUnicodeFont(
+  doc: PDFDocument,
+  fallback: StandardFonts,
+  needsUnicode: boolean
+): Promise<{font: Awaited<ReturnType<typeof doc.embedFont>>; isUnicode: boolean}> {
+  if (needsUnicode) {
+    try {
+      const [{default: fontkit}, {loadBundledUnicodeTtf}] = await Promise.all([
+        import('@pdf-lib/fontkit'),
+        import('./pdfProExtras'),
+      ]);
+      const ttfBytes = await loadBundledUnicodeTtf();
+      if (ttfBytes && ttfBytes.length > 0) {
+        doc.registerFontkit(fontkit);
+        return {font: await doc.embedFont(ttfBytes, {subset: true}), isUnicode: true};
+      }
+    } catch {
+      // Fall back to StandardFonts + transliteration
+    }
+  }
+  return {font: await doc.embedFont(fallback), isUnicode: false};
+}
+
+function transliterateForWinAnsi(text: string): string {
+  const map: Record<string, string> = {
+    ğ: 'g', Ğ: 'G', ü: 'u', Ü: 'U', ş: 's', Ş: 'S',
+    ı: 'i', İ: 'I', ö: 'o', Ö: 'O', ç: 'c', Ç: 'C',
+  };
+  return text.replace(/[^\x20-\x7E]/g, (ch) => map[ch] ?? '');
+}
+
 export async function addBatesNumbers(
   pdfBytes: Uint8Array | ArrayBuffer,
   opts: BatesOptions
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.load(pdfBytes, {ignoreEncryption: true});
-  const font = await doc.embedFont(StandardFonts.HelveticaBold);
+  const rawPrefix = opts.prefix || 'DOC-';
+  const needsUnicode = /[^\x20-\x7E]/.test(rawPrefix);
+  const {font, isUnicode} = await embedOptionalUnicodeFont(doc, StandardFonts.HelveticaBold, needsUnicode);
   const start = Math.max(0, Math.floor(opts.start ?? 1));
   const digits = Math.max(2, Math.min(10, Math.floor(opts.digits ?? 6)));
   const fontSize = Math.max(7, Math.min(20, opts.fontSize ?? 10));
   const pos = opts.position ?? 'bottom-right';
-  const prefix = (opts.prefix || 'DOC-').replace(/[^\x20-\x7E]/g, '');
+  const prefix = isUnicode ? rawPrefix : transliterateForWinAnsi(rawPrefix);
 
   const pages = doc.getPages();
   for (let i = 0; i < pages.length; i++) {
@@ -151,23 +191,19 @@ export async function addPdfHeaderFooter(
   opts: HeaderFooterOptions
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.load(pdfBytes, {ignoreEncryption: true});
-  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const needsUnicode = /[^\x20-\x7E]/.test(`${opts.header || ''}${opts.footer || ''}`);
+  const {font, isUnicode} = await embedOptionalUnicodeFont(doc, StandardFonts.Helvetica, needsUnicode);
   const fontSize = Math.max(7, Math.min(18, opts.fontSize ?? 9.5));
   const start = Math.max(1, Math.floor(opts.pageStart ?? 1));
   const pages = doc.getPages();
   const total = pages.length;
 
-  const format = (tpl: string, num: number) =>
-    tpl
+  const format = (tpl: string, num: number) => {
+    const substituted = tpl
       .replace(/\{page\}/gi, String(num))
-      .replace(/\{total\}/gi, String(total))
-      .replace(/[^\x20-\x7E]/g, (ch) => {
-        const map: Record<string, string> = {
-          ğ: 'g', Ğ: 'G', ü: 'u', Ü: 'U', ş: 's', Ş: 'S',
-          ı: 'i', İ: 'I', ö: 'o', Ö: 'O', ç: 'c', Ç: 'C',
-        };
-        return map[ch] ?? '';
-      });
+      .replace(/\{total\}/gi, String(total));
+    return isUnicode ? substituted : transliterateForWinAnsi(substituted);
+  };
 
   for (let i = 0; i < total; i++) {
     const page = pages[i];
@@ -280,32 +316,49 @@ export async function listPdfAttachments(
   if (!namesDict) return [];
   const embedded = namesDict.lookupMaybe(PDFName.of('EmbeddedFiles'), PDFDict);
   if (!embedded) return [];
-  const namesArr = embedded.get(PDFName.of('Names'));
-  const resolved = namesArr ? doc.context.lookup(namesArr) : null;
-  if (!resolved || typeof (resolved as {size?: () => number; get?: (i: number) => unknown}).size !== 'function') {
-    return [];
-  }
-  const arr = resolved as unknown as {size: () => number; get: (i: number) => unknown};
+
   const out: Array<{name: string; size: number}> = [];
-  for (let i = 0; i + 1 < arr.size(); i += 2) {
-    const rawKey = doc.context.lookup(arr.get(i) as never);
-    const fileSpec = doc.context.lookupMaybe(arr.get(i + 1) as never, PDFDict);
-    const name =
-      rawKey instanceof PDFHexString || rawKey instanceof PDFString
-        ? rawKey.decodeText()
-        : rawKey
-          ? String(rawKey).replace(/^\(|\)$/g, '')
-          : `attachment-${i / 2 + 1}`;
-    let size = 0;
-    if (fileSpec) {
-      const ef = fileSpec.lookupMaybe(PDFName.of('EF'), PDFDict);
-      const stream = ef?.lookupMaybe(PDFName.of('F'), PDFStream);
-      if (stream) {
-        size = stream.getContents().length;
+  const visited = new Set<PDFDict>();
+
+  const collectNode = (node: PDFDict, depth = 0) => {
+    if (depth > 32 || visited.has(node)) return;
+    visited.add(node);
+
+    const namesArr = node.lookupMaybe(PDFName.of('Names'), PDFArray);
+    if (namesArr) {
+      for (let i = 0; i + 1 < namesArr.size(); i += 2) {
+        const rawKey = doc.context.lookup(namesArr.get(i));
+        const fileSpec = doc.context.lookupMaybe(namesArr.get(i + 1), PDFDict);
+        const name =
+          rawKey instanceof PDFHexString || rawKey instanceof PDFString
+            ? rawKey.decodeText()
+            : rawKey
+              ? String(rawKey).replace(/^\(|\)$/g, '')
+              : `attachment-${out.length + 1}`;
+        let size = 0;
+        if (fileSpec) {
+          const ef = fileSpec.lookupMaybe(PDFName.of('EF'), PDFDict);
+          const stream = ef?.lookupMaybe(PDFName.of('F'), PDFStream) ?? ef?.lookupMaybe(PDFName.of('UF'), PDFStream);
+          if (stream) {
+            const params = stream.dict.lookupMaybe(PDFName.of('Params'), PDFDict);
+            const paramSize = params?.lookupMaybe(PDFName.of('Size'), PDFNumber);
+            size = paramSize ? paramSize.asNumber() : stream.getContents().length;
+          }
+        }
+        out.push({name, size});
       }
     }
-    out.push({name, size});
-  }
+
+    const kidsArr = node.lookupMaybe(PDFName.of('Kids'), PDFArray);
+    if (kidsArr) {
+      for (let i = 0; i < kidsArr.size(); i++) {
+        const child = doc.context.lookupMaybe(kidsArr.get(i), PDFDict);
+        if (child) collectNode(child, depth + 1);
+      }
+    }
+  };
+
+  collectNode(embedded);
   return out;
 }
 
@@ -395,8 +448,11 @@ export function computeBookletPageOrder(totalPages: number): Array<[number | nul
 export async function createBookletPdf(pdfBytes: Uint8Array | ArrayBuffer): Promise<Uint8Array> {
   const srcDoc = await PDFDocument.load(pdfBytes, {ignoreEncryption: true});
   const total = srcDoc.getPageCount();
+  if (total === 0) throw new Error('PDF sayfası bulunamadı.');
   const pairs = computeBookletPageOrder(total);
   const outDoc = await PDFDocument.create();
+  const allIndices = Array.from({length: total}, (_, i) => i);
+  const embeddedPages = await outDoc.embedPdf(srcDoc, allIndices);
   // Landscape A4 sheet (841.89 x 595.28 pt)
   const sheetW = 841.89;
   const sheetH = 595.28;
@@ -410,7 +466,8 @@ export async function createBookletPdf(pdfBytes: Uint8Array | ArrayBuffer): Prom
     ];
     for (const [pageNum, xOffset] of slots) {
       if (!pageNum) continue;
-      const [embedded] = await outDoc.embedPdf(srcDoc, [pageNum - 1]);
+      const embedded = embeddedPages[pageNum - 1];
+      if (!embedded) continue;
       const scale = Math.min((halfW - 16) / embedded.width, (sheetH - 16) / embedded.height);
       const drawW = embedded.width * scale;
       const drawH = embedded.height * scale;
@@ -458,13 +515,24 @@ export async function extractPdfEmbeddedImages(
     const hObj = dict.lookupMaybe(PDFName.of('Height'), PDFNumber);
     const width = wObj ? wObj.asNumber() : 0;
     const height = hObj ? hObj.asNumber() : 0;
-    const filterObj = dict.get(PDFName.of('Filter'));
-    const filterStr = filterObj ? filterObj.toString() : 'Raw';
+    const filterRaw = dict.get(PDFName.of('Filter'));
+    const filterResolved = filterRaw ? doc.context.lookup(filterRaw) : undefined;
+    const filters: string[] = [];
+    if (filterResolved instanceof PDFArray) {
+      for (let i = 0; i < filterResolved.size(); i++) {
+        const f = doc.context.lookup(filterResolved.get(i));
+        if (f) filters.push(f.toString().replace(/^\//, ''));
+      }
+    } else if (filterResolved) {
+      filters.push(filterResolved.toString().replace(/^\//, ''));
+    }
+    const soleFilter = filters.length === 1 ? filters[0] : '';
+    const filterStr = filters.length > 0 ? filters.join('+') : 'Raw';
     const raw = obj.getContents();
     if (!raw || raw.length === 0) continue;
 
     idx += 1;
-    if (filterStr.includes('DCTDecode')) {
+    if (soleFilter === 'DCTDecode') {
       out.push({
         name: `pdf-image-${String(idx).padStart(2, '0')}.jpg`,
         mime: 'image/jpeg',
@@ -474,7 +542,7 @@ export async function extractPdfEmbeddedImages(
         filter: 'DCTDecode',
         bytes: new Uint8Array(raw),
       });
-    } else if (filterStr.includes('JPXDecode')) {
+    } else if (soleFilter === 'JPXDecode') {
       out.push({
         name: `pdf-image-${String(idx).padStart(2, '0')}.jp2`,
         mime: 'image/jp2',
@@ -485,14 +553,14 @@ export async function extractPdfEmbeddedImages(
         bytes: new Uint8Array(raw),
       });
     } else {
-      // Preserve stream payload for lossless inspection/export
+      // Preserve stream payload for lossless inspection/export (including multi-filter chains)
       out.push({
         name: `pdf-image-${String(idx).padStart(2, '0')}.bin`,
         mime: 'application/octet-stream',
         ext: 'bin',
         width,
         height,
-        filter: filterStr.replace(/^\//, ''),
+        filter: filterStr,
         bytes: new Uint8Array(raw),
       });
     }

@@ -6,9 +6,9 @@
 
 **English** · [Türkçe](README.tr.md)
 
-[![Morph Version](https://img.shields.io/badge/Morph-1.4.9--beta.4-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
+[![Morph Version](https://img.shields.io/badge/Morph-1.4.9--beta.5-42C9D9?style=flat-square)](https://github.com/husedogan/morph/releases)
 
-> Pre-release: 1.4.9-beta.4 (rollback: v1.4.7)
+> Pre-release: 1.4.9-beta.5 (rollback: v1.4.7)
 [![Web & PWA (Vercel)](https://img.shields.io/badge/Web_%26_PWA-morphmobile.vercel.app-FF3B6B?style=flat-square)](https://morphmobile.vercel.app)
 [![Android APK](https://img.shields.io/github/v/release/husedogan/morph?label=APK%20Release&color=42C9D9&style=flat-square)](https://github.com/husedogan/morph/releases)
 

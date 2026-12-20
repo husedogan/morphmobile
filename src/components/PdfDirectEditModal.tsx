@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {
   ArrowRight,
   Check,
@@ -117,11 +117,11 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
         if (activeEdit) {
-          e.preventDefault();
           setActiveEdit(null);
         } else {
-          e.preventDefault();
           onClose();
         }
       }
@@ -130,50 +130,76 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [activeEdit, onClose]);
 
-  const renderPage = useCallback(async () => {
+  useEffect(() => {
     const doc = pdfDoc as {getPage?: (n: number) => Promise<unknown>} | null;
     if (!doc?.getPage || !canvasRef.current) return;
+    let cancelled = false;
+    let renderTask: {promise: Promise<void>; cancel?: () => void} | null = null;
     setLoadingPage(true);
     setActiveEdit(null);
-    try {
-      const page = (await doc.getPage(pageNumber)) as {
-        getViewport: (o: {scale: number}) => {width: number; height: number};
-        render: (o: {canvasContext: CanvasRenderingContext2D; viewport: {width: number; height: number}}) => {promise: Promise<void>};
-        getTextContent: () => Promise<{items: unknown[]; styles?: Record<string, {fontFamily?: string}>}>;
-      };
-      const baseVp = page.getViewport({scale: 1});
-      pageSizeRef.current = {w: baseVp.width, h: baseVp.height};
-      const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
-      const targetWidth = Math.min(2000, Math.max(1100, 960 * dpr));
-      const targetScale = Math.min(3.0, Math.max(1.2, targetWidth / Math.max(1, baseVp.width)));
-      const vp = page.getViewport({scale: targetScale});
-      const canvas = canvasRef.current;
-      canvas.width = Math.round(vp.width);
-      canvas.height = Math.round(vp.height);
-      const ctx = canvas.getContext('2d', {willReadFrequently: true});
-      if (ctx) {
-        await page.render({canvasContext: ctx, viewport: vp}).promise;
-      }
-      const textContent = await page.getTextContent();
-      const {extractEditableTextLines} = await import('../engine/pdfTextEdit');
-      const extracted = extractEditableTextLines(
-        textContent.items as Parameters<typeof extractEditableTextLines>[0],
-        baseVp.width,
-        baseVp.height,
-        pageNumber,
-        textContent.styles
-      );
-      setBlocks(extracted);
-    } catch {
-      setBlocks([]);
-    } finally {
-      setLoadingPage(false);
-    }
-  }, [pdfDoc, pageNumber]);
 
-  useEffect(() => {
-    void renderPage();
-  }, [renderPage]);
+    (async () => {
+      type DirectEditPageProxy = {
+        getViewport: (o: {scale: number}) => {width: number; height: number; transform?: number[]};
+        render: (o: {canvasContext: CanvasRenderingContext2D; viewport: {width: number; height: number}}) => {promise: Promise<void>; cancel?: () => void};
+        getTextContent: () => Promise<{items: unknown[]; styles?: Record<string, {fontFamily?: string}>}>;
+        cleanup?: () => void;
+      };
+      let page: DirectEditPageProxy | null = null;
+      try {
+        page = (await doc.getPage!(pageNumber)) as DirectEditPageProxy;
+        if (cancelled || !page || !canvasRef.current) return;
+        const baseVp = page.getViewport({scale: 1});
+        pageSizeRef.current = {w: baseVp.width, h: baseVp.height};
+        const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+        const targetWidth = Math.min(2000, Math.max(1100, 960 * dpr));
+        const targetScale = Math.min(3.0, Math.max(1.2, targetWidth / Math.max(1, baseVp.width)));
+        const vp = page.getViewport({scale: targetScale});
+        const canvas = canvasRef.current;
+        canvas.width = Math.round(vp.width);
+        canvas.height = Math.round(vp.height);
+        const ctx = canvas.getContext('2d', {willReadFrequently: true});
+        if (ctx) {
+          const task = page.render({canvasContext: ctx, viewport: vp});
+          renderTask = task;
+          await task.promise;
+        }
+        if (cancelled) return;
+        const textContent = await page.getTextContent();
+        if (cancelled) return;
+        const {extractEditableTextLines} = await import('../engine/pdfTextEdit');
+        if (cancelled) return;
+        const extracted = extractEditableTextLines(
+          textContent.items as Parameters<typeof extractEditableTextLines>[0],
+          baseVp.width,
+          baseVp.height,
+          pageNumber,
+          textContent.styles,
+          baseVp.transform
+        );
+        if (!cancelled) {
+          setBlocks(extracted);
+        }
+      } catch (err) {
+        const isCancel =
+          cancelled ||
+          (err instanceof Error &&
+            (err.name === 'RenderingCancelledException' ||
+              err.message.toLowerCase().includes('cancel')));
+        if (!isCancel && !cancelled) {
+          setBlocks([]);
+        }
+      } finally {
+        page?.cleanup?.();
+        if (!cancelled) setLoadingPage(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      renderTask?.cancel?.();
+    };
+  }, [pdfDoc, pageNumber]);
 
   const handleRunOcr = async () => {
     if (!canvasRef.current || runningOcr) return;
@@ -228,6 +254,10 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     });
   };
 
+  const pushUndo = (entry: {kind: 'text' | 'shape' | 'stamp' | 'blank'; id: string}) => {
+    setUndoStack((prev) => [...prev.filter((u) => u.id !== entry.id), entry].slice(-100));
+  };
+
   const commitActiveEdit = () => {
     if (!activeEdit) return;
     setTextEdits((prev) => {
@@ -235,7 +265,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       if (exists) return prev.map((e) => (e.id === activeEdit.id ? activeEdit : e));
       return [...prev, activeEdit];
     });
-    setUndoStack((prev) => [...prev.filter((u) => u.id !== activeEdit.id), {kind: 'text', id: activeEdit.id}]);
+    pushUndo({kind: 'text', id: activeEdit.id});
     setActiveEdit(null);
   };
 
@@ -278,6 +308,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       });
       if (targetShape) {
         setShapes((prev) => prev.filter((s) => s.id !== targetShape.id));
+        setUndoStack((prev) => prev.filter((u) => u.id !== targetShape.id));
         setStatusMsg(isTr ? 'Şekil silindi.' : 'Shape deleted.');
       }
       return;
@@ -315,11 +346,16 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         opacity: 0.9,
       };
       setStamps((prev) => [...prev, stamp]);
-      setUndoStack((prev) => [...prev, {kind: 'stamp', id}]);
+      pushUndo({kind: 'stamp', id});
       return;
     }
 
     if (toolMode === 'shape' || toolMode === 'whiteout') {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore unsupported capture
+      }
       setDragStart(pt);
       setDragNow(pt);
     }
@@ -355,14 +391,14 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         whiteoutOnly: true,
       };
       setTextEdits((prev) => [...prev, edit]);
-      setUndoStack((prev) => [...prev, {kind: 'text', id}]);
+      pushUndo({kind: 'text', id});
     } else if (toolMode === 'shape') {
       const id = `shape-${Date.now()}`;
       setShapes((prev) => [
         ...prev,
         {id, pageNumber, kind: shapeKind, x1, y1, x2, y2, strokeColor, strokeWidth: 2.5},
       ]);
-      setUndoStack((prev) => [...prev, {kind: 'shape', id}]);
+      pushUndo({kind: 'shape', id});
     }
   };
 
@@ -385,13 +421,13 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         opacity: 1,
       },
     ]);
-    setUndoStack((prev) => [...prev, {kind: 'stamp', id}]);
+    pushUndo({kind: 'stamp', id});
   };
 
   const handleInsertBlankPage = (style: 'blank' | 'lined') => {
     const id = `blank-${Date.now()}`;
     setBlankPages((prev) => [...prev, {afterPageNumber: pageNumber, style}]);
-    setUndoStack((prev) => [...prev, {kind: 'blank', id}]);
+    pushUndo({kind: 'blank', id});
     setStatusMsg(
       isTr
         ? `Sayfa ${pageNumber} sonrasına ${style === 'lined' ? 'çizgili' : 'boş'} sayfa kuyruğa eklendi.`
@@ -779,6 +815,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                   }
                   if (toolMode === 'eraser') {
                     setTextEdits((prev) => prev.filter((x) => x.id !== ed.id));
+                    setUndoStack((prev) => prev.filter((u) => u.id !== ed.id));
                   } else if (toolMode === 'edit_text') {
                     setActiveEdit({...ed});
                   }
@@ -846,19 +883,85 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     />
                   );
                 }
+                if (s.kind === 'arrow') {
+                  const angle = Math.atan2(y2 - y1, x2 - x1);
+                  const headLen = 2.6;
+                  const wing = Math.PI / 6;
+                  const ax1 = x2 - headLen * Math.cos(angle - wing);
+                  const ay1 = y2 - headLen * Math.sin(angle - wing);
+                  const ax2 = x2 - headLen * Math.cos(angle + wing);
+                  const ay2 = y2 - headLen * Math.sin(angle + wing);
+                  return (
+                    <g key={s.id} stroke={s.strokeColor} strokeWidth="0.7" strokeLinecap="round">
+                      <line x1={x1} y1={y1} x2={x2} y2={y2} />
+                      <line x1={x2} y1={y2} x2={ax1} y2={ay1} />
+                      <line x1={x2} y1={y2} x2={ax2} y2={ay2} />
+                    </g>
+                  );
+                }
                 return <line key={s.id} x1={x1} y1={y1} x2={x2} y2={y2} stroke={s.strokeColor} strokeWidth="0.7" />;
               })}
-              {dragStart && dragNow && (
-                <rect
-                  x={Math.min(dragStart.x, dragNow.x) * 100}
-                  y={Math.min(dragStart.y, dragNow.y) * 100}
-                  width={Math.abs(dragNow.x - dragStart.x) * 100}
-                  height={Math.abs(dragNow.y - dragStart.y) * 100}
-                  fill="rgba(56,189,248,0.12)"
-                  stroke="#0284C7"
-                  strokeWidth="0.5"
-                />
-              )}
+              {dragStart && dragNow && (() => {
+                const dx1 = dragStart.x * 100;
+                const dy1 = dragStart.y * 100;
+                const dx2 = dragNow.x * 100;
+                const dy2 = dragNow.y * 100;
+                if (toolMode === 'shape' && shapeKind === 'circle') {
+                  return (
+                    <ellipse
+                      cx={(dx1 + dx2) / 2}
+                      cy={(dy1 + dy2) / 2}
+                      rx={Math.abs(dx2 - dx1) / 2}
+                      ry={Math.abs(dy2 - dy1) / 2}
+                      fill="rgba(56,189,248,0.12)"
+                      stroke={strokeColor}
+                      strokeWidth="0.6"
+                      strokeDasharray="1.5 1"
+                    />
+                  );
+                }
+                if (toolMode === 'shape' && shapeKind === 'line') {
+                  return (
+                    <line
+                      x1={dx1}
+                      y1={dy1}
+                      x2={dx2}
+                      y2={dy2}
+                      stroke={strokeColor}
+                      strokeWidth="0.7"
+                      strokeDasharray="1.5 1"
+                    />
+                  );
+                }
+                if (toolMode === 'shape' && shapeKind === 'arrow') {
+                  const angle = Math.atan2(dy2 - dy1, dx2 - dx1);
+                  const headLen = 2.6;
+                  const wing = Math.PI / 6;
+                  const ax1 = dx2 - headLen * Math.cos(angle - wing);
+                  const ay1 = dy2 - headLen * Math.sin(angle - wing);
+                  const ax2 = dx2 - headLen * Math.cos(angle + wing);
+                  const ay2 = dy2 - headLen * Math.sin(angle + wing);
+                  return (
+                    <g stroke={strokeColor} strokeWidth="0.7" strokeLinecap="round" strokeDasharray="1.5 1">
+                      <line x1={dx1} y1={dy1} x2={dx2} y2={dy2} />
+                      <line x1={dx2} y1={dy2} x2={ax1} y2={ay1} />
+                      <line x1={dx2} y1={dy2} x2={ax2} y2={ay2} />
+                    </g>
+                  );
+                }
+                return (
+                  <rect
+                    x={Math.min(dx1, dx2)}
+                    y={Math.min(dy1, dy2)}
+                    width={Math.abs(dx2 - dx1)}
+                    height={Math.abs(dy2 - dy1)}
+                    fill="rgba(56,189,248,0.12)"
+                    stroke={toolMode === 'shape' ? strokeColor : '#0284C7'}
+                    strokeWidth="0.5"
+                    strokeDasharray="1.5 1"
+                  />
+                );
+              })()}
             </svg>
 
             {/* Live Preview of Stamps (F-68 draggable + F-71 synced date label) */}
@@ -894,7 +997,10 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                       suppressNextClickRef.current = false;
                       return;
                     }
-                    if (toolMode === 'eraser') setStamps((prev) => prev.filter((x) => x.id !== st.id));
+                    if (toolMode === 'eraser') {
+                      setStamps((prev) => prev.filter((x) => x.id !== st.id));
+                      setUndoStack((prev) => prev.filter((u) => u.id !== st.id));
+                    }
                   }}
                   className={`absolute flex items-center justify-center rounded border-2 px-1 text-center text-[10px] font-extrabold ${
                     toolMode === 'eraser' ? 'cursor-pointer' : 'cursor-move touch-none'

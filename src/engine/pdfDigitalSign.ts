@@ -82,13 +82,35 @@ function extractPkcs12Objects(
   const certs = certBags
     .map((b) => b.cert)
     .filter((c): c is import('node-forge').pki.Certificate => Boolean(c));
-  const privateKey = keyBags[0]?.key ?? plainKeyBags[0]?.key ?? null;
+  const keyBag = keyBags[0] ?? plainKeyBags[0] ?? null;
+  const privateKey = keyBag?.key ?? null;
 
   if (certs.length === 0) {
     throw new Error('No X.509 certificate found inside the PKCS#12 file.');
   }
 
-  const leafCert = certs[0];
+  // Match leaf certificate to privateKey via localKeyId bag attribute, then RSA modulus, then non-CA cert
+  const keyLocalId = keyBag?.attributes?.localKeyId?.[0];
+  let leafCert: import('node-forge').pki.Certificate | undefined;
+  if (keyLocalId) {
+    leafCert = certBags.find((b) => b.cert && b.attributes?.localKeyId?.[0] === keyLocalId)?.cert;
+  }
+  if (!leafCert && privateKey) {
+    const privN = (privateKey as {n?: {equals?: (other: unknown) => boolean}}).n;
+    if (privN && typeof privN.equals === 'function') {
+      leafCert = certs.find((c) => {
+        const pubN = (c.publicKey as {n?: unknown} | undefined)?.n;
+        return Boolean(pubN && privN.equals?.(pubN));
+      });
+    }
+  }
+  if (!leafCert) {
+    leafCert = certs.find((c) => {
+      const bc = c.getExtension('basicConstraints') as {cA?: boolean} | null;
+      return !bc?.cA;
+    });
+  }
+  leafCert = leafCert ?? certs[0];
   const cnAttr = leafCert.subject.getField('CN');
   const issuerCnAttr = leafCert.issuer.getField('CN');
   const certDer = forge.asn1.toDer(forge.pki.certificateToAsn1(leafCert)).getBytes();
@@ -143,10 +165,12 @@ export async function generateSelfSignedPkcs12(options: {
   cert.validity.notBefore = new Date();
   cert.validity.notAfter = new Date(Date.now() + validDays * 86_400_000);
 
+  const utf8Cn = forge.util.encodeUtf8(cn);
+  const utf8Org = forge.util.encodeUtf8(org);
   const attrs = [
-    {name: 'commonName', value: cn},
-    {name: 'organizationName', value: org},
-  ];
+    {name: 'commonName', value: utf8Cn, valueTagClass: forge.asn1.Type.UTF8},
+    {name: 'organizationName', value: utf8Org, valueTagClass: forge.asn1.Type.UTF8},
+  ] as unknown as import('node-forge').pki.CertificateField[];
   cert.setSubject(attrs);
   cert.setIssuer(attrs);
   cert.setExtensions([
@@ -157,7 +181,7 @@ export async function generateSelfSignedPkcs12(options: {
 
   const p12Asn1 = forge.pkcs12.toPkcs12Asn1(keys.privateKey, [cert], options.password, {
     algorithm: '3des',
-    friendlyName: cn,
+    friendlyName: cn.replace(/[^\x20-\x7E]/g, '_') || 'MorphMobile Signer',
   });
   const p12Der = forge.asn1.toDer(p12Asn1).getBytes();
   const out = new Uint8Array(p12Der.length);
@@ -232,7 +256,8 @@ export async function signPdfWithPkcs12(
   if (options?.embedPdfA2b) {
     const xmpStr = buildPdfA2bXmpPacket(pdfDoc.getTitle() || 'Signed Document');
     const xmpBytes = new TextEncoder().encode(xmpStr);
-    const metaStream = pdfDoc.context.flateStream(xmpBytes, {
+    // ISO 19005-2 (PDF/A-2b) requires XMP Metadata streams to be uncompressed
+    const metaStream = pdfDoc.context.stream(xmpBytes, {
       Type: PDFName.of('Metadata'),
       Subtype: PDFName.of('XML'),
     });
@@ -248,15 +273,15 @@ export async function signPdfWithPkcs12(
     SubFilter: PDFName.of('adbe.pkcs7.detached'),
     ByteRange: PDFArray.withContext(pdfDoc.context),
     Contents: PDFHexString.of(zeroHex),
-    Reason: PDFString.of(options?.reason?.trim() || 'Digitally signed locally'),
+    Reason: PDFHexString.fromText(options?.reason?.trim() || 'Digitally signed locally'),
     M: PDFString.of(formatPdfDate(new Date())),
-    Name: PDFString.of(summary.commonName),
+    Name: PDFHexString.fromText(summary.commonName),
   };
   if (options?.location?.trim()) {
-    sigDictMap.Location = PDFString.of(options.location.trim());
+    sigDictMap.Location = PDFHexString.fromText(options.location.trim());
   }
   if (options?.contactInfo?.trim()) {
-    sigDictMap.ContactInfo = PDFString.of(options.contactInfo.trim());
+    sigDictMap.ContactInfo = PDFHexString.fromText(options.contactInfo.trim());
   }
 
   const sigDict = pdfDoc.context.obj(sigDictMap as Record<string, never>);

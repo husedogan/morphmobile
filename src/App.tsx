@@ -216,6 +216,7 @@ import {
   renameExportItem,
   saveExportItems,
   savePrefs,
+  softDeleteExportItem,
   subscribeLibraryChanges,
 } from './engine/libraryDb';
 import type {SearchableEntry} from './engine/globalSearch';
@@ -413,7 +414,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!prefs.expGlobalSearch) return;
+    if (!prefs.expGlobalSearch || prefs.simpleMode) return;
     const onGlobalKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -422,7 +423,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onGlobalKey);
     return () => window.removeEventListener('keydown', onGlobalKey);
-  }, [prefs.expGlobalSearch]);
+  }, [prefs.expGlobalSearch, prefs.simpleMode]);
 
   const globalSearchEntries = useMemo<SearchableEntry[]>(() => {
     const isTrLang = prefs.lang === 'tr';
@@ -2635,7 +2636,10 @@ export default function App() {
   );
 
   const handleDeleteExport = useCallback(async (id: string) => {
-    await deleteExportItem(id);
+    const trashed = await softDeleteExportItem(id);
+    if (!trashed) {
+      await deleteExportItem(id);
+    }
     setLibrary((prev) => {
       const found = prev.find((i) => i.id === id);
       if (found?.previewUrl) URL.revokeObjectURL(found.previewUrl);
@@ -2656,7 +2660,12 @@ export default function App() {
   const handleDeleteExportBatch = useCallback(async (ids: string[]) => {
     if (ids.length === 0) return;
     const idSet = new Set(ids);
-    await Promise.all(ids.map((id) => deleteExportItem(id)));
+    await Promise.all(
+      ids.map(async (id) => {
+        const trashed = await softDeleteExportItem(id);
+        if (!trashed) await deleteExportItem(id);
+      })
+    );
     setLibrary((prev) => {
       prev.forEach((i) => {
         if (idSet.has(i.id) && i.previewUrl) URL.revokeObjectURL(i.previewUrl);
@@ -4088,7 +4097,7 @@ export default function App() {
                   </button>
                 )}
 
-                {prefs.expGlobalSearch && (
+                {prefs.expGlobalSearch && !isSimpleMode && (
                   <button
                     type="button"
                     onClick={() => setShowGlobalSearch(true)}
@@ -4360,6 +4369,7 @@ export default function App() {
             showStorageSummary={!isSimpleMode && prefs.proLibShowStorageSummary !== false}
             showFoldersBar={!isSimpleMode && prefs.proLibShowFoldersBar !== false}
             showFolderLabels={Boolean(prefs.expFolderLabels)}
+            trashRetentionDays={prefs.trashRetentionDays ?? 14}
             onDownload={handleSaveOrDownload}
             onShare={handleShareItem}
             onDelete={handleDeleteExport}
@@ -5564,7 +5574,7 @@ export default function App() {
         </Suspense>
       )}
       {/* [UX-01] Global Search Overlay (Experimental, default off) */}
-      {prefs.expGlobalSearch && showGlobalSearch && (
+      {prefs.expGlobalSearch && !isSimpleMode && showGlobalSearch && (
         <Suspense fallback={null}>
           <LazyGlobalSearchOverlay
             open={showGlobalSearch}

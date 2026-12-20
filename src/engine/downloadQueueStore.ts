@@ -95,6 +95,7 @@ function persistItems(items: PersistentQueueItem[]): void {
     isHls: it.isHls,
     audioUrl: it.audioUrl,
     pairedAudioUrl: it.pairedAudioUrl,
+    mirrorUrls: it.mirrorUrls,
   }));
   saveDownloadQueue(clean);
 }

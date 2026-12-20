@@ -99,6 +99,7 @@ export interface DownloadQueueItem {
   isHls?: boolean;
   audioUrl?: string;
   pairedAudioUrl?: string;
+  mirrorUrls?: string[];
 }
 
 export const DL_HISTORY_KEY = 'morph_dl_history_v1';

@@ -8,7 +8,7 @@
  *   and optional OCR bounding-box extraction for scanned PDFs via lazy `tesseract.js`.
  */
 
-import {PDFDocument, StandardFonts, rgb} from 'pdf-lib';
+import {PDFDocument, StandardFonts, degrees, rgb} from 'pdf-lib';
 
 export interface NormRect {
   x: number; // 0..1 from left
@@ -130,15 +130,46 @@ function median(vals: number[]): number {
   return sorted[Math.floor(sorted.length / 2)];
 }
 
+function multiplyTransform(m1: number[], m2: number[]): number[] {
+  return [
+    m1[0] * m2[0] + m1[2] * m2[1],
+    m1[1] * m2[0] + m1[3] * m2[1],
+    m1[0] * m2[2] + m1[2] * m2[3],
+    m1[1] * m2[2] + m1[3] * m2[3],
+    m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+    m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+  ];
+}
+
+function visualToPdfPoint(
+  nx: number,
+  ny: number,
+  cb: {x: number; y: number; width: number; height: number},
+  rot: number
+): {x: number; y: number} {
+  if (rot === 90) {
+    return {x: cb.x + ny * cb.width, y: cb.y + nx * cb.height};
+  }
+  if (rot === 180) {
+    return {x: cb.x + (1 - nx) * cb.width, y: cb.y + ny * cb.height};
+  }
+  if (rot === 270) {
+    return {x: cb.x + (1 - ny) * cb.width, y: cb.y + (1 - nx) * cb.height};
+  }
+  return {x: cb.x + nx * cb.width, y: cb.y + (1 - ny) * cb.height};
+}
+
 /**
  * Groups pdfjs-dist `page.getTextContent()` items on the same visual baseline into clickable editable lines.
+ * When `viewportTransform` (`baseVp.transform`) is provided, handles `/Rotate` (90/180/270) and non-zero CropBox.
  */
 export function extractEditableTextLines(
   items: RawPdfJsTextItem[],
   pageWidth: number,
   pageHeight: number,
   pageNumber: number,
-  styles?: Record<string, {fontFamily?: string}>
+  styles?: Record<string, {fontFamily?: string}>,
+  viewportTransform?: number[]
 ): PdfTextBlock[] {
   if (!pageWidth || !pageHeight) return [];
 
@@ -152,18 +183,20 @@ export function extractEditableTextLines(
     fontName: string;
   }
 
+  const hasVp = Array.isArray(viewportTransform) && viewportTransform.length >= 6;
   const runs: Run[] = [];
   for (const it of items) {
     const str = typeof it.str === 'string' ? it.str : '';
     if (!str.trim() || !Array.isArray(it.transform) || it.transform.length < 6) continue;
-    const [a, b, c, d, tx, ty] = it.transform;
+    const t = hasVp ? multiplyTransform(viewportTransform!, it.transform) : it.transform;
+    const [a, b, c, d, tx, ty] = t;
     const fontSize = Math.max(6, Math.hypot(c, d) || Math.hypot(a, b) || it.height || 12);
     const w = Math.max(fontSize * 0.4, it.width || str.length * fontSize * 0.52);
     const h = Math.max(fontSize * 1.15, it.height || fontSize * 1.15);
     runs.push({
       str,
       x: tx,
-      y: ty,
+      y: hasVp ? pageHeight - ty : ty,
       w,
       h,
       fontSize,
@@ -375,13 +408,32 @@ export async function extractOcrEditableBlocks(
   return blocks;
 }
 
-function wrapTextToWidth(
+export function wrapTextToWidth(
   text: string,
   maxWidth: number,
   measure: (s: string) => number
 ): string[] {
+  const safeMax = Math.max(12, maxWidth);
   const paragraphs = text.split(/\r?\n/);
   const lines: string[] = [];
+
+  const splitLongWord = (word: string): string[] => {
+    if (measure(word) <= safeMax) return [word];
+    const chunks: string[] = [];
+    let part = '';
+    for (const ch of Array.from(word)) {
+      const next = part + ch;
+      if (part && measure(next) > safeMax) {
+        chunks.push(part);
+        part = ch;
+      } else {
+        part = next;
+      }
+    }
+    if (part) chunks.push(part);
+    return chunks;
+  };
+
   for (const para of paragraphs) {
     if (!para.trim()) {
       lines.push('');
@@ -389,13 +441,15 @@ function wrapTextToWidth(
     }
     const words = para.split(/\s+/);
     let current = '';
-    for (const word of words) {
-      const candidate = current ? `${current} ${word}` : word;
-      if (!current || measure(candidate) <= maxWidth) {
-        current = candidate;
-      } else {
-        lines.push(current);
-        current = word;
+    for (const rawWord of words) {
+      for (const word of splitLongWord(rawWord)) {
+        const candidate = current ? `${current} ${word}` : word;
+        if (!current || measure(candidate) <= safeMax) {
+          current = candidate;
+        } else {
+          lines.push(current);
+          current = word;
+        }
       }
     }
     if (current) lines.push(current);
@@ -450,18 +504,33 @@ export async function applyPdfTextAndOverlayEdits(
     }
   };
 
+  const getPageVisualMetrics = (page: ReturnType<PDFDocument['getPage']>) => {
+    const rawSize = page.getSize();
+    const rawCb = page.getCropBox();
+    const cb = {
+      x: Number.isFinite(rawCb.x) ? rawCb.x : 0,
+      y: Number.isFinite(rawCb.y) ? rawCb.y : 0,
+      width: rawCb.width > 0 ? rawCb.width : rawSize.width,
+      height: rawCb.height > 0 ? rawCb.height : rawSize.height,
+    };
+    const rot = ((page.getRotation().angle % 360) + 360) % 360;
+    const isSwapped = rot === 90 || rot === 270;
+    const visW = isSwapped ? cb.height : cb.width;
+    const visH = isSwapped ? cb.width : cb.height;
+    return {cb, rot, visW, visH};
+  };
+
   // 1. Apply PDF-11 text edits & whiteouts on original pages
   for (const edit of payload.textEdits || []) {
     const pageIdx = edit.pageNumber - 1;
     if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
     const page = doc.getPage(pageIdx);
-    const {width: pw, height: ph} = page.getSize();
+    const {cb, rot, visW: pw, visH: ph} = getPageVisualMetrics(page);
 
     const boxX = Math.max(0, edit.rect.x * pw);
+    const boxYTop = Math.max(0, edit.rect.y * ph);
     const boxW = Math.max(10, edit.rect.w * pw);
     const boxH = Math.max(10, edit.rect.h * ph);
-    const boxTopY = ph - edit.rect.y * ph;
-    const boxBottomY = Math.max(0, boxTopY - boxH);
 
     const hasTextToDraw = !edit.whiteoutOnly && edit.newText.trim().length > 0;
     const font = edit.bold && !hasUnicodeFont ? boldFallbackFont : unicodeFont;
@@ -473,16 +542,21 @@ export async function applyPdfTextAndOverlayEdits(
       ? wrapTextToWidth(encoded, maxLineW, (s) => font.widthOfTextAtSize(s, fontSize))
       : [];
     const bgHeight = Math.max(boxH + 3, lines.length > 0 ? lines.length * lineStep + 4 : boxH + 3);
-    const bgY = Math.max(0, boxTopY - bgHeight + 1.5);
+    const bgLeft = Math.max(0, boxX - 1.5);
+    const bgWidth = Math.min(pw - bgLeft, boxW + 3);
+    const bgTop = Math.max(0, boxYTop - 1.5);
+    const bgClampedH = Math.min(ph - bgTop, bgHeight);
 
     // Cover old text area cleanly with border-sampled background color (unless transparent free box)
     if (!edit.isNewBox || edit.whiteoutOnly || edit.bgColor !== 'transparent') {
       const [br, bg, bb] = hexToRgbTuple(edit.bgColor, [1, 1, 1]);
+      const bl = visualToPdfPoint(bgLeft / pw, (bgTop + bgClampedH) / ph, cb, rot);
       page.drawRectangle({
-        x: Math.max(0, boxX - 1.5),
-        y: bgY,
-        width: Math.min(pw - Math.max(0, boxX - 1.5), boxW + 3),
-        height: Math.min(ph - bgY, bgHeight),
+        x: bl.x,
+        y: bl.y,
+        width: bgWidth,
+        height: bgClampedH,
+        rotate: degrees(rot),
         color: rgb(br, bg, bb),
         borderWidth: 0,
       });
@@ -490,30 +564,34 @@ export async function applyPdfTextAndOverlayEdits(
 
     if (hasTextToDraw) {
       const [tr, tg, tb] = hexToRgbTuple(edit.textColor, [0.07, 0.09, 0.15]);
-      let cursorY = boxTopY - fontSize * 0.92;
+      let cursorTop = boxYTop + fontSize * 0.92;
 
       for (const line of lines) {
-        if (cursorY < 4) break;
+        if (cursorTop > ph - 4) break;
         if (line.length > 0) {
+          const pt = visualToPdfPoint((boxX + 1) / pw, cursorTop / ph, cb, rot);
           page.drawText(line, {
-            x: boxX + 1,
-            y: cursorY,
+            x: pt.x,
+            y: pt.y,
             size: fontSize,
             font,
+            rotate: degrees(rot),
             color: rgb(tr, tg, tb),
           });
           // Faux bold stroke pass when using single bundled Unicode TTF weight
           if (edit.bold && hasUnicodeFont) {
+            const ptBold = visualToPdfPoint((boxX + 1.35) / pw, cursorTop / ph, cb, rot);
             page.drawText(line, {
-              x: boxX + 1.35,
-              y: cursorY,
+              x: ptBold.x,
+              y: ptBold.y,
               size: fontSize,
               font,
+              rotate: degrees(rot),
               color: rgb(tr, tg, tb),
             });
           }
         }
-        cursorY -= lineStep;
+        cursorTop += lineStep;
       }
     }
   }
@@ -523,54 +601,60 @@ export async function applyPdfTextAndOverlayEdits(
     const pageIdx = shape.pageNumber - 1;
     if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
     const page = doc.getPage(pageIdx);
-    const {width: pw, height: ph} = page.getSize();
-    const x1 = shape.x1 * pw;
-    const y1 = ph - shape.y1 * ph;
-    const x2 = shape.x2 * pw;
-    const y2 = ph - shape.y2 * ph;
+    const {cb, rot, visW: pw, visH: ph} = getPageVisualMetrics(page);
+    const p1 = visualToPdfPoint(shape.x1, shape.y1, cb, rot);
+    const p2 = visualToPdfPoint(shape.x2, shape.y2, cb, rot);
     const [sr, sg, sb] = hexToRgbTuple(shape.strokeColor, [0.86, 0.15, 0.15]);
     const sw = Math.max(1, Math.min(12, shape.strokeWidth || 2));
     const opacity = shape.opacity ?? 0.95;
 
     if (shape.kind === 'rect') {
       const fillTuple = shape.fillColor ? hexToRgbTuple(shape.fillColor) : null;
+      const nxMin = Math.min(shape.x1, shape.x2);
+      const nyMax = Math.max(shape.y1, shape.y2);
+      const bl = visualToPdfPoint(nxMin, nyMax, cb, rot);
       page.drawRectangle({
-        x: Math.min(x1, x2),
-        y: Math.min(y1, y2),
-        width: Math.max(4, Math.abs(x2 - x1)),
-        height: Math.max(4, Math.abs(y2 - y1)),
+        x: bl.x,
+        y: bl.y,
+        width: Math.max(4, Math.abs(shape.x2 - shape.x1) * pw),
+        height: Math.max(4, Math.abs(shape.y2 - shape.y1) * ph),
+        rotate: degrees(rot),
         borderColor: rgb(sr, sg, sb),
         borderWidth: sw,
         borderOpacity: opacity,
         ...(fillTuple ? {color: rgb(fillTuple[0], fillTuple[1], fillTuple[2]), opacity: Math.min(0.35, opacity)} : {}),
       });
     } else if (shape.kind === 'circle') {
+      const center = visualToPdfPoint((shape.x1 + shape.x2) / 2, (shape.y1 + shape.y2) / 2, cb, rot);
+      const rxVis = Math.max(4, (Math.abs(shape.x2 - shape.x1) * pw) / 2);
+      const ryVis = Math.max(4, (Math.abs(shape.y2 - shape.y1) * ph) / 2);
+      const isSwapped = rot === 90 || rot === 270;
       page.drawEllipse({
-        x: (x1 + x2) / 2,
-        y: (y1 + y2) / 2,
-        xScale: Math.max(4, Math.abs(x2 - x1) / 2),
-        yScale: Math.max(4, Math.abs(y2 - y1) / 2),
+        x: center.x,
+        y: center.y,
+        xScale: isSwapped ? ryVis : rxVis,
+        yScale: isSwapped ? rxVis : ryVis,
         borderColor: rgb(sr, sg, sb),
         borderWidth: sw,
         borderOpacity: opacity,
       });
     } else if (shape.kind === 'line' || shape.kind === 'arrow') {
       page.drawLine({
-        start: {x: x1, y: y1},
-        end: {x: x2, y: y2},
+        start: {x: p1.x, y: p1.y},
+        end: {x: p2.x, y: p2.y},
         thickness: sw,
         color: rgb(sr, sg, sb),
         opacity,
       });
       if (shape.kind === 'arrow') {
-        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
         const headLen = Math.max(10, sw * 4.5);
         for (const delta of [Math.PI / 6, -Math.PI / 6]) {
           page.drawLine({
-            start: {x: x2, y: y2},
+            start: {x: p2.x, y: p2.y},
             end: {
-              x: x2 - headLen * Math.cos(angle + delta),
-              y: y2 - headLen * Math.sin(angle + delta),
+              x: p2.x - headLen * Math.cos(angle + delta),
+              y: p2.y - headLen * Math.sin(angle + delta),
             },
             thickness: sw,
             color: rgb(sr, sg, sb),
@@ -586,11 +670,12 @@ export async function applyPdfTextAndOverlayEdits(
     const pageIdx = stamp.pageNumber - 1;
     if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
     const page = doc.getPage(pageIdx);
-    const {width: pw, height: ph} = page.getSize();
+    const {cb, rot, visW: pw, visH: ph} = getPageVisualMetrics(page);
     const sx = stamp.rect.x * pw;
+    const syTop = stamp.rect.y * ph;
     const sw = Math.max(24, stamp.rect.w * pw);
     const sh = Math.max(20, stamp.rect.h * ph);
-    const sy = Math.max(0, ph - (stamp.rect.y + stamp.rect.h) * ph);
+    const bl = visualToPdfPoint(sx / pw, Math.min(1, (syTop + sh) / ph), cb, rot);
 
     if (stamp.kind === 'image' && stamp.imageBytes && stamp.imageBytes.length > 0) {
       const embedded =
@@ -598,33 +683,44 @@ export async function applyPdfTextAndOverlayEdits(
           ? await doc.embedJpg(stamp.imageBytes)
           : await doc.embedPng(stamp.imageBytes);
       page.drawImage(embedded, {
-        x: sx,
-        y: sy,
+        x: bl.x,
+        y: bl.y,
         width: sw,
         height: sh,
+        rotate: degrees(rot),
         opacity: stamp.opacity ?? 1,
       });
     } else if (stamp.kind === 'text_stamp') {
-      const [cr, cg, cb] = hexToRgbTuple(stamp.color || '#DC2626', [0.86, 0.15, 0.15]);
+      const [cr, cg, cbCol] = hexToRgbTuple(stamp.color || '#DC2626', [0.86, 0.15, 0.15]);
       const rawText = formatStampDisplayText(stamp.label, stamp.includeDate);
       const text = await safeEncodeText(rawText);
-      const fontSize = Math.max(9, Math.min(24, sh * 0.44));
+      let fontSize = Math.max(9, Math.min(24, sh * 0.44));
+      let tw = unicodeFont.widthOfTextAtSize(text, fontSize);
+      const maxInnerW = Math.max(12, sw - 12);
+      if (tw > maxInnerW && tw > 0) {
+        fontSize = Math.max(6, fontSize * (maxInnerW / tw));
+        tw = unicodeFont.widthOfTextAtSize(text, fontSize);
+      }
       page.drawRectangle({
-        x: sx,
-        y: sy,
+        x: bl.x,
+        y: bl.y,
         width: sw,
         height: sh,
-        borderColor: rgb(cr, cg, cb),
+        rotate: degrees(rot),
+        borderColor: rgb(cr, cg, cbCol),
         borderWidth: 2,
         borderOpacity: stamp.opacity ?? 0.9,
       });
-      const tw = unicodeFont.widthOfTextAtSize(text, fontSize);
+      const textX = sx + Math.max(6, (sw - tw) / 2);
+      const textBaselineTop = syTop + sh - (sh - fontSize) / 2 - fontSize * 0.15;
+      const textPt = visualToPdfPoint(textX / pw, textBaselineTop / ph, cb, rot);
       page.drawText(text, {
-        x: sx + Math.max(6, (sw - tw) / 2),
-        y: sy + (sh - fontSize) / 2 + fontSize * 0.15,
+        x: textPt.x,
+        y: textPt.y,
         size: fontSize,
         font: unicodeFont,
-        color: rgb(cr, cg, cb),
+        rotate: degrees(rot),
+        color: rgb(cr, cg, cbCol),
         opacity: stamp.opacity ?? 0.9,
       });
     }

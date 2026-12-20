@@ -330,10 +330,30 @@ export async function createSevenZipArchive(
   }
 
   const inputPaths: string[] = [];
+  const usedNames = new Set<string>();
+  const uniqueFlatName = (rawFlat: string): string => {
+    const key = rawFlat.toLowerCase();
+    if (!usedNames.has(key)) {
+      usedNames.add(key);
+      return rawFlat;
+    }
+    const dot = rawFlat.lastIndexOf('.');
+    const base = dot > 0 ? rawFlat.slice(0, dot) : rawFlat;
+    const ext = dot > 0 ? rawFlat.slice(dot) : '';
+    let idx = 2;
+    while (true) {
+      const candidate = `${base} (${idx})${ext}`;
+      if (!usedNames.has(candidate.toLowerCase())) {
+        usedNames.add(candidate.toLowerCase());
+        return candidate;
+      }
+      idx++;
+    }
+  };
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
     const safeName = sanitizeArchiveEntryPath(f.name) ?? `file_${i + 1}.bin`;
-    const flatName = safeName.replace(/\//g, '_');
+    const flatName = uniqueFlatName(safeName.replace(/\//g, '_'));
     const target = `${workDir}/${flatName}`;
     mod.FS.writeFile(target, f.bytes);
     inputPaths.push(target);

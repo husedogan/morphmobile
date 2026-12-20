@@ -41,6 +41,7 @@ import {
   sanitizeHtmlForSandbox,
 } from '../engine/previewParsers';
 import {ColorGradingSettings} from '../engine/videoTimelineEngine';
+import {useModalFocusTrap} from '../utils/focusTrap';
 import {PdfCanvasViewer} from './PdfCanvasViewer';
 
 const LazySpreadsheetEditorModal = React.lazy(() =>
@@ -243,7 +244,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [htmlLightPaper, setHtmlLightPaper] = useState(false);
   const [morphSummary, setMorphSummary] = useState<MorphPackageSummary | null>(null);
   const [sheetRows, setSheetRows] = useState<string[][]>([]);
-  const [selectedCell, setSelectedCell] = useState<{row: number; colHeader: string; value: string} | null>(null);
+  const [selectedCell, setSelectedCell] = useState<{row: number; colIdx: number; colHeader: string; value: string} | null>(null);
   const [srtQuery, setSrtQuery] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [copied, setCopied] = useState(false);
@@ -256,10 +257,36 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [replaceQuery, setReplaceQuery] = useState('');
   const [findCaseSensitive, setFindCaseSensitive] = useState(false);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const lutCanvasRef = useRef<HTMLCanvasElement>(null);
   const lutPhotoInputRef = useRef<HTMLInputElement>(null);
   const customLutObjUrlRef = useRef<string | null>(null);
   const lutDraggingRef = useRef(false);
+
+  useModalFocusTrap(dialogRef, open && !showSheetEditor);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !showSheetEditor && !e.defaultPrevented) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, showSheetEditor, onClose]);
+
+  useEffect(() => {
+    if (!open || !file) {
+      setShowSheetEditor(false);
+    }
+    if (customLutObjUrlRef.current) {
+      URL.revokeObjectURL(customLutObjUrlRef.current);
+      customLutObjUrlRef.current = null;
+    }
+    setLutImgUrl(lutReferencePhotoUrl);
+  }, [open, file]);
 
   useEffect(() => {
     if (!open || ext !== 'cube') return;
@@ -591,6 +618,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   if (ext === 'pdf') {
     return (
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={fileName}
@@ -616,6 +645,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={fileName}
@@ -1215,7 +1246,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                           {headers.map((cell, cIdx) => (
                             <th
                               key={cIdx}
-                              onClick={() => setSelectedCell({row: 0, colHeader: `Col ${cIdx + 1}`, value: cell})}
+                              onClick={() => setSelectedCell({row: 0, colIdx: cIdx, colHeader: `Col ${cIdx + 1}`, value: cell})}
                               className="max-w-[200px] cursor-pointer truncate border-l border-[var(--line)] px-3 py-2.5 font-bold text-[var(--ink)] active:bg-[var(--accent)]/15"
                             >
                               {cell}
@@ -1232,11 +1263,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                             {headers.map((colHeader, cIdx) => {
                               const val = row[cIdx] ?? '';
                               const isPicked =
-                                selectedCell?.row === rIdx + 1 && selectedCell?.colHeader === colHeader && selectedCell?.value === val;
+                                selectedCell?.row === rIdx + 1 && selectedCell?.colIdx === cIdx;
                               return (
                                 <td
                                   key={cIdx}
-                                  onClick={() => setSelectedCell({row: rIdx + 1, colHeader, value: val})}
+                                  onClick={() => setSelectedCell({row: rIdx + 1, colIdx: cIdx, colHeader, value: val})}
                                   className={`font-mono-num max-w-[220px] cursor-pointer truncate border-l border-[var(--line)] px-3 py-2 text-[var(--ink)] active:bg-[var(--accent)]/15 ${
                                     isPicked ? 'bg-[var(--accent)]/15 font-bold text-[var(--accent-text)]' : ''
                                   }`}

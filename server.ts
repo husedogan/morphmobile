@@ -1142,9 +1142,78 @@ async function startServer() {
           return true;
         }
         const parsedAudio = explicitAudioUrl ? parseExternalHttpUrl(explicitAudioUrl, true) : null;
+        const validateHlsPlaylistUris = async (playlistUrl: URL, depth = 0): Promise<string> => {
+          if (depth > 1) return playlistUrl.toString();
+          const lowerPath = playlistUrl.pathname.toLowerCase();
+          if (!lowerPath.endsWith('.m3u8') && !lowerPath.includes('m3u8') && !lowerPath.includes('playlist')) {
+            return playlistUrl.toString();
+          }
+          const mRes = await safeFetch(playlistUrl.toString(), {
+            method: 'GET',
+            headers: {
+              'User-Agent': mergedUpstreamHeaders['User-Agent'] || BROWSER_USER_AGENT,
+              Accept: '*/*',
+              ...(overrideReferer || mergedUpstreamHeaders.Referer
+                ? {Referer: overrideReferer || mergedUpstreamHeaders.Referer}
+                : {}),
+              ...(mergedUpstreamHeaders.Origin ? {Origin: mergedUpstreamHeaders.Origin} : {}),
+              ...(mergedUpstreamHeaders.Cookie ? {Cookie: mergedUpstreamHeaders.Cookie} : {}),
+            },
+            signal: AbortSignal.timeout(8_000),
+          });
+          const finalManifestUrl = mRes.url || playlistUrl.toString();
+          const finalParsed = parseExternalHttpUrl(finalManifestUrl, false);
+          if (!finalParsed) {
+            await mRes.body?.cancel().catch(() => {});
+            throw new Error('Blocked URL');
+          }
+          await assertSafeUrl(finalParsed);
+          if (!mRes.ok) {
+            await mRes.body?.cancel().catch(() => {});
+            return finalParsed.toString();
+          }
+          const manifestText = await readTextWithLimit(mRes, 512_000);
+          if (!manifestText.trimStart().startsWith('#EXTM3U')) {
+            return finalParsed.toString();
+          }
+          const checkedHosts = new Set<string>([finalParsed.hostname.toLowerCase()]);
+          const checkCandidateUri = async (rawUri: string) => {
+            const trimmedUri = rawUri.trim();
+            if (!trimmedUri) return;
+            const resolvedUri = new URL(trimmedUri, finalParsed.toString());
+            if (resolvedUri.protocol !== 'http:' && resolvedUri.protocol !== 'https:') {
+              throw new Error('Blocked URL');
+            }
+            const hostKey = resolvedUri.hostname.toLowerCase();
+            if (!checkedHosts.has(hostKey)) {
+              await assertSafeUrl(resolvedUri);
+              checkedHosts.add(hostKey);
+            }
+          };
+          for (const rawLine of manifestText.split(/\r?\n/)) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            if (line.startsWith('#')) {
+              const keyUriMatch = line.match(/URI="([^"]+)"/i);
+              if (keyUriMatch?.[1]) {
+                await checkCandidateUri(keyUriMatch[1]);
+              }
+              continue;
+            }
+            await checkCandidateUri(line);
+          }
+          return finalParsed.toString();
+        };
+
+        let safeHlsInputUrl = parsedHls.toString();
+        let safeAudioInputUrl = parsedAudio ? parsedAudio.toString() : '';
         try {
           await assertSafeUrl(parsedHls);
-          if (parsedAudio) await assertSafeUrl(parsedAudio);
+          safeHlsInputUrl = await validateHlsPlaylistUris(parsedHls);
+          if (parsedAudio) {
+            await assertSafeUrl(parsedAudio);
+            safeAudioInputUrl = await validateHlsPlaylistUris(parsedAudio);
+          }
         } catch {
           res.status(403).json({detail: 'Engellenen veya güvensiz akış adresi.'});
           return true;
@@ -1183,7 +1252,9 @@ async function startServer() {
           }
           targetArgs.push(
             '-protocol_whitelist',
-            'file,http,https,tcp,tls,crypto,httpproxy',
+            'http,https,tcp,tls,crypto',
+            '-follow_redirects',
+            '0',
             '-i',
             inputUrl
           );
@@ -1192,9 +1263,9 @@ async function startServer() {
         const runFfmpegOnce = (applyAdtsBsf: boolean): Promise<{sentBytes: number; code: number | null; stderr: string}> =>
           new Promise((resolveRun) => {
             const args = ['-y', '-nostdin', '-loglevel', 'error'];
-            pushInputWithHeaders(args, parsedHls.toString());
-            if (parsedAudio && !isAudioOutput) {
-              pushInputWithHeaders(args, parsedAudio.toString());
+            pushInputWithHeaders(args, safeHlsInputUrl);
+            if (safeAudioInputUrl && !isAudioOutput) {
+              pushInputWithHeaders(args, safeAudioInputUrl);
               args.push('-map', '0:v:0', '-map', '1:a:0');
             }
             if (hasValidServerTrim && reqTrimDurSec > 0) {
@@ -1881,7 +1952,7 @@ async function startServer() {
         'Upgrade-Insecure-Requests': '1',
       };
       if (referer && /^https?:\/\//i.test(referer)) hdrs.Referer = referer;
-      if (reqCookie) hdrs.Cookie = reqCookie;
+      if (reqCookie && targetParsed.origin === parsed.origin) hdrs.Cookie = reqCookie;
       const r = await safeFetch(targetParsed.toString(), {
         headers: hdrs,
         signal: AbortSignal.timeout(12_000),
@@ -2052,6 +2123,10 @@ async function startServer() {
 
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader(
+        'Content-Security-Policy',
+        'sandbox allow-scripts allow-forms allow-popups allow-presentation'
+      );
 
       // Direct media link opened in Capture Browser: report directly to parent modal
       if (
@@ -2139,12 +2214,20 @@ async function startServer() {
         (isCompactChallengeHtml && (hasChallengeTitle || hasChallengeBody));
 
       // Compute safe absolute proxy origin so nested iframe URLs NEVER break under <base href="...">
-      const rawFwdProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+      const rawFwdProto = (
+        trustProxyHops > 0
+          ? String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+          : String(req.protocol || 'http')
+      )
         .split(',')[0]
         .trim()
         .toLowerCase();
       const safeProxyProto = rawFwdProto === 'https' ? 'https' : 'http';
-      const rawFwdHost = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000')
+      const rawFwdHost = (
+        trustProxyHops > 0
+          ? String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000')
+          : String(req.get('host') || 'localhost:3000')
+      )
         .split(',')[0]
         .trim();
       const safeProxyHost = /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(rawFwdHost) ? rawFwdHost : 'localhost:3000';

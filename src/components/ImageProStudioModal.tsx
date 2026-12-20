@@ -1416,6 +1416,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
               {tab === 'develop' && file && (
                 <ImageDevelopPanel
                   file={file}
+                  batchFiles={batchFiles}
                   isTr={isTr}
                   onExportBlob={onExportBlob}
                   onShowToast={onShowToast}

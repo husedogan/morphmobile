@@ -135,7 +135,7 @@
    - `F-71`: `formatStampDisplayText` ortak yardımcısıyla tarihli kaşe önizlemesi ve PDF çıktısı eşitlendi.
 
 ### Açık Kalan
-- **`F-43` (Büyük):** Metin/şekil `motionKeyframes` FFmpeg export paritesi.
+- **`F-43` (Büyük):** Metin/şekil `motionKeyframes` FFmpeg export paritesi → **`v1.4.9-beta.5` ile kapatıldı (`S1-05`).**
 
 ---
 
@@ -159,4 +159,27 @@
    - `F-80`: Zoom kontrol çubuğu `overflow-auto` kapsayıcısının dışına sabitlendi.
 
 ### Açık Kalan
-- **`F-43` (Büyük):** Metin/şekil `motionKeyframes` FFmpeg export paritesi.
+- **`F-43` (Büyük):** Metin/şekil `motionKeyframes` FFmpeg export paritesi → **`v1.4.9-beta.5` ile kapatıldı (`S1-05`).**
+
+---
+
+## 8. `v1.4.9-beta.5` Tam Kapsamlı Swarm Denetimi & Düzeltmeleri (Dalga 1–4 + 4 Yeni Özellik)
+
+**Tarih:** 2026-12-20  
+**Taban:** `v1.4.9-beta.4` (`2d76d82`) → **Hedef:** `v1.4.9-beta.5`  
+**Özet:** 4 paralel Swarm alanı üzerinden toplam **69 bulgu** (`4 P0`, `26 P1`, `24 P2`, `15 P3`) tarandı; **68/69 bulgu düzeltildi** (`S1-19` güvenlik gereği `F-31` & Özel Talimat 17 ile bilinçli korundu) + **4 yüksek değerli özellik** eklendi.
+
+### Öne Çıkanlar
+- **P0 (4/4):** `server.ts` `/api/idm-proxy` `CSP: sandbox` (`S1-01`), FFmpeg `-protocol_whitelist` üzerinden `file`/`httpproxy` kaldırılması + `-follow_redirects 0` + HLS URL doğrulama (`S1-02`), Design Studio 2x offscreen canvas PNG→PDF Unicode/`★`/`₺` desteği (`S1-03`), PDF Pro `signStageRef` letterbox koordinat düzeltmesi (`S1-04`).
+- **P1 (25/26):** **`F-43`** (`S1-05`) metin/şekil `motionKeyframes` FFmpeg video & snapshot export paritesi; şekil PNG raster (`S1-06`), PiP `rotateDeg`/`flipH`/`flipV`/merkez zoom/opaklık/`blendMode` (`S1-07`), ses volume keyframe `atempo`/`areverse` sonrası (`S1-08`); Kırpma Flip+Eğim & toplu kırpma (`S1-09/10`), 2-Pass LUFS (`S1-11`), 7z isim tekilleştirme (`S1-12`), `ToolFlow`/`ResultView` `catch` (`S1-13`); Android Çift Dosya `blob.size > 0` + `hashNativeFileStreaming` (`S1-14`), tekil asenkron Çerez Kasası (`S1-15`), APK SHA-256 doğrulama (`S1-16`), CI `main`/`v*` koruması (`S1-17`), `/api/sniff-page` aynı-origin çerez sınırı (`S1-18`); PDF/XLSX/QR yüksek öncelikli düzeltmeleri (`S1-20..30`).
+- **P2 (24/24) & P3 (15/15):** Timeline drag undo commit/`pointerId`, `%0` opaklık keyframe, `AudioContext`/canvas/`loadingTask` temizlikleri, `libraryDb` paylaşımlı/kapanan bağlantı + `tx.onabort` + `skipPreviewUrl`, `dlSiteHeaders`, `.morphpart` `resumeHashKey`, `mirrorUrls` & `downloadQueueStore`, Basit Mod `expGlobalSearch` kilidi, Çöp Kutusu manuel silme + dinamik saklama süresi, `AndroidKeyStore v2` (`setRandomizedEncryptionRequired(true)` + alias reset), `expSystemGuideFaq`/`expLocalAiModels` sıfırlama, CI `CHANNEL` uyumu, `useModalFocusTrap`/a11y/TR-EN/361px cilaları.
+- **Yeni Özellikler (4):** (1) `ZIP_EXTRACT` dinamik `.rar`/`.7z`, (2) `ImageDevelopPanel` "Tümüne Uygula / Apply Recipe to All", (3) PDF Pro `W×H pt · Rotation°` sayfa rozeti, (4) Kitaplık Çöp Kutusu "Tümünü Geri Yükle / Restore All".
+- **Yeni Test Paketleri (4):** `tests/stage2-core-media.test.mjs`, `tests/stage2-video-export.test.mjs`, `tests/stage2-pdf-docs.test.mjs`, `tests/stage2-net-sys-android.test.mjs`.
+
+### Bilinen Önceden Mevcut Not
+- `SettingsScreen.tsx` (satır `1894`, `8628`) içinde 2 adet önceden mevcut `window.confirm` çağrısı sonraki turda özel onay modalına taşınabilir.
+
+### QA Kapısı Sonuçları
+- `npm run qa:gate` → **141/141 test** (0 fail), `tsc --noEmit` **0 hata**, `check:i18n` **607/607**, `check:version` **`v1.4.9-beta.5`**.
+- `npm run build` → ✓, `dist/index.html` ağır preload (`fontkit`, `node-forge`, `unrar`, `7z`) = **0**.
+- `npm ci --legacy-peer-deps --dry-run` → temiz.

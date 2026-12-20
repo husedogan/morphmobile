@@ -5167,6 +5167,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expAudioMultiFormatExport === false ||
                 prefs.expSettingsSearch === false ||
                 prefs.expGlobalSearch ||
+                prefs.expSystemGuideFaq ||
+                prefs.expLocalAiModels ||
                 prefs.expDlSmartDetect === false ||
                 prefs.expDlErrorAdvisor === false ||
                 prefs.expArmadilloReel ||
@@ -5250,6 +5252,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expAudioMultiFormatExport: true,
                       expSettingsSearch: true,
                       expGlobalSearch: false,
+                      expSystemGuideFaq: false,
+                      expLocalAiModels: false,
                       expArmadilloReel: false,
                       expArmadilloHideOnFullPreview: true,
                       expArmadilloHideOnPlay: true,

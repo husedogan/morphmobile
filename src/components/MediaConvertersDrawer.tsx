@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {MorphTabBar} from './MorphTabBar';
 import {
   ArrowRightLeft,
@@ -83,6 +83,12 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
   const [trimEnd, setTrimEnd] = useState(10);
   const [avOffsetMs, setAvOffsetMs] = useState(0);
 
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+    }
+  }, [open, initialTab]);
+
   if (!open) return null;
 
   const emitBlob = async (blob: Blob, name: string, mime: string) => {
@@ -118,7 +124,12 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
       for (const inp of inputs) {
         await ff.writeFile(inp.name, new Uint8Array(await inp.file.arrayBuffer()));
       }
-      await ff.exec(args);
+      const rc = await ff.exec(args);
+      if (rc !== 0) {
+        throw new Error(
+          isTr ? `FFmpeg işlemi başarısız oldu (kod ${rc}).` : `FFmpeg failed (exit code ${rc}).`
+        );
+      }
       const data = await ff.readFile(outputName);
       const u8 = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
       const ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
@@ -183,12 +194,25 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
         try {
           await loadInto(ff, core);
           await ff.writeFile(inName, new Uint8Array(await audioFile.arrayBuffer()));
-          await ff.exec(buildLoudnormPass1Args(inName, lufsTarget));
+          const rc1 = await ff.exec(buildLoudnormPass1Args(inName, lufsTarget));
+          if (rc1 !== 0) {
+            throw new Error(
+              isTr ? `LUFS analiz aşaması başarısız oldu (kod ${rc1}).` : `LUFS analysis pass failed (code ${rc1}).`
+            );
+          }
           const stats = parseLoudnormStats(logs.join('\n'));
           const pass2 = stats
-            ? buildLoudnormPass2Args(inName, outName, lufsTarget, stats)
+            ? buildLoudnormPass2Args(inName, outName, lufsTarget, stats, {
+                codec: audioCodec,
+                sampleRateHz: audioSampleRate,
+              })
             : buildAudioConvertArgs(inName, outName, audioCodec, {sampleRateHz: audioSampleRate});
-          await ff.exec(pass2);
+          const rc2 = await ff.exec(pass2);
+          if (rc2 !== 0) {
+            throw new Error(
+              isTr ? `LUFS kodlama aşaması başarısız oldu (kod ${rc2}).` : `LUFS encode pass failed (code ${rc2}).`
+            );
+          }
           const data = await ff.readFile(outName);
           const u8 = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
           const ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
@@ -400,20 +424,20 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
                   onChange={(e) => setDataFrom(e.target.value as StructuredDataFormat)}
                   className="h-9 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)]"
                 >
-                  <option value="json">Kaynak: JSON</option>
-                  <option value="csv">Kaynak: CSV</option>
-                  <option value="xml">Kaynak: XML</option>
-                  <option value="yaml">Kaynak: YAML</option>
+                  <option value="json">{isTr ? 'Kaynak: JSON' : 'Source: JSON'}</option>
+                  <option value="csv">{isTr ? 'Kaynak: CSV' : 'Source: CSV'}</option>
+                  <option value="xml">{isTr ? 'Kaynak: XML' : 'Source: XML'}</option>
+                  <option value="yaml">{isTr ? 'Kaynak: YAML' : 'Source: YAML'}</option>
                 </select>
                 <select
                   value={dataTo}
                   onChange={(e) => setDataTo(e.target.value as StructuredDataFormat)}
                   className="h-9 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)]"
                 >
-                  <option value="json">Hedef: JSON</option>
-                  <option value="csv">Hedef: CSV</option>
-                  <option value="xml">Hedef: XML</option>
-                  <option value="yaml">Hedef: YAML</option>
+                  <option value="json">{isTr ? 'Hedef: JSON' : 'Target: JSON'}</option>
+                  <option value="csv">{isTr ? 'Hedef: CSV' : 'Target: CSV'}</option>
+                  <option value="xml">{isTr ? 'Hedef: XML' : 'Target: XML'}</option>
+                  <option value="yaml">{isTr ? 'Hedef: YAML' : 'Target: YAML'}</option>
                 </select>
               </div>
               <textarea
@@ -577,7 +601,7 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
                     step={50}
                     value={avOffsetMs}
                     onChange={(e) => setAvOffsetMs(Number(e.target.value) || 0)}
-                    placeholder="±ms (örn. -250)"
+                    placeholder={isTr ? '±ms (örn. -250)' : '±ms (e.g. -250)'}
                     className="h-8 flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)]"
                   />
                   <button

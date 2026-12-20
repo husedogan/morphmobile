@@ -33,6 +33,7 @@ export interface CropRect {
   flipV?: boolean;
   circleMask?: boolean;
   applyToAll?: boolean;
+  targetFileId?: string;
 }
 
 interface CropEditorProps {
@@ -848,9 +849,9 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                   style={{
                     width: isQuarterTurn ? bounds.height : bounds.width,
                     height: isQuarterTurn ? bounds.width : bounds.height,
-                    transform: `translate(-50%, -50%) scale(${flipH ? -1 : 1}, ${flipV ? -1 : 1}) rotate(${
-                      rotate90Deg + straightenDeg
-                    }deg) scale(${straightenScale})`,
+                    transform: `translate(-50%, -50%) scale(${straightenScale}) rotate(${straightenDeg}deg) scale(${
+                      flipH ? -1 : 1
+                    }, ${flipV ? -1 : 1}) rotate(${rotate90Deg}deg)`,
                   }}
                 />
               </div>
@@ -1325,6 +1326,7 @@ export const CropEditor: React.FC<CropEditorProps> = ({
                       flipV: flipV ? true : undefined,
                       circleMask: circleMask ? true : undefined,
                       applyToAll: isBatch ? applyToAll : undefined,
+                      targetFileId: activeFile.id,
                     })
                   }
                   className="morph-accent-btn flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/60 text-sm font-bold shadow-md transition-transform active:scale-[0.98] disabled:opacity-40"

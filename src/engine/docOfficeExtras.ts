@@ -80,11 +80,11 @@ export interface PptxSlideCard {
 
 function decodeXmlEntities(s: string): string {
   return s
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
 }
 
 export async function extractOrderedPptxSlides(pptxBytes: Uint8Array): Promise<PptxSlideCard[]> {
@@ -394,12 +394,17 @@ export async function unpackMultiFileMorphLock(
 
 export async function generateBatchQrZip(
   entries: Array<{label: string; payload: string}>,
-  options?: {errorCorrectionLevel?: 'L' | 'M' | 'Q' | 'H'; width?: number}
+  options?: {
+    errorCorrectionLevel?: 'L' | 'M' | 'Q' | 'H';
+    width?: number;
+    color?: {dark?: string; light?: string};
+  }
 ): Promise<{zipBytes: Uint8Array; count: number}> {
   const QRCode = await import('qrcode');
   const zip = new JSZip();
   const ecc = options?.errorCorrectionLevel ?? 'M';
   const width = options?.width ?? 512;
+  const color = options?.color;
   const manifestLines: string[] = ['index,label,filename,payload'];
 
   let count = 0;
@@ -416,11 +421,12 @@ export async function generateBatchQrZip(
       errorCorrectionLevel: ecc,
       width,
       margin: 2,
+      ...(color ? {color} : {}),
     });
     zip.file(filename, svg);
     manifestLines.push(`${count},"${safeLabel}","${filename}","${payload.replace(/"/g, '""')}"`);
   }
-  zip.file('manifest.csv', manifestLines.join('\n'));
+  zip.file('manifest.csv', '\uFEFF' + manifestLines.join('\n'));
   const zipBytes = await zip.generateAsync({type: 'uint8array', compression: 'DEFLATE'});
   return {zipBytes, count};
 }

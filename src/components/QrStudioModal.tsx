@@ -31,6 +31,7 @@ import {Lang} from '../data/i18n';
 import {PickedFile} from '../data/models';
 import {saveExportItems} from '../engine/libraryDb';
 import {saveOrDownloadBlob, shareNativeOrWebBlob} from '../engine/nativeBridge';
+import {useModalFocusTrap} from '../utils/focusTrap';
 
 export type QrEccLevel = 'L' | 'M' | 'Q' | 'H';
 
@@ -354,10 +355,14 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
+  const cameraSessionRef = useRef(0);
   const scanInputRef = useRef<HTMLInputElement | null>(null);
+
+  useModalFocusTrap(dialogRef, open);
 
   // Sync ECC level with defaultEcc preference when modal opens without a logo
   useEffect(() => {
@@ -367,6 +372,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
   }, [open, defaultEcc, logoDataUrl]);
 
   const stopCamera = useCallback(() => {
+    cameraSessionRef.current += 1;
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -411,6 +417,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
   }, [scanResult]);
 
   const payloadString = (() => {
+    if (contentMode === 'batch') return '';
     if (contentMode === 'text') return textVal.trim();
     if (contentMode === 'wifi') {
       if (!wifiSsid.trim()) return '';
@@ -601,6 +608,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
   const startCameraScan = async (requestedFacing?: 'environment' | 'user') => {
     const activeFacing = requestedFacing ?? facingMode;
     stopCamera();
+    const sessionId = ++cameraSessionRef.current;
     setScanError('');
     setScanResult('');
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -612,6 +620,10 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
         video: {facingMode: {ideal: activeFacing}},
         audio: false,
       });
+      if (sessionId !== cameraSessionRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       setCameraActive(true);
 
@@ -628,7 +640,8 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
       }
       setTorchOn(false);
 
-      requestAnimationFrame(() => {
+      rafRef.current = requestAnimationFrame(() => {
+        if (sessionId !== cameraSessionRef.current) return;
         const video = videoRef.current;
         if (!video) return;
         video.srcObject = stream;
@@ -638,7 +651,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
         let lastScanMs = 0;
 
         const tick = () => {
-          if (!streamRef.current || !videoRef.current) return;
+          if (sessionId !== cameraSessionRef.current || !streamRef.current || !videoRef.current) return;
           const now = performance.now();
           const v = videoRef.current;
           if (now - lastScanMs >= CAMERA_SCAN_INTERVAL_MS && v.readyState >= 2 && v.videoWidth > 0 && ctx) {
@@ -667,6 +680,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
         rafRef.current = requestAnimationFrame(tick);
       });
     } catch {
+      if (sessionId !== cameraSessionRef.current) return;
       setScanError(isTr ? 'Kamera izni verilmedi veya kamera bulunamadı.' : 'Camera permission denied or unavailable.');
       stopCamera();
     }
@@ -816,6 +830,8 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={isTr ? 'QR Kod Stüdyosu' : 'QR Code Studio'}
@@ -961,6 +977,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
                         const {zipBytes, count} = await generateBatchQrZip(entries, {
                           errorCorrectionLevel: eccLevel,
                           width: qrSize,
+                          color: {dark: qrFg, light: qrBg},
                         });
                         const ab = zipBytes.buffer.slice(
                           zipBytes.byteOffset,
@@ -1116,7 +1133,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
                     <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                     <span>{isTr ? 'Hata Düzeltme (ECC)' : 'Error Correction (ECC)'}</span>
                   </div>
-                  {logoDataUrl && eccLevel !== 'H' && (
+                  {contentMode !== 'batch' && logoDataUrl && eccLevel !== 'H' && (
                     <span className="text-[10px] font-bold text-amber-700 dark:text-amber-400">
                       {isTr ? 'Logo için H önerilir' : 'H recommended for logo'}
                     </span>
@@ -1140,122 +1157,130 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
                   ))}
                 </div>
 
-                {/* Center Logo Overlay Picker */}
-                <input
-                  ref={logoInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handlePickLogo(f);
-                    e.target.value = '';
-                  }}
-                />
-                <div className="flex items-center justify-between gap-2 border-t border-[var(--line)] pt-2.5">
-                  <div className="flex min-w-0 items-center gap-2">
-                    {logoDataUrl ? (
-                      <img
-                        src={logoDataUrl}
-                        alt={logoName || 'Logo'}
-                        className="h-8 w-8 shrink-0 rounded-lg border border-[var(--line)] bg-white object-contain p-0.5"
-                      />
-                    ) : (
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-dashed border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]">
-                        <ImageIcon className="h-3.5 w-3.5" />
+                {/* Center Logo Overlay Picker (single-QR modes only) */}
+                {contentMode !== 'batch' && (
+                  <>
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handlePickLogo(f);
+                        e.target.value = '';
+                      }}
+                    />
+                    <div className="flex items-center justify-between gap-2 border-t border-[var(--line)] pt-2.5">
+                      <div className="flex min-w-0 items-center gap-2">
+                        {logoDataUrl ? (
+                          <img
+                            src={logoDataUrl}
+                            alt={logoName || 'Logo'}
+                            className="h-8 w-8 shrink-0 rounded-lg border border-[var(--line)] bg-white object-contain p-0.5"
+                          />
+                        ) : (
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-dashed border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]">
+                            <ImageIcon className="h-3.5 w-3.5" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-bold text-[var(--ink)]">
+                            {logoDataUrl
+                              ? logoName || (isTr ? 'Orta Logo Aktif' : 'Center Logo Active')
+                              : isTr
+                                ? 'Orta Logo (İsteğe Bağlı)'
+                                : 'Center Logo (Optional)'}
+                          </p>
+                          <p className="truncate text-[10px] text-[var(--muted)]">
+                            {isTr ? 'PNG ve SVG çıktısına gömülür' : 'Embedded in both PNG & SVG'}
+                          </p>
+                        </div>
                       </div>
-                    )}
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-[var(--ink)]">
-                        {logoDataUrl
-                          ? logoName || (isTr ? 'Orta Logo Aktif' : 'Center Logo Active')
-                          : isTr
-                            ? 'Orta Logo (İsteğe Bağlı)'
-                            : 'Center Logo (Optional)'}
-                      </p>
-                      <p className="truncate text-[10px] text-[var(--muted)]">
-                        {isTr ? 'PNG ve SVG çıktısına gömülür' : 'Embedded in both PNG & SVG'}
-                      </p>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => logoInputRef.current?.click()}
+                          className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                        >
+                          <Upload className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                          <span>{logoDataUrl ? (isTr ? 'Değiştir' : 'Change') : isTr ? 'Logo Ekle' : 'Add Logo'}</span>
+                        </button>
+                        {logoDataUrl && (
+                          <button
+                            type="button"
+                            onClick={handleRemoveLogo}
+                            aria-label={isTr ? 'Logoyu Kaldır' : 'Remove Logo'}
+                            title={isTr ? 'Logoyu Kaldır' : 'Remove Logo'}
+                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--danger)] transition-colors hover:border-[var(--danger)]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => logoInputRef.current?.click()}
-                      className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-                    >
-                      <Upload className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                      <span>{logoDataUrl ? (isTr ? 'Değiştir' : 'Change') : isTr ? 'Logo Ekle' : 'Add Logo'}</span>
-                    </button>
-                    {logoDataUrl && (
-                      <button
-                        type="button"
-                        onClick={handleRemoveLogo}
-                        aria-label={isTr ? 'Logoyu Kaldır' : 'Remove Logo'}
-                        title={isTr ? 'Logoyu Kaldır' : 'Remove Logo'}
-                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--danger)] transition-colors hover:border-[var(--danger)]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Live QR Preview */}
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4">
-                {qrDataUrl ? (
-                  <img
-                    src={qrDataUrl}
-                    alt="QR Code"
-                    className="h-52 w-52 rounded-xl border border-[var(--line)] bg-white object-contain p-1.5 shadow-sm"
-                  />
-                ) : (
-                  <p className="py-10 text-xs text-[var(--muted)]">
-                    {qrError || (isTr ? 'QR önizleme için içerik girin.' : 'Enter content to preview QR.')}
-                  </p>
+                  </>
                 )}
               </div>
 
-              {/* [Roadmap Stage 1 #13] Action Buttons: PNG, SVG, Share & Studio */}
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <button
-                  type="button"
-                  disabled={!qrDataUrl || exporting}
-                  onClick={() => void handleDownloadPng()}
-                  className="morph-accent-btn flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold disabled:opacity-40"
-                >
-                  <Download className="h-3.5 w-3.5 shrink-0" />
-                  <span>PNG</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!qrSvg || exporting}
-                  onClick={() => void handleDownloadSvg()}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
-                >
-                  <Download className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                  <span>SVG</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!qrDataUrl || exporting}
-                  onClick={() => void handleShareQr()}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
-                >
-                  <Share2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                  <span>{isTr ? 'Paylaş' : 'Share'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!qrDataUrl}
-                  onClick={() => void handleSendToStudio()}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
-                >
-                  <Send className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
-                  <span>{isTr ? 'Stüdyo' : 'Studio'}</span>
-                </button>
-              </div>
+              {contentMode !== 'batch' && (
+                <>
+                  {/* Live QR Preview */}
+                  <div className="flex flex-col items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4">
+                    {qrDataUrl ? (
+                      <img
+                        src={qrDataUrl}
+                        alt="QR Code"
+                        className="h-52 w-52 rounded-xl border border-[var(--line)] bg-white object-contain p-1.5 shadow-sm"
+                      />
+                    ) : (
+                      <p className="py-10 text-xs text-[var(--muted)]">
+                        {qrError || (isTr ? 'QR önizleme için içerik girin.' : 'Enter content to preview QR.')}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* [Roadmap Stage 1 #13] Action Buttons: PNG, SVG, Share & Studio */}
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <button
+                      type="button"
+                      disabled={!qrDataUrl || exporting}
+                      onClick={() => void handleDownloadPng()}
+                      className="morph-accent-btn flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold disabled:opacity-40"
+                    >
+                      <Download className="h-3.5 w-3.5 shrink-0" />
+                      <span>PNG</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!qrSvg || exporting}
+                      onClick={() => void handleDownloadSvg()}
+                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                    >
+                      <Download className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                      <span>SVG</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!qrDataUrl || exporting}
+                      onClick={() => void handleShareQr()}
+                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                    >
+                      <Share2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                      <span>{isTr ? 'Paylaş' : 'Share'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!qrDataUrl}
+                      onClick={() => void handleSendToStudio()}
+                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                    >
+                      <Send className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                      <span>{isTr ? 'Stüdyo' : 'Studio'}</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </>
           ) : (
             <>

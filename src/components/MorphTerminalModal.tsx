@@ -17,10 +17,13 @@ import {APP_VERSION} from '../engine/githubUpdater';
 import {compressImageToTargetKb, extractColorPalette} from '../engine/imageProOps';
 import {
   loadDownloadHistory,
-  loadDownloadQueue,
-  saveDownloadQueue,
   sniffMediaStreams,
 } from '../engine/linkMetadata';
+import {
+  addQueueItems,
+  clearQueue as clearPersistentQueue,
+  getDownloadQueueSnapshot,
+} from '../engine/downloadQueueStore';
 import {isNativeApp} from '../engine/nativeBridge';
 import {
   computeLibraryStorage,
@@ -447,7 +450,7 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
 
       case 'queue': {
         const sub = (args[0] || 'list').toLowerCase();
-        const q = loadDownloadQueue();
+        const q = getDownloadQueueSnapshot().items;
         if (sub === 'list') {
           if (q.length === 0) {
             pushLines([{kind: 'muted', text: isTr ? '(İndirme kuyruğu boş)' : '(Download queue empty)'}]);
@@ -465,22 +468,21 @@ export const MorphTerminalModal: React.FC<MorphTerminalModalProps> = ({
           if (urls.length === 0) {
             pushLines([{kind: 'err', text: 'Usage: queue add https://...'}]);
           } else {
-            const next = [
-              ...q,
-              ...urls.map((u, idx) => ({
+            const added = addQueueItems(
+              urls.map((u, idx) => ({
                 id: `cliq_${Date.now()}_${idx}`,
                 url: u,
                 format: 'video' as const,
                 quality: '1080p',
                 selected: true,
                 status: 'pending' as const,
-              })),
-            ];
-            saveDownloadQueue(next);
-            pushLines([{kind: 'ok', text: `✓ Added ${urls.length} link(s) to queue (total ${next.length})`}]);
+              }))
+            );
+            const total = getDownloadQueueSnapshot().items.length;
+            pushLines([{kind: 'ok', text: `✓ Added ${added} link(s) to queue (total ${total})`}]);
           }
         } else if (sub === 'clear') {
-          saveDownloadQueue([]);
+          clearPersistentQueue();
           pushLines([{kind: 'ok', text: '✓ Download queue cleared.'}]);
         } else {
           pushLines([{kind: 'err', text: 'Usage: queue [list | add <url> | clear]'}]);

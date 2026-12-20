@@ -37,6 +37,7 @@ import {Lang} from '../data/i18n';
 import {buildReaderDocKey, getPdfReaderState, savePdfReaderState} from '../engine/libraryDb';
 import {saveOrDownloadBlob} from '../engine/nativeBridge';
 import {ensurePdfWorker} from '../engine/pdfOps';
+import {useModalFocusTrap} from '../utils/focusTrap';
 
 const LazyPdfDirectEditModal = React.lazy(() =>
   import('./PdfDirectEditModal').then((m) => ({default: m.PdfDirectEditModal}))
@@ -87,6 +88,7 @@ export interface PdfCanvasViewerProps {
   onClose?: () => void;
   onOpenInStudio?: () => void;
   onExportAnnotatedPdf?: (blob: Blob, newFileName: string) => void;
+  onNestedOverlayChange?: (active: boolean) => void;
 }
 
 interface SearchMatch {
@@ -350,32 +352,36 @@ const LazyPdfPage: React.FC<PageCanvasProps> = ({
         const vp = page.getViewport({scale: renderScale});
 
         const offscreen = document.createElement('canvas');
-        offscreen.width = Math.max(1, Math.round(vp.width));
-        offscreen.height = Math.max(1, Math.round(vp.height));
-        const offCtx = offscreen.getContext('2d');
-        if (!offCtx) {
-          page.cleanup();
-          throw new Error('2D context unavailable');
-        }
-        offCtx.fillStyle = '#FFFFFF';
-        offCtx.fillRect(0, 0, offscreen.width, offscreen.height);
-        renderTask = page.render({canvasContext: offCtx, viewport: vp, canvas: offscreen});
-        await renderTask.promise;
-
-        if (!cancelled) {
-          const canvas = canvasRef.current;
-          if (canvas) {
-            canvas.width = offscreen.width;
-            canvas.height = offscreen.height;
-            const visibleCtx = canvas.getContext('2d');
-            if (visibleCtx) {
-              visibleCtx.drawImage(offscreen, 0, 0);
-            }
+        try {
+          offscreen.width = Math.max(1, Math.round(vp.width));
+          offscreen.height = Math.max(1, Math.round(vp.height));
+          const offCtx = offscreen.getContext('2d');
+          if (!offCtx) {
+            throw new Error('2D context unavailable');
           }
-          setRenderedKey(key);
-          setRenderError(false);
+          offCtx.fillStyle = '#FFFFFF';
+          offCtx.fillRect(0, 0, offscreen.width, offscreen.height);
+          renderTask = page.render({canvasContext: offCtx, viewport: vp, canvas: offscreen});
+          await renderTask.promise;
+
+          if (!cancelled) {
+            const canvas = canvasRef.current;
+            if (canvas) {
+              canvas.width = offscreen.width;
+              canvas.height = offscreen.height;
+              const visibleCtx = canvas.getContext('2d');
+              if (visibleCtx) {
+                visibleCtx.drawImage(offscreen, 0, 0);
+              }
+            }
+            setRenderedKey(key);
+            setRenderError(false);
+          }
+        } finally {
+          offscreen.width = 0;
+          offscreen.height = 0;
+          page.cleanup();
         }
-        page.cleanup();
       } catch (err) {
         const isCancel =
           cancelled ||
@@ -429,6 +435,14 @@ const LazyPdfPage: React.FC<PageCanvasProps> = ({
   const dragMoveRef = useRef<{id: string; lastX: number; lastY: number} | null>(null);
 
   const hitTestAnnotation = (pt: {x: number; y: number}): PdfAnnotationItem | null => {
+    const distToSegment = (px: number, py: number, x1: number, y1: number, x2: number, y2: number) => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq < 1e-8) return Math.hypot(px - x1, py - y1);
+      const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+      return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+    };
     for (let i = pageAnnotations.length - 1; i >= 0; i--) {
       const it = pageAnnotations[i];
       if (it.kind === 'redact') {
@@ -436,10 +450,31 @@ const LazyPdfPage: React.FC<PageCanvasProps> = ({
           return it;
         }
       } else if (it.kind === 'note') {
-        if (Math.hypot(pt.x - it.x, pt.y - it.y) <= 0.055) return it;
-      } else {
-        if (it.points.some((p) => Math.hypot(p.x - pt.x, p.y - pt.y) <= Math.max(0.03, it.widthNorm * 1.3))) {
+        const lines = it.text.split('\n').slice(0, 6);
+        const longest = lines.reduce((acc, l) => Math.max(acc, l.length), 4);
+        const estW = Math.min(0.72, Math.max(0.14, longest * 0.016 + 0.05));
+        const estH = Math.min(0.45, Math.max(0.055, lines.length * 0.036 + 0.025));
+        const bx = Math.max(0.005, Math.min(1 - estW - 0.005, it.x));
+        const by = Math.max(0.005, Math.min(1 - estH - 0.005, it.y));
+        if (
+          (pt.x >= bx - 0.02 && pt.x <= bx + estW + 0.02 && pt.y >= by - 0.02 && pt.y <= by + estH + 0.02) ||
+          Math.hypot(pt.x - it.x, pt.y - it.y) <= 0.055
+        ) {
           return it;
+        }
+      } else {
+        const thresh = Math.max(0.03, it.widthNorm * 1.3);
+        if (it.points.length === 1) {
+          const p = it.points[0];
+          if (Math.hypot(p.x - pt.x, p.y - pt.y) <= thresh) return it;
+        } else {
+          for (let k = 0; k < it.points.length - 1; k++) {
+            const a = it.points[k];
+            const b = it.points[k + 1];
+            if (distToSegment(pt.x, pt.y, a.x, a.y, b.x, b.y) <= thresh) {
+              return it;
+            }
+          }
         }
       }
     }
@@ -673,6 +708,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
   onClose,
   onOpenInStudio,
   onExportAnnotatedPdf,
+  onNestedOverlayChange,
 }) => {
   const isTr = lang === 'tr';
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
@@ -735,6 +771,43 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
   const [savedToast, setSavedToast] = useState<string | null>(null);
   const [showDirectEdit, setShowDirectEdit] = useState(false);
   const [safeBurnRedact, setSafeBurnRedact] = useState(true);
+
+  useEffect(() => {
+    onNestedOverlayChange?.(showDirectEdit || pendingNote !== null);
+  }, [showDirectEdit, pendingNote, onNestedOverlayChange]);
+
+  const handleOpenDirectEdit = async () => {
+    if (!pdfDoc) return;
+    if (!sourceBytesRef.current) {
+      try {
+        if (file) {
+          sourceBytesRef.current = new Uint8Array(await file.arrayBuffer());
+        } else if (url) {
+          const resp = await fetch(url);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          sourceBytesRef.current = new Uint8Array(await resp.arrayBuffer());
+        }
+      } catch {
+        setSavedToast(
+          isTr
+            ? 'PDF verisi düzenleme için indirilemedi.'
+            : 'Could not load PDF bytes for editing.'
+        );
+        window.setTimeout(() => setSavedToast(null), 2800);
+        return;
+      }
+    }
+    if (!sourceBytesRef.current) {
+      setSavedToast(
+        isTr
+          ? 'PDF verisi düzenleme için kullanılamıyor.'
+          : 'PDF data unavailable for direct editing.'
+      );
+      window.setTimeout(() => setSavedToast(null), 2800);
+      return;
+    }
+    setShowDirectEdit(true);
+  };
 
   useLayoutEffect(() => {
     if (!pendingNote) return;
@@ -972,17 +1045,22 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
           const vp1 = pg.getViewport({scale: 1});
           const vp = pg.getViewport({scale: Math.max(0.2, 160 / Math.max(1, vp1.width))});
           const c = document.createElement('canvas');
-          c.width = Math.max(1, Math.round(vp.width));
-          c.height = Math.max(1, Math.round(vp.height));
-          const ctx = c.getContext('2d');
-          if (ctx) {
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(0, 0, c.width, c.height);
-            await pg.render({canvasContext: ctx, viewport: vp, canvas: c}).promise;
-            list.push({pageNum: i, url: c.toDataURL('image/jpeg', 0.78)});
-            if (!cancelled) setThumbs([...list]);
+          try {
+            c.width = Math.max(1, Math.round(vp.width));
+            c.height = Math.max(1, Math.round(vp.height));
+            const ctx = c.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(0, 0, c.width, c.height);
+              await pg.render({canvasContext: ctx, viewport: vp, canvas: c}).promise;
+              list.push({pageNum: i, url: c.toDataURL('image/jpeg', 0.78)});
+              if (!cancelled) setThumbs([...list]);
+            }
+          } finally {
+            c.width = 0;
+            c.height = 0;
+            pg.cleanup();
           }
-          pg.cleanup();
         } catch {
           // Skip failed page thumb
         }
@@ -1157,19 +1235,25 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
         const visH = isRotatedQuarter ? ptW : ptH;
         const scale = Math.min(2.4, 1600 / Math.max(1, visW));
         const off = document.createElement('canvas');
-        off.width = Math.max(1, Math.round(visW * scale));
-        off.height = Math.max(1, Math.round(visH * scale));
-        const ctx = off.getContext('2d');
-        if (!ctx) {
-          throw new Error(
-            isTr
-              ? `Sayfa ${pageNum} için çizim bağlamı oluşturulamadı.`
-              : `Could not create drawing context for page ${pageNum}.`
-          );
-        }
+        let pngDataUrl = '';
+        try {
+          off.width = Math.max(1, Math.round(visW * scale));
+          off.height = Math.max(1, Math.round(visH * scale));
+          const ctx = off.getContext('2d');
+          if (!ctx) {
+            throw new Error(
+              isTr
+                ? `Sayfa ${pageNum} için çizim bağlamı oluşturulamadı.`
+                : `Could not create drawing context for page ${pageNum}.`
+            );
+          }
 
-        drawAnnotationsOnContext(ctx, off.width, off.height, items, null, null);
-        const pngDataUrl = off.toDataURL('image/png');
+          drawAnnotationsOnContext(ctx, off.width, off.height, items, null, null);
+          pngDataUrl = off.toDataURL('image/png');
+        } finally {
+          off.width = 0;
+          off.height = 0;
+        }
         const pngBytes = await fetch(pngDataUrl).then((r) => r.arrayBuffer());
         const pngImage = await outDoc.embedPng(pngBytes);
         if (rot === 90) {
@@ -1240,17 +1324,23 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                 const renderScale = Math.min(2.2, 1600 / Math.max(1, vp1.width));
                 const vp = pg.getViewport({scale: renderScale});
                 const canvas = document.createElement('canvas');
-                canvas.width = Math.max(1, Math.round(vp.width));
-                canvas.height = Math.max(1, Math.round(vp.height));
-                const ctx = canvas.getContext('2d');
-                if (!ctx) throw new Error('Canvas context unavailable');
-                ctx.fillStyle = '#FFFFFF';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                await pg.render({canvasContext: ctx, viewport: vp, canvas}).promise;
-                const pageItems = annotationsByPage.get(pageNum) ?? [];
-                drawAnnotationsOnContext(ctx, canvas.width, canvas.height, pageItems, null, null);
-                pg.cleanup();
-                const dataUrl = canvas.toDataURL('image/png');
+                let dataUrl = '';
+                try {
+                  canvas.width = Math.max(1, Math.round(vp.width));
+                  canvas.height = Math.max(1, Math.round(vp.height));
+                  const ctx = canvas.getContext('2d');
+                  if (!ctx) throw new Error('Canvas context unavailable');
+                  ctx.fillStyle = '#FFFFFF';
+                  ctx.fillRect(0, 0, canvas.width, canvas.height);
+                  await pg.render({canvasContext: ctx, viewport: vp, canvas}).promise;
+                  const pageItems = annotationsByPage.get(pageNum) ?? [];
+                  drawAnnotationsOnContext(ctx, canvas.width, canvas.height, pageItems, null, null);
+                  dataUrl = canvas.toDataURL('image/png');
+                } finally {
+                  canvas.width = 0;
+                  canvas.height = 0;
+                  pg.cleanup();
+                }
                 const resp = await fetch(dataUrl);
                 return new Uint8Array(await resp.arrayBuffer());
               },
@@ -1893,7 +1983,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setShowDirectEdit(true)}
+                  onClick={() => void handleOpenDirectEdit()}
                   aria-label={isTr ? 'PDF metnini düzenle' : 'Direct PDF text edit'}
                   title={isTr ? 'Doğrudan PDF Metin/Şekil Düzenle' : 'Direct PDF Text/Shape Editor'}
                   className="flex h-9 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 text-[11px] font-bold text-[var(--ink)] whitespace-nowrap"
@@ -2232,6 +2322,7 @@ export interface PdfReaderModalProps {
   onClose: () => void;
   onOpenInStudio?: () => void;
   onExportAnnotatedPdf?: (blob: Blob, newFileName: string) => void;
+  onNestedOverlayChange?: (active: boolean) => void;
 }
 
 export const PdfReaderModal: React.FC<PdfReaderModalProps> = ({
@@ -2245,14 +2336,22 @@ export const PdfReaderModal: React.FC<PdfReaderModalProps> = ({
   onOpenInStudio,
   onExportAnnotatedPdf,
 }) => {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const [nestedOverlayOpen, setNestedOverlayOpen] = useState(false);
+
+  useModalFocusTrap(dialogRef, open && !nestedOverlayOpen);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !e.defaultPrevented && !nestedOverlayOpen) {
+        e.preventDefault();
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, nestedOverlayOpen, onClose]);
 
   if (!open || (!file && !url)) return null;
 
@@ -2265,6 +2364,8 @@ export const PdfReaderModal: React.FC<PdfReaderModalProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="flex h-[100dvh] w-full max-w-4xl flex-col overflow-hidden bg-[var(--surface)] shadow-2xl sm:h-[92dvh] sm:rounded-3xl sm:border sm:border-[var(--line)]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -2278,6 +2379,7 @@ export const PdfReaderModal: React.FC<PdfReaderModalProps> = ({
           onClose={onClose}
           onOpenInStudio={onOpenInStudio}
           onExportAnnotatedPdf={onExportAnnotatedPdf}
+          onNestedOverlayChange={setNestedOverlayOpen}
         />
       </div>
     </div>

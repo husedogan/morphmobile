@@ -751,7 +751,13 @@ export async function importMorphPackage(file: File): Promise<{
     if (!parsed || !Array.isArray(parsed.videoClips)) {
       throw new Error('Geçersiz Morph proje dosyası.');
     }
-    return {project: parsed, restoredAudioCount: 0, restoredVideoCount: 0};
+    const hydratedJsonProject: NleProjectState = {
+      ...parsed,
+      projectId: parsed.projectId || `proj-${Date.now()}`,
+      updatedAt: Date.now(),
+    };
+    await saveNleProjectIdb(hydratedJsonProject, null);
+    return {project: hydratedJsonProject, restoredAudioCount: 0, restoredVideoCount: 0};
   }
 
   const zip = await JSZip.loadAsync(file);

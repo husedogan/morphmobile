@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {checkExportMemoryRisk} from '../engine/deviceGuard';
-import {saveOrDownloadBlob} from '../engine/nativeBridge';
+import {hasNativeFfmpeg, isNativeApp, saveOrDownloadBlob} from '../engine/nativeBridge';
 import {parseSubtitles} from '../engine/subtitleToolkit';
 import {
   KINETIC_CAPTION_PRESETS,
@@ -116,7 +116,7 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
     width: videoWidth,
     height: videoHeight,
     durationSec,
-    isWasm: true,
+    isWasm: !(isNativeApp() && hasNativeFfmpeg()),
   });
 
   const emitFile = async (blob: Blob, name: string, mime: string) => {
@@ -133,12 +133,20 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
       const pcm = synthesizeSfxPcm(id, 44100);
       const AudioCtx = window.AudioContext || (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
       const ctx = new AudioCtx();
-      const buf = ctx.createBuffer(1, pcm.length, 44100);
-      buf.getChannelData(0).set(pcm);
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(ctx.destination);
-      src.start();
+      try {
+        const buf = ctx.createBuffer(1, pcm.length, 44100);
+        buf.getChannelData(0).set(pcm);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.onended = () => {
+          void ctx.close().catch(() => {});
+        };
+        src.start();
+      } catch (err) {
+        void ctx.close().catch(() => {});
+        throw err;
+      }
     } catch {
       onToast?.(isTr ? 'Ses önizleme başlatılamadı.' : 'Could not preview audio.');
     }
@@ -155,17 +163,21 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
     try {
       const AudioCtx = window.AudioContext || (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
       const ctx = new AudioCtx();
-      const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
-      const ch = decoded.getChannelData(0);
-      const cuts = buildBeatCutPoints(ch, decoded.sampleRate, {minIntervalSec: 0.45, sensitivity: 1.4});
-      setBeatResults(cuts);
-      const duckSegs = computeDuckingEnvelope(ch, decoded.sampleRate, {thresholdRms: 0.04, duckDb: -12});
-      setDuckFilterText(buildDuckingVolumeFilter(duckSegs));
-      onToast?.(
-        isTr
-          ? `${cuts.length} vuruş kesim noktası ve ${duckSegs.length} ducking aralığı bulundu.`
-          : `Found ${cuts.length} beat cut(s) and ${duckSegs.length} ducking segment(s).`
-      );
+      try {
+        const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
+        const ch = decoded.getChannelData(0);
+        const cuts = buildBeatCutPoints(ch, decoded.sampleRate, {minIntervalSec: 0.45, sensitivity: 1.4});
+        setBeatResults(cuts);
+        const duckSegs = computeDuckingEnvelope(ch, decoded.sampleRate, {thresholdRms: 0.04, duckDb: -12});
+        setDuckFilterText(buildDuckingVolumeFilter(duckSegs));
+        onToast?.(
+          isTr
+            ? `${cuts.length} vuruş kesim noktası ve ${duckSegs.length} ducking aralığı bulundu.`
+            : `Found ${cuts.length} beat cut(s) and ${duckSegs.length} ducking segment(s).`
+        );
+      } finally {
+        void ctx.close().catch(() => {});
+      }
     } catch {
       onToast?.(isTr ? 'Ses dosyası çözümlenemedi.' : 'Could not decode audio file.');
     }

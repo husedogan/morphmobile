@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Copy, Download, Pipette, RotateCcw, Sparkles, Stamp, Sun, Undo2, Wand2, ZoomIn} from 'lucide-react';
+import {Copy, Download, Layers, Loader2, Pipette, RotateCcw, Sparkles, Stamp, Sun, Undo2, Wand2, ZoomIn} from 'lucide-react';
 import {
   applyCloneStamp,
   applyLocalAutoEnhance,
@@ -47,6 +47,7 @@ const DEFAULT_RECIPE: ImageDevelopRecipe = {
 
 interface ImageDevelopPanelProps {
   file: File;
+  batchFiles?: File[];
   isTr: boolean;
   onExportBlob: (blob: Blob, fileName: string, toolLabel: string) => void;
   onShowToast?: (msg: string) => void;
@@ -54,6 +55,7 @@ interface ImageDevelopPanelProps {
 
 export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
   file,
+  batchFiles,
   isTr,
   onExportBlob,
   onShowToast,
@@ -66,7 +68,10 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
   const [clones, setClones] = useState<CloneStampMark[]>([]);
   const [cloneSource, setCloneSource] = useState<{nx: number; ny: number} | null>(null);
   const [upscaling, setUpscaling] = useState(false);
+  const [batchApplying, setBatchApplying] = useState<{current: number; total: number} | null>(null);
   const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const loadTokenRef = useRef(0);
   const [hasSavedRecipe, setHasSavedRecipe] = useState<boolean>(() => {
     try {
       return Boolean(localStorage.getItem(RECIPE_STORAGE_KEY));
@@ -79,14 +84,27 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
   const histCanvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
+    const token = ++loadTokenRef.current;
+    setImgEl(null);
+    setLoadError(false);
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => setImgEl(img);
+    img.onload = () => {
+      if (loadTokenRef.current !== token) return;
+      setImgEl(img);
+      setLoadError(false);
+    };
+    img.onerror = () => {
+      if (loadTokenRef.current !== token) return;
+      setImgEl(null);
+      setLoadError(true);
+    };
     img.src = url;
     setSpots([]);
     setClones([]);
     setCloneSource(null);
     return () => {
+      loadTokenRef.current += 1;
       URL.revokeObjectURL(url);
     };
   }, [file]);
@@ -99,7 +117,8 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
       healSpots: SpotHealMark[],
       cloneMarks: CloneStampMark[],
       withClippingOverlay: boolean,
-      maxDim: number
+      maxDim: number,
+      fillWhite = false
     ) => {
       const natW = sourceImg.naturalWidth || 800;
       const natH = sourceImg.naturalHeight || 600;
@@ -112,7 +131,12 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
       if (!ctx) return null;
 
       ctx.save();
-      ctx.clearRect(0, 0, w, h);
+      if (fillWhite) {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        ctx.clearRect(0, 0, w, h);
+      }
 
       // Horizon straighten with auto-zoom so corners never show black triangles
       const rad = (rec.horizonDeg * Math.PI) / 180;
@@ -368,11 +392,16 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
   };
 
   const handleExportDeveloped = () => {
-    if (!imgEl) return;
+    if (!imgEl) {
+      onShowToast?.(isTr ? 'Görsel yüklenemedi.' : 'Image could not be loaded.');
+      return;
+    }
     const outCanvas = document.createElement('canvas');
-    renderToCanvas(outCanvas, imgEl, recipe, spots, clones, false, 2400);
+    renderToCanvas(outCanvas, imgEl, recipe, spots, clones, false, 2400, true);
     outCanvas.toBlob(
       (blob) => {
+        outCanvas.width = 0;
+        outCanvas.height = 0;
         if (!blob) {
           onShowToast?.(isTr ? 'Görsel dışa aktarılamadı.' : 'Failed to export developed image.');
           return;
@@ -385,17 +414,77 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
     );
   };
 
+  // [Feature #2] Batch apply current Develop recipe across all queued images
+  const handleBatchApplyRecipe = async () => {
+    if (!batchFiles || batchFiles.length <= 1 || batchApplying || upscaling) return;
+    setBatchApplying({current: 0, total: batchFiles.length});
+    let exportedCount = 0;
+    try {
+      for (let i = 0; i < batchFiles.length; i++) {
+        const itemFile = batchFiles[i];
+        setBatchApplying({current: i + 1, total: batchFiles.length});
+        await new Promise<void>((r) => window.setTimeout(r, 0));
+        const url = URL.createObjectURL(itemFile);
+        const workCanvas = document.createElement('canvas');
+        try {
+          const loadedImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = () => reject(new Error('Image decode failed'));
+            el.src = url;
+          });
+          const itemSpots = itemFile === file ? spots : [];
+          const itemClones = itemFile === file ? clones : [];
+          renderToCanvas(workCanvas, loadedImg, recipe, itemSpots, itemClones, false, 2400, true);
+          const blob = await new Promise<Blob | null>((resolve) =>
+            workCanvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
+          );
+          if (blob) {
+            const base = itemFile.name.replace(/\.[^/.]+$/, '') || `morph-photo-${i + 1}`;
+            onExportBlob(blob, `${base}_developed.jpg`, isTr ? 'Toplu Fotoğraf Geliştir' : 'Batch Photo Develop');
+            exportedCount++;
+          }
+        } finally {
+          workCanvas.width = 0;
+          workCanvas.height = 0;
+          URL.revokeObjectURL(url);
+        }
+      }
+      if (exportedCount > 0) {
+        onShowToast?.(
+          isTr
+            ? `Tarif ${exportedCount} görsele uygulandı ve dışa aktarıldı.`
+            : `Recipe applied and exported to ${exportedCount} images.`
+        );
+      } else {
+        onShowToast?.(isTr ? 'Hiçbir görsel işlenemedi.' : 'No images could be processed.');
+      }
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Toplu tarif uygulaması başarısız oldu.'
+            : 'Batch recipe apply failed.'
+      );
+    } finally {
+      setBatchApplying(null);
+    }
+  };
+
   // [AI-05] Offline 2x Upscale + Unsharp Mask (strict 4096px cap)
   const handleExportUpscaled2x = () => {
-    if (!imgEl || upscaling) return;
+    if (!imgEl || upscaling || batchApplying) return;
     setUpscaling(true);
     window.setTimeout(() => {
       try {
         const baseCanvas = document.createElement('canvas');
-        renderToCanvas(baseCanvas, imgEl, recipe, spots, clones, false, 2048);
+        renderToCanvas(baseCanvas, imgEl, recipe, spots, clones, false, 2048, true);
         const bCtx = baseCanvas.getContext('2d');
         if (!bCtx) throw new Error('2D context unavailable');
         const srcData = bCtx.getImageData(0, 0, baseCanvas.width, baseCanvas.height);
+        baseCanvas.width = 0;
+        baseCanvas.height = 0;
         const {buffer: upBuf, clamped} = upscaleAndSharpenBuffer(
           {width: srcData.width, height: srcData.height, data: srcData.data},
           {scale: 2, sharpenAmount: 0.55, maxEdge: 4096}
@@ -410,6 +499,8 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
         uCtx.putImageData(outImg, 0, 0);
         upCanvas.toBlob(
           (blob) => {
+            upCanvas.width = 0;
+            upCanvas.height = 0;
             setUpscaling(false);
             if (!blob) {
               onShowToast?.(isTr ? '2× büyütme başarısız oldu.' : '2× upscale failed.');
@@ -436,14 +527,22 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
   return (
     <div className="space-y-3">
       {/* Interactive Canvas Stage */}
-      <div className="relative flex items-center justify-center overflow-hidden rounded-2xl border border-[var(--line)] bg-[#09090B] p-2">
-        <canvas
-          ref={previewCanvasRef}
-          onPointerDown={handleCanvasTap}
-          className={`max-h-[38vh] w-auto max-w-full rounded-lg ${
-            tool !== 'none' ? 'cursor-crosshair touch-none' : ''
-          }`}
-        />
+      <div className="relative flex min-h-[160px] items-center justify-center overflow-hidden rounded-2xl border border-[var(--line)] bg-[#09090B] p-2">
+        {loadError ? (
+          <p className="px-4 py-8 text-center text-xs font-semibold text-rose-400">
+            {isTr
+              ? 'Görsel okunamadı (dosya bozuk veya desteklenmeyen biçimde olabilir).'
+              : 'Unable to decode image (file may be corrupted or unsupported).'}
+          </p>
+        ) : (
+          <canvas
+            ref={previewCanvasRef}
+            onPointerDown={handleCanvasTap}
+            className={`max-h-[38vh] w-auto max-w-full rounded-lg ${
+              tool !== 'none' ? 'cursor-crosshair touch-none' : ''
+            }`}
+          />
+        )}
         {tool !== 'none' && (
           <span className="pointer-events-none absolute left-2.5 top-2.5 rounded-lg bg-black/80 px-2.5 py-1 text-[10.5px] font-bold text-white">
             {tool === 'wb'
@@ -663,15 +762,16 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <button
           type="button"
+          disabled={!imgEl || Boolean(batchApplying)}
           onClick={handleExportDeveloped}
-          className="morph-accent-btn flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl text-xs font-extrabold shadow-md"
+          className="morph-accent-btn flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl text-xs font-extrabold shadow-md disabled:opacity-50"
         >
           <Download className="h-4 w-4" />
           <span>{isTr ? 'Geliştirilmiş Fotoğrafı Kaydet' : 'Save Developed Photo'}</span>
         </button>
         <button
           type="button"
-          disabled={upscaling || !imgEl}
+          disabled={upscaling || !imgEl || Boolean(batchApplying)}
           onClick={handleExportUpscaled2x}
           className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 px-3 text-xs font-extrabold text-[var(--accent-text)] disabled:opacity-50"
         >
@@ -686,6 +786,29 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
                 : '2× Upscale & Sharpen (Max 4096px)'}
           </span>
         </button>
+        {batchFiles && batchFiles.length > 1 && (
+          <button
+            type="button"
+            disabled={upscaling || Boolean(batchApplying)}
+            onClick={() => void handleBatchApplyRecipe()}
+            className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/50 bg-[var(--surface)] px-3 text-xs font-extrabold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-50 sm:col-span-2"
+          >
+            {batchApplying ? (
+              <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-text)]" />
+            ) : (
+              <Layers className="h-4 w-4 text-[var(--accent-text)]" />
+            )}
+            <span>
+              {batchApplying
+                ? isTr
+                  ? `Tarif uygulanıyor (${batchApplying.current}/${batchApplying.total})...`
+                  : `Applying recipe (${batchApplying.current}/${batchApplying.total})...`
+                : isTr
+                  ? `Tümüne Uygula (${batchFiles.length})`
+                  : `Apply Recipe to All (${batchFiles.length})`}
+            </span>
+          </button>
+        )}
       </div>
     </div>
   );

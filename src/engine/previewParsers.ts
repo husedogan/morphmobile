@@ -195,14 +195,16 @@ export function sanitizeHtmlForSandbox(rawHtml: string, theme?: HtmlPreviewTheme
         pre { padding: 10px; overflow-x: auto; }
       </style>
     `;
+    const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:;">`;
     const bodyHtml = doc.body ? doc.body.innerHTML : '';
-    return `<!doctype html><html><head><meta charset="utf-8">${headStyle}</head><body>${bodyHtml}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8">${cspMeta}${headStyle}</head><body>${bodyHtml}</body></html>`;
   } catch {
     const escaped = rawHtml
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
-    return `<!doctype html><html><body style="font-family:monospace;padding:16px;white-space:pre-wrap;background:${palette.bg};color:${palette.text};">${escaped}</body></html>`;
+    const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:;">`;
+    return `<!doctype html><html><head><meta charset="utf-8">${cspMeta}</head><body style="font-family:monospace;padding:16px;white-space:pre-wrap;background:${palette.bg};color:${palette.text};">${escaped}</body></html>`;
   }
 }
 

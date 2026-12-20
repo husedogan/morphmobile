@@ -680,8 +680,54 @@ export async function runLocalTool(
     }
 
     case 'ZIP_EXTRACT': {
-      const extracted = await extractZipArchive(files[0].file, (r, step) => onProgress(r, step));
-      outputs.push(...extracted);
+      const archiveFile = files[0].file;
+      const headBytes = new Uint8Array(await archiveFile.slice(0, Math.min(archiveFile.size, 16)).arrayBuffer());
+      const lowerName = (files[0].name || '').trim().toLowerCase();
+      const is7z =
+        (headBytes.length >= 6 &&
+          headBytes[0] === 0x37 &&
+          headBytes[1] === 0x7a &&
+          headBytes[2] === 0xbc &&
+          headBytes[3] === 0xaf &&
+          headBytes[4] === 0x27 &&
+          headBytes[5] === 0x1c) ||
+        lowerName.endsWith('.7z');
+      const isRar =
+        (headBytes.length >= 6 &&
+          headBytes[0] === 0x52 &&
+          headBytes[1] === 0x61 &&
+          headBytes[2] === 0x72 &&
+          headBytes[3] === 0x21 &&
+          headBytes[4] === 0x1a &&
+          headBytes[5] === 0x07) ||
+        lowerName.endsWith('.rar');
+
+      if (isRar || is7z) {
+        onProgress(0.15, isRar ? 'RAR…' : '7z…');
+        const {extractRarArchive, extractSevenZipArchive} = await import('./archiveExtras');
+        const rawBytes = new Uint8Array(await archiveFile.arrayBuffer());
+        onProgress(0.45, files[0].name);
+        const res = isRar ? await extractRarArchive(rawBytes) : await extractSevenZipArchive(rawBytes);
+        if (res.entries.length === 0) {
+          throw new Error('No valid files found in archive.');
+        }
+        res.entries.forEach((entry, idx) => {
+          const cleanName = entry.path.split('/').filter(Boolean).join('_') || `file-${idx + 1}`;
+          const ext = cleanName.includes('.') ? cleanName.split('.').pop() || '' : '';
+          const buf = entry.bytes.buffer.slice(
+            entry.bytes.byteOffset,
+            entry.bytes.byteOffset + entry.bytes.byteLength
+          ) as ArrayBuffer;
+          outputs.push({
+            name: cleanName,
+            blob: new Blob([buf], {type: mimeFromExt(ext)}),
+          });
+          onProgress(0.45 + ((idx + 1) / res.entries.length) * 0.5, cleanName);
+        });
+      } else {
+        const extracted = await extractZipArchive(archiveFile, (r, step) => onProgress(r, step));
+        outputs.push(...extracted);
+      }
       break;
     }
 

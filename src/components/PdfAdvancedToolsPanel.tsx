@@ -96,6 +96,7 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
 
   // Digital Signature (.p12/.pfx PKCS#7) + PDF/A-2b (PDF-10 + PDF-03)
   const [p12Bytes, setP12Bytes] = useState<Uint8Array | null>(null);
+  const p12BytesRef = useRef<Uint8Array | null>(null);
   const [p12FileName, setP12FileName] = useState('');
   const [p12Password, setP12Password] = useState('');
   const [signReason, setSignReason] = useState('Approved & Signed');
@@ -103,6 +104,32 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
   const [embedPdfA2b, setEmbedPdfA2b] = useState(true);
   const [certSummary, setCertSummary] = useState<Pkcs12CertSummary | null>(null);
   const [selfSignCn, setSelfSignCn] = useState('MorphMobile Signer');
+
+  const clearP12Material = () => {
+    if (p12BytesRef.current) {
+      p12BytesRef.current.fill(0);
+      p12BytesRef.current = null;
+    }
+    setP12Bytes(null);
+    setP12Password('');
+    setP12FileName('');
+    setCertSummary(null);
+  };
+
+  useEffect(() => {
+    if (!open) {
+      clearP12Material();
+    }
+  }, [open]);
+
+  useEffect(() => {
+    return () => {
+      if (p12BytesRef.current) {
+        p12BytesRef.current.fill(0);
+        p12BytesRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!open || !file) return;
@@ -239,17 +266,25 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
       const {ensurePdfWorker} = await import('../engine/pdfOps');
       await ensurePdfWorker();
       const extractPages = async (blob: Blob): Promise<string[]> => {
-        const doc = await pdfjsLib.getDocument({data: new Uint8Array(await blob.arrayBuffer())}).promise;
-        const texts: string[] = [];
-        const maxP = Math.min(doc.numPages, 60);
-        for (let p = 1; p <= maxP; p++) {
-          const pg = await doc.getPage(p);
-          const content = await pg.getTextContent();
-          texts.push(content.items.map((it) => ('str' in it ? it.str : '')).join('\n'));
-          pg.cleanup();
+        const loadingTask = pdfjsLib.getDocument({data: new Uint8Array(await blob.arrayBuffer())});
+        try {
+          const doc = await loadingTask.promise;
+          const texts: string[] = [];
+          const maxP = Math.min(doc.numPages, 60);
+          for (let p = 1; p <= maxP; p++) {
+            const pg = await doc.getPage(p);
+            try {
+              const content = await pg.getTextContent();
+              texts.push(content.items.map((it) => ('str' in it ? it.str : '')).join('\n'));
+            } finally {
+              pg.cleanup();
+            }
+          }
+          doc.cleanup();
+          return texts;
+        } finally {
+          loadingTask.destroy().catch(() => {});
         }
-        doc.cleanup();
-        return texts;
       };
       const [pagesA, pagesB] = await Promise.all([extractPages(file), extractPages(compareFile)]);
       const mod = await import('../engine/pdfPostProcess');
@@ -308,6 +343,8 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
         commonName: selfSignCn.trim() || 'MorphMobile Signer',
         password: pw,
       });
+      if (p12BytesRef.current) p12BytesRef.current.fill(0);
+      p12BytesRef.current = generated;
       setP12Bytes(generated);
       setP12FileName('morph-self-signed.p12');
       setP12Password(pw);
@@ -346,6 +383,7 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
           ? `PDF kriptografik olarak imzalandı (${res.certInfo.commonName}).`
           : `PDF cryptographically signed (${res.certInfo.commonName}).`
       );
+      clearP12Material();
     } catch (err) {
       onToast?.(
         err instanceof Error
@@ -432,7 +470,10 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
                     type="number"
                     min={0}
                     value={batesStart}
-                    onChange={(e) => setBatesStart(Number(e.target.value) || 1)}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setBatesStart(Number.isNaN(v) ? 0 : Math.max(0, v));
+                    }}
                     className="h-9 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs text-[var(--ink)]"
                   />
                 </label>
@@ -742,6 +783,8 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
                     const f = e.target.files?.[0];
                     if (!f) return;
                     const u8 = new Uint8Array(await f.arrayBuffer());
+                    if (p12BytesRef.current) p12BytesRef.current.fill(0);
+                    p12BytesRef.current = u8;
                     setP12Bytes(u8);
                     setP12FileName(f.name);
                     setCertSummary(null);
@@ -756,7 +799,7 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
                   value={p12Password}
                   onChange={(e) => setP12Password(e.target.value)}
                   placeholder={isTr ? 'Sertifika parolası' : 'Certificate password'}
-                  className="h-9 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)]"
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)]"
                 />
                 <button
                   type="button"
@@ -777,7 +820,7 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
                     value={selfSignCn}
                     onChange={(e) => setSelfSignCn(e.target.value)}
                     placeholder={isTr ? 'İmzalayan adı (CN)' : 'Signer name (CN)'}
-                    className="h-8 flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs text-[var(--ink)]"
+                    className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs text-[var(--ink)]"
                   />
                   <button
                     type="button"
@@ -792,7 +835,7 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
 
               {certSummary && (
                 <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-2.5 text-[11px] space-y-0.5">
-                  <p className="font-bold text-emerald-400">
+                  <p className="truncate font-bold text-emerald-400">
                     {certSummary.commonName} · {certSummary.issuer}
                   </p>
                   <p className="font-mono text-[10px] text-[var(--muted)] truncate">
@@ -806,13 +849,13 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
                   value={signReason}
                   onChange={(e) => setSignReason(e.target.value)}
                   placeholder={isTr ? 'İmza nedeni' : 'Sign reason'}
-                  className="h-9 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs text-[var(--ink)]"
+                  className="h-9 w-full min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs text-[var(--ink)]"
                 />
                 <input
                   value={signLocation}
                   onChange={(e) => setSignLocation(e.target.value)}
                   placeholder={isTr ? 'Konum (isteğe bağlı)' : 'Location (optional)'}
-                  className="h-9 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs text-[var(--ink)]"
+                  className="h-9 w-full min-w-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs text-[var(--ink)]"
                 />
               </div>
 

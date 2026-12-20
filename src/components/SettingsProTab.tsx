@@ -73,11 +73,15 @@ import {
   DownloadQueueItem,
   clearDownloadHistory,
   loadDownloadHistory,
-  loadDownloadQueue,
   loadSavedCookieProfile,
-  saveCookieProfile,
-  saveDownloadQueue,
 } from '../engine/linkMetadata';
+import {loadCookieVaultRaw, saveCookieVaultRaw} from '../engine/cookieVault';
+import {
+  clearQueue as clearPersistentQueue,
+  getDownloadQueueSnapshot,
+  removeQueueItem as removePersistentQueueItem,
+  subscribeDownloadQueue,
+} from '../engine/downloadQueueStore';
 import {clearResumeCheckpoints, listResumeCheckpoints} from '../engine/rangeChunkDownloader';
 import {
   DEFAULT_LIB_FOLDERS,
@@ -337,7 +341,9 @@ export const SettingsDownloadsExtra: React.FC<{
 }> = ({prefs, lang, onChangePrefs, onShowToast, forceOpenSignals = {}}) => {
   const isTr = lang === 'tr';
   const [historyItems, setHistoryItems] = useState<DownloadHistoryEntry[]>(() => loadDownloadHistory());
-  const [queueItems, setQueueItems] = useState<DownloadQueueItem[]>(() => loadDownloadQueue());
+  const [queueItems, setQueueItems] = useState<DownloadQueueItem[]>(
+    () => getDownloadQueueSnapshot().items
+  );
   const historyCount = historyItems.length;
   const queueCount = queueItems.length;
   const [inspectTab, setInspectTab] = useState<'history' | 'queue' | 'cookie' | null>(null);
@@ -350,9 +356,25 @@ export const SettingsDownloadsExtra: React.FC<{
   const [autoCatRules, setAutoCatRules] = useState<DownloadAutoCategoryRule[]>(() => loadAutoCategoryRules());
 
   useEffect(() => {
+    const unsub = subscribeDownloadQueue(() => {
+      setQueueItems(getDownloadQueueSnapshot().items);
+    });
+    let alive = true;
+    void loadCookieVaultRaw().then((val) => {
+      if (alive) {
+        setCookieDraft(val);
+        setSavedCookieProfile(val);
+      }
+    });
     listResumeCheckpoints()
-      .then((rows) => setResumeCacheCount(rows.length))
+      .then((rows) => {
+        if (alive) setResumeCacheCount(rows.length);
+      })
       .catch(() => {});
+    return () => {
+      alive = false;
+      unsub();
+    };
   }, []);
 
   const sbCats = prefs.proDlSponsorBlockCats ?? ['sponsor', 'intro', 'outro'];
@@ -749,9 +771,16 @@ export const SettingsDownloadsExtra: React.FC<{
               <button
                 type="button"
                 onClick={() => {
-                  saveCookieProfile(cookieDraft);
-                  setSavedCookieProfile(cookieDraft);
-                  onShowToast?.(isTr ? 'Çerez profili kaydedildi.' : 'Cookie profile saved.');
+                  void saveCookieVaultRaw(cookieDraft).then((ok) => {
+                    if (ok) {
+                      setSavedCookieProfile(cookieDraft);
+                      onShowToast?.(isTr ? 'Çerez profili kaydedildi.' : 'Cookie profile saved.');
+                    } else {
+                      onShowToast?.(
+                        isTr ? 'Çerez profili kasaya kaydedilemedi.' : 'Could not save cookie profile to vault.'
+                      );
+                    }
+                  });
                 }}
                 className="morph-accent-btn min-h-[42px] shrink-0 rounded-xl border border-[var(--accent)]/60 px-4 text-xs font-bold"
               >
@@ -822,9 +851,8 @@ export const SettingsDownloadsExtra: React.FC<{
                 setHistoryItems(next);
               };
               const removeQueueEntry = (id: string) => {
-                const next = queueItems.filter((item) => item.id !== id);
-                saveDownloadQueue(next);
-                setQueueItems(next);
+                removePersistentQueueItem(id);
+                setQueueItems(getDownloadQueueSnapshot().items);
               };
 
               return (
@@ -840,7 +868,7 @@ export const SettingsDownloadsExtra: React.FC<{
                       const isSame = inspectTab === nextTab;
                       if (!isSame) {
                         setHistoryItems(loadDownloadHistory());
-                        setQueueItems(loadDownloadQueue());
+                        setQueueItems(getDownloadQueueSnapshot().items);
                       }
                       setInspectTab(isSame ? null : nextTab);
                     }}
@@ -1060,7 +1088,7 @@ export const SettingsDownloadsExtra: React.FC<{
                         setHistoryItems([]);
                         onShowToast?.(isTr ? 'İndirme geçmişi temizlendi.' : 'Download history cleared.');
                       } else {
-                        saveDownloadQueue([]);
+                        clearPersistentQueue();
                         setQueueItems([]);
                         onShowToast?.(isTr ? 'İndirme kuyruğu temizlendi.' : 'Download queue cleared.');
                       }

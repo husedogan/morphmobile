@@ -798,9 +798,25 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   const [readerPage, setReaderPage] = useState<number | null>(null);
   const [directEditSession, setDirectEditSession] = useState<{
     pdfDoc: pdfjsLib.PDFDocumentProxy;
+    loadingTask: pdfjsLib.PDFDocumentLoadingTask;
     sourceBytes: Uint8Array;
     totalPages: number;
   } | null>(null);
+  const directEditSessionRef = useRef<typeof directEditSession>(null);
+  directEditSessionRef.current = directEditSession;
+
+  const closeDirectEditSession = useCallback(() => {
+    const s = directEditSessionRef.current;
+    if (s) {
+      try {
+        s.pdfDoc.cleanup();
+      } catch {
+        // ignore
+      }
+      s.loadingTask.destroy().catch(() => {});
+    }
+    setDirectEditSession(null);
+  }, []);
   const [showAdvTools, setShowAdvTools] = useState(false);
   // [Roadmap 2 #19] Organizer multi-PDF merge, drag/drop reorder, move-to-position
   const [extraPdfSources, setExtraPdfSources] = useState<Record<string, File>>({});
@@ -823,6 +839,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   const [signPageNum, setSignPageNum] = useState(1);
   const [signPageLoading, setSignPageLoading] = useState(false);
   const [signPageSize, setSignPageSize] = useState<{w: number; h: number}>({w: 595, h: 842});
+  const [signPageRotation, setSignPageRotation] = useState(0);
   const [signToolMode, setSignToolMode] = useState<'redact' | 'signature' | 'watermark' | 'stamp'>('redact');
   const [redactions, setRedactions] = useState<PdfRedactBox[]>([]);
   const [selectedRedactId, setSelectedRedactId] = useState<string | null>(null);
@@ -1099,18 +1116,24 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     setHasSigStroke(true);
     setSigPageNum(signPageNum);
     setSignToolMode('signature');
-    const c = sigCanvasRef.current;
-    if (c) {
-      const ctx = c.getContext('2d');
-      if (ctx) {
-        const img = new Image();
-        img.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        setSigOverlay((prev) => ({
+          ...prev,
+          aspect: Math.max(0.35, Math.min(6, img.naturalWidth / img.naturalHeight)),
+        }));
+      }
+      const c = sigCanvasRef.current;
+      if (c) {
+        const ctx = c.getContext('2d');
+        if (ctx) {
           ctx.clearRect(0, 0, c.width, c.height);
           ctx.drawImage(img, 0, 0, c.width, c.height);
-        };
-        img.src = dataUrl;
+        }
       }
-    }
+    };
+    img.src = dataUrl;
   };
 
   // ---- Archive Explorer State ----
@@ -1175,12 +1198,25 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         URL.revokeObjectURL(zipPreviewUrlRef.current);
         zipPreviewUrlRef.current = null;
       }
+      if (directEditSessionRef.current) {
+        try {
+          directEditSessionRef.current.pdfDoc.cleanup();
+        } catch {
+          // ignore
+        }
+        directEditSessionRef.current.loadingTask.destroy().catch(() => {});
+        directEditSessionRef.current = null;
+      }
     };
   }, []);
 
   useEffect(() => {
     if (!open) {
       clearZipPreview();
+      closeDirectEditSession();
+      setSecPassword('');
+      setSecOwnerPassword('');
+      setArchivePassword('');
       return;
     }
     setTab(initialTab);
@@ -1307,6 +1343,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   useEffect(() => {
     if (!open || tab !== 'pdf_sign' || !pdfFile) return;
     let cancelled = false;
+    let renderTask: pdfjsLib.RenderTask | null = null;
     setSignPageLoading(true);
     (async () => {
       try {
@@ -1317,10 +1354,12 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         const page = await doc.getPage(pageNum);
         try {
           const vp1 = page.getViewport({scale: 1});
+          const rot = (((page.rotate ?? 0) % 360) + 360) % 360;
           const scale = Math.min(2.2, Math.max(1.2, 860 / Math.max(200, vp1.width)));
           const vp = page.getViewport({scale});
           if (cancelled) return;
           setSignPageSize({w: vp1.width, h: vp1.height});
+          setSignPageRotation(rot);
           const canvas = signPageCanvasRef.current;
           if (canvas) {
             canvas.width = Math.round(vp.width);
@@ -1329,20 +1368,29 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
             if (ctx) {
               ctx.fillStyle = '#ffffff';
               ctx.fillRect(0, 0, canvas.width, canvas.height);
-              await page.render({canvasContext: ctx, viewport: vp, canvas}).promise;
+              renderTask = page.render({canvasContext: ctx, viewport: vp, canvas});
+              await renderTask.promise;
             }
           }
         } finally {
           page.cleanup();
         }
-      } catch {
-        // Ignore preview error; fallback blank canvas keeps aspect ratio
+      } catch (err) {
+        const isCancel =
+          cancelled ||
+          (err instanceof Error &&
+            (err.name === 'RenderingCancelledException' ||
+              err.message.toLowerCase().includes('cancel')));
+        if (!isCancel) {
+          // Ignore preview error; fallback blank canvas keeps aspect ratio
+        }
       } finally {
         if (!cancelled) setSignPageLoading(false);
       }
     })();
     return () => {
       cancelled = true;
+      renderTask?.cancel();
     };
   }, [open, tab, pdfFile, signPageNum, getCachedPdfDoc]);
 
@@ -2179,9 +2227,22 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
               normW,
               normH
             );
+            const baselineOffset = st.fontSize * 0.15;
+            let textX = r.x;
+            let textY = r.y + baselineOffset;
+            if (rotAngle === 90) {
+              textX = r.x + r.w - baselineOffset;
+              textY = r.y;
+            } else if (rotAngle === 180) {
+              textX = r.x + r.w;
+              textY = r.y + r.h - baselineOffset;
+            } else if (rotAngle === 270) {
+              textX = r.x + baselineOffset;
+              textY = r.y + r.h;
+            }
             pg.drawText(textStr, {
-              x: r.x,
-              y: r.y + st.fontSize * 0.15,
+              x: textX,
+              y: textY,
               size: st.fontSize,
               font: wmFont,
               color: hexToPdfRgb(st.color),
@@ -2631,7 +2692,20 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   };
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  useModalFocusTrap(dialogRef, open);
+  const isTopModalActive = open && !showAdvTools && !directEditSession && readerPage === null;
+  useModalFocusTrap(dialogRef, isTopModalActive);
+
+  useEffect(() => {
+    if (!isTopModalActive) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isTopModalActive, onClose]);
 
   if (!open) return null;
 
@@ -2797,8 +2871,19 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                           try {
                             await ensurePdfWorker();
                             const bytes = new Uint8Array(await pdfFile.arrayBuffer());
-                            const doc = await pdfjsLib.getDocument({data: bytes.slice()}).promise;
-                            setDirectEditSession({pdfDoc: doc, sourceBytes: bytes, totalPages: doc.numPages});
+                            const loadingTask = pdfjsLib.getDocument({data: bytes.slice()});
+                            try {
+                              const doc = await loadingTask.promise;
+                              setDirectEditSession({
+                                pdfDoc: doc,
+                                loadingTask,
+                                sourceBytes: bytes,
+                                totalPages: doc.numPages,
+                              });
+                            } catch (loadErr) {
+                              loadingTask.destroy().catch(() => {});
+                              throw loadErr;
+                            }
                           } catch {
                             onShowToast?.(isTr ? 'PDF metin düzenleyici açılamadı' : 'Could not open PDF text editor');
                           }
@@ -3303,6 +3388,11 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                               : 'Drag watermark on page and resize from corner.'}
                     </p>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono-num inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--muted)]">
+                        <span>{Math.round(signPageSize.w)}×{Math.round(signPageSize.h)} pt</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{signPageRotation}°</span>
+                      </span>
                       {signToolMode === 'redact' && (
                         <div className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-0.5">
                           <button
@@ -3365,6 +3455,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                     ref={signStageRef}
                     style={{
                       aspectRatio: `${signPageSize.w} / ${signPageSize.h}`,
+                      maxWidth: `min(28rem, calc(54vh * ${signPageSize.w / Math.max(1, signPageSize.h)}))`,
                       containerType: 'inline-size',
                     }}
                     onPointerDown={(e) => {
@@ -3480,7 +3571,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                       stageDragRef.current = null;
                       setDraftRedact(null);
                     }}
-                    className="relative mx-auto max-h-[54vh] w-full max-w-md touch-none select-none rounded-xl bg-white shadow-xl"
+                    className="relative mx-auto w-full touch-none select-none rounded-xl bg-white shadow-xl"
                   >
                     <div className="h-full w-full overflow-hidden rounded-xl">
                       <canvas ref={signPageCanvasRef} className="h-full w-full block object-contain" />
@@ -4071,6 +4162,12 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                         setSigPageNum(signPageNum);
                         setSignToolMode('signature');
                       }
+                    }}
+                    onPointerCancel={() => {
+                      sigDrawingRef.current = false;
+                    }}
+                    onLostPointerCapture={() => {
+                      sigDrawingRef.current = false;
                     }}
                     className="h-28 w-full cursor-crosshair touch-none rounded-xl border border-[var(--line)] bg-white"
                   />
@@ -4955,7 +5052,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                                 prev.map((x) => (x.id === st.id ? {...x, param: e.target.value} : x))
                               )
                             }
-                            placeholder={STEP_LABELS[st.type].hintTr}
+                            placeholder={isTr ? STEP_LABELS[st.type].hintTr : STEP_LABELS[st.type].hintEn}
                             className="min-h-[38px] w-24 flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 font-mono text-xs text-[var(--ink)] sm:flex-none"
                           />
                         )}
@@ -5082,70 +5179,104 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => setSecMode('encrypt')}
-                  className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-bold transition-colors ${
                     secMode === 'encrypt'
                       ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                       : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
                 >
                   <Lock className="h-4 w-4 shrink-0" />
-                  <span className="break-normal">{isTr ? 'Şifrele (AES-256)' : 'Encrypt (AES-256)'}</span>
+                  <span className="truncate">{isTr ? 'Şifrele' : 'Encrypt'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setSecMode('unlock')}
-                  className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-bold transition-colors ${
                     secMode === 'unlock'
                       ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                       : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
                 >
                   <Unlock className="h-4 w-4 shrink-0" />
-                  <span className="break-normal">{isTr ? 'Kilidi Aç' : 'Unlock PDF'}</span>
+                  <span className="truncate">{isTr ? 'Kilidi Aç' : 'Unlock'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSecMode('sanitize')}
+                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-bold transition-colors ${
+                    secMode === 'sanitize'
+                      ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                      : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  <Sparkles className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{isTr ? 'Temizle' : 'Sanitize'}</span>
                 </button>
               </div>
 
               <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4">
-                <div>
-                  <label className="block text-xs font-bold text-[var(--ink)]">
-                    {secMode === 'encrypt'
-                      ? isTr
-                        ? 'Açılış Parolası'
-                        : 'Open Password'
-                      : isTr
-                        ? 'Mevcut PDF Parolası'
-                        : 'Current PDF Password'}
-                  </label>
-                  <div className="relative mt-1.5">
-                    <input
-                      type={secShowPwd ? 'text' : 'password'}
-                      value={secPassword}
-                      onChange={(e) => setSecPassword(e.target.value)}
-                      placeholder={
-                        secMode === 'encrypt'
-                          ? isTr
-                            ? 'PDF açılış parolası belirle…'
-                            : 'Enter open password…'
-                          : isTr
-                            ? 'Kilidi açmak için parolayı gir…'
-                            : 'Enter password to unlock…'
-                      }
-                      className="min-h-[44px] w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] pl-3.5 pr-11 text-sm font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setSecShowPwd((v) => !v)}
-                      aria-label={secShowPwd ? (isTr ? 'Gizle' : 'Hide') : isTr ? 'Göster' : 'Show'}
-                      className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--ink)]"
-                    >
-                      {secShowPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
+                {secMode === 'sanitize' ? (
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold text-[var(--ink)]">
+                      {isTr
+                        ? 'PDF Temizleme (JavaScript, Gömülü Ekler ve Üstveri)'
+                        : 'PDF Sanitization (JavaScript, Embedded Files & Metadata)'}
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-[var(--muted)]">
+                      {isTr
+                        ? 'Belgedeki gömülü JavaScript eylemlerini, ekli dosyaları ve yazar/başlık üstverilerini güvenli biçimde temizler.'
+                        : 'Safely strips embedded JavaScript actions, attached files, and document metadata fields from the PDF.'}
+                    </p>
+                    {sanitizeReport && (
+                      <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] font-semibold text-emerald-400">
+                        {isTr
+                          ? `Son temizlik: ${sanitizeReport.jsActionsRemoved} JS, ${sanitizeReport.embeddedFilesRemoved} ek, ${sanitizeReport.metadataCleared.length} üstveri alanı temizlendi.`
+                          : `Last sanitize: removed ${sanitizeReport.jsActionsRemoved} JS actions, ${sanitizeReport.embeddedFilesRemoved} attachments, ${sanitizeReport.metadataCleared.length} metadata fields.`}
+                      </div>
+                    )}
                   </div>
-                </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-bold text-[var(--ink)]">
+                      {secMode === 'encrypt'
+                        ? isTr
+                          ? 'Açılış Parolası'
+                          : 'Open Password'
+                        : isTr
+                          ? 'Mevcut PDF Parolası'
+                          : 'Current PDF Password'}
+                    </label>
+                    <div className="relative mt-1.5">
+                      <input
+                        type={secShowPwd ? 'text' : 'password'}
+                        value={secPassword}
+                        onChange={(e) => setSecPassword(e.target.value)}
+                        placeholder={
+                          secMode === 'encrypt'
+                            ? isTr
+                              ? 'PDF açılış parolası belirle…'
+                              : 'Enter open password…'
+                            : isTr
+                              ? 'Kilidi açmak için parolayı gir…'
+                              : 'Enter password to unlock…'
+                        }
+                        className="min-h-[44px] w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] pl-3.5 pr-11 text-sm font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setSecShowPwd((v) => !v)}
+                        aria-label={secShowPwd ? (isTr ? 'Gizle' : 'Hide') : isTr ? 'Göster' : 'Show'}
+                        className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--ink)]"
+                      >
+                        {secShowPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {secMode === 'encrypt' && (
                   <>
@@ -5212,7 +5343,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
 
                 <button
                   type="button"
-                  disabled={!pdfFile || !secPassword || busy}
+                  disabled={!pdfFile || (secMode !== 'sanitize' && !secPassword) || busy}
                   onClick={() => void handleRunPdfSecurity()}
                   className="morph-accent-btn flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/60 px-4 text-sm font-bold shadow-md disabled:opacity-45"
                 >
@@ -5220,6 +5351,8 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : secMode === 'encrypt' ? (
                     <Lock className="h-4 w-4" />
+                  ) : secMode === 'sanitize' ? (
+                    <Sparkles className="h-4 w-4" />
                   ) : (
                     <Unlock className="h-4 w-4" />
                   )}
@@ -5228,9 +5361,13 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                       ? isTr
                         ? 'PDF’yi Şifrele ve Kaydet'
                         : 'Encrypt & Save PDF'
-                      : isTr
-                        ? 'PDF Kilidini Aç ve Kaydet'
-                        : 'Unlock & Save PDF'}
+                      : secMode === 'sanitize'
+                        ? isTr
+                          ? 'PDF’yi Temizle ve Kaydet'
+                          : 'Sanitize & Save PDF'
+                        : isTr
+                          ? 'PDF Kilidini Aç ve Kaydet'
+                          : 'Unlock & Save PDF'}
                   </span>
                 </button>
               </div>
@@ -5262,21 +5399,11 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
             totalPages={directEditSession.totalPages}
             lang={lang}
             onClose={() => {
-              try {
-                directEditSession.pdfDoc.cleanup();
-              } catch {
-                // ignore
-              }
-              setDirectEditSession(null);
+              closeDirectEditSession();
             }}
             onSavedPdf={(blob: Blob, name: string) => {
               onExportBlobs([{blob, name}], isTr ? 'PDF Doğrudan Metin Düzenle' : 'Direct PDF Edit');
-              try {
-                directEditSession.pdfDoc.cleanup();
-              } catch {
-                // ignore
-              }
-              setDirectEditSession(null);
+              closeDirectEditSession();
             }}
           />
         </React.Suspense>

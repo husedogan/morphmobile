@@ -16,13 +16,18 @@ export interface TargetCompressResult {
 
 async function loadImageBitmapOrElement(blob: Blob): Promise<{img: HTMLImageElement; revoke: () => void}> {
   const url = URL.createObjectURL(blob);
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('Image decode failed'));
-    el.src = url;
-  });
-  return {img, revoke: () => URL.revokeObjectURL(url)};
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image decode failed'));
+      el.src = url;
+    });
+    return {img, revoke: () => URL.revokeObjectURL(url)};
+  } catch (err) {
+    URL.revokeObjectURL(url);
+    throw err;
+  }
 }
 
 async function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number): Promise<Blob> {
