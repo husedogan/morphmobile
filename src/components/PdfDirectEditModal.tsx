@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type {Lang} from '../data/i18n';
+import {useModalFocusTrap} from '../utils/focusTrap';
 import type {
   NormRect,
   PdfBlankPageInsert,
@@ -87,7 +88,37 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const pageSizeRef = useRef<{w: number; h: number}>({w: 595, h: 842});
+  const [stageWidthPx, setStageWidthPx] = useState(0);
+
+  useModalFocusTrap(dialogRef, true);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const sync = () => setStageWidthPx(el.getBoundingClientRect().width);
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [pageNumber]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (activeEdit) {
+          e.preventDefault();
+          setActiveEdit(null);
+        } else {
+          e.preventDefault();
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeEdit, onClose]);
 
   const renderPage = useCallback(async () => {
     const doc = pdfDoc as {getPage?: (n: number) => Promise<unknown>} | null;
@@ -102,7 +133,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       };
       const baseVp = page.getViewport({scale: 1});
       pageSizeRef.current = {w: baseVp.width, h: baseVp.height};
-      const targetScale = Math.min(2.0, Math.max(1.1, 900 / Math.max(1, baseVp.width)));
+      const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+      const targetWidth = Math.min(2000, Math.max(1100, 960 * dpr));
+      const targetScale = Math.min(3.0, Math.max(1.2, targetWidth / Math.max(1, baseVp.width)));
       const vp = page.getViewport({scale: targetScale});
       const canvas = canvasRef.current;
       canvas.width = Math.round(vp.width);
@@ -367,7 +400,14 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const pageStamps = stamps.filter((s) => s.pageNumber === pageNumber);
 
   return (
-    <div className="fixed inset-0 z-[80] flex flex-col bg-[var(--surface)] text-[var(--ink)]">
+    <div
+      ref={dialogRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={isTr ? 'Doğrudan PDF Düzenleyici' : 'Direct PDF Editor'}
+      className="fixed inset-0 z-[80] flex flex-col bg-[var(--surface)] text-[var(--ink)]"
+    >
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2.5 pt-[calc(var(--morph-safe-top,0px)+0.5rem)]">
         <div className="flex min-w-0 items-center gap-2">
@@ -411,8 +451,8 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         </div>
       </div>
 
-      {/* Mode Strip (361px-safe horizontal scroll) */}
-      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-b border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
+      {/* Mode Strip (wraps cleanly without right-edge clipping) */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
         {(
           [
             {id: 'edit_text', icon: Type, tr: 'Metin Düzenle', en: 'Edit Text'},
@@ -454,7 +494,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
             type="button"
             disabled={runningOcr}
             onClick={() => void handleRunOcr()}
-            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 text-[11px] font-bold text-[var(--accent)] whitespace-nowrap"
+            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 text-[11px] font-bold text-[var(--accent-text)] whitespace-nowrap"
           >
             {runningOcr ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanText className="h-3.5 w-3.5" />}
             <span>{isTr ? 'OCR ile Metin Bul' : 'Find Text via OCR'}</span>
@@ -541,7 +581,15 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
             onPointerDown={(e) => void handleStagePointerDown(e)}
             onPointerMove={handleStagePointerMove}
             onPointerUp={handleStagePointerUp}
-            className="relative w-full select-none overflow-hidden rounded-xl border border-[var(--line)] bg-white shadow-md"
+            onPointerCancel={() => {
+              setDragStart(null);
+              setDragNow(null);
+            }}
+            className={`relative w-full select-none overflow-hidden rounded-xl border border-[var(--line)] bg-white shadow-md ${
+              toolMode === 'shape' || toolMode === 'whiteout' || toolMode === 'new_box'
+                ? 'touch-none'
+                : 'touch-manipulation'
+            }`}
           >
             <canvas ref={canvasRef} className="block h-auto w-full" />
 
@@ -558,7 +606,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     className={`absolute rounded-sm border transition-colors ${
                       edited
                         ? 'border-[var(--accent)] bg-[var(--accent)]/15'
-                        : 'border-dashed border-sky-500/45 bg-sky-400/5 hover:border-sky-500 hover:bg-sky-400/15'
+                        : 'border-transparent bg-transparent hover:border-dashed hover:border-sky-500/70 hover:bg-sky-400/10 focus-visible:border-sky-500 focus-visible:bg-sky-400/12'
                     }`}
                     style={{
                       left: `${block.rect.x * 100}%`,
@@ -591,7 +639,12 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                   minHeight: `${ed.rect.h * 100}%`,
                   backgroundColor: ed.bgColor,
                   color: ed.textColor,
-                  fontSize: `${Math.max(9, ed.fontSize * 0.85)}px`,
+                  fontSize: `${Math.max(
+                    8,
+                    ed.fontSize *
+                      ((stageWidthPx > 0 ? stageWidthPx : pageSizeRef.current.w) /
+                        Math.max(1, pageSizeRef.current.w))
+                  ).toFixed(2)}px`,
                   fontWeight: ed.bold ? 700 : 400,
                 }}
               >

@@ -49,6 +49,7 @@ export interface VideoExtrasDrawerProps {
   durationSec?: number;
   onExportBlob?: (blob: Blob, name: string, mime: string) => void;
   onApplyMotionTrackToLayer?: (keyframes: MotionTrackKeyframe[]) => void;
+  targetLayerLabel?: string | null;
   onToast?: (msg: string) => void;
   onClose: () => void;
 }
@@ -63,6 +64,7 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
   durationSec = 30,
   onExportBlob,
   onApplyMotionTrackToLayer,
+  targetLayerLabel = null,
   onToast,
   onClose,
 }) => {
@@ -100,6 +102,9 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
   const [trackRoiSize, setTrackRoiSize] = useState(24);
   const [trackBusy, setTrackBusy] = useState(false);
   const [trackKeyframes, setTrackKeyframes] = useState<MotionTrackKeyframe[]>([]);
+  const [trackAnalyzedSec, setTrackAnalyzedSec] = useState<number>(0);
+  const [trackClipDurSec, setTrackClipDurSec] = useState<number>(0);
+  const [drawerNotice, setDrawerNotice] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -282,10 +287,18 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
           {searchRadiusPx: 22}
         );
         setTrackKeyframes(kfs);
+        setTrackAnalyzedSec(totalDur);
+        setTrackClipDurSec(video.duration || totalDur);
+        const capHint =
+          (video.duration || 0) > totalDur + 0.5
+            ? isTr
+              ? ` (ilk ${Math.round(totalDur)} sn / ${Math.round(video.duration)} sn)`
+              : ` (first ${Math.round(totalDur)}s / ${Math.round(video.duration)}s)`
+            : '';
         onToast?.(
           isTr
-            ? `${kfs.length} karede hareket takibi tamamlandı.`
-            : `Motion tracking completed across ${kfs.length} frames.`
+            ? `${kfs.length} karede hareket takibi tamamlandı${capHint}.`
+            : `Motion tracking completed across ${kfs.length} frames${capHint}.`
         );
       } finally {
         URL.revokeObjectURL(url);
@@ -648,16 +661,6 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
                       </div>
                     </div>
                   ))}
-                  {onApplyMotionTrackToLayer && (
-                    <button
-                      type="button"
-                      onClick={() => onApplyMotionTrackToLayer(trackKeyframes)}
-                      className="morph-accent-btn flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-bold"
-                    >
-                      <Crosshair className="h-3.5 w-3.5" />
-                      <span>{isTr ? 'Seçili Katmana Uygula' : 'Apply to Selected Layer'}</span>
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -750,18 +753,52 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
                       ? `${trackKeyframes.length} anahtar kare oluşturuldu`
                       : `${trackKeyframes.length} tracking keyframes generated`}
                   </p>
-                  <code className="block max-h-20 overflow-y-auto break-all font-mono text-[10px] text-[var(--muted)]">
-                    {buildTrackedOverlayFilter(trackKeyframes, videoWidth, videoHeight)}
-                  </code>
+                  {trackClipDurSec > trackAnalyzedSec + 0.5 && (
+                    <p className="text-[10.5px] text-[var(--warn-text)]">
+                      {isTr
+                        ? `İlk ${Math.round(trackAnalyzedSec)} sn analiz edildi (toplam klip: ${Math.round(trackClipDurSec)} sn).`
+                        : `Analyzed first ${Math.round(trackAnalyzedSec)}s (clip length: ${Math.round(trackClipDurSec)}s).`}
+                    </p>
+                  )}
                   {onApplyMotionTrackToLayer && (
-                    <button
-                      type="button"
-                      onClick={() => onApplyMotionTrackToLayer(trackKeyframes)}
-                      className="morph-accent-btn flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-bold"
-                    >
-                      <Crosshair className="h-3.5 w-3.5" />
-                      <span>{isTr ? 'Seçili Katmana Uygula' : 'Apply to Selected Layer'}</span>
-                    </button>
+                    <div className="space-y-1">
+                      <button
+                        type="button"
+                        disabled={!targetLayerLabel}
+                        onClick={() => {
+                          if (!targetLayerLabel) {
+                            setDrawerNotice(
+                              isTr
+                                ? 'Lütfen önce bir PiP video/görsel, metin veya şekil katmanı seçin.'
+                                : 'Please select a PiP video/image, text, or shape layer first.'
+                            );
+                            return;
+                          }
+                          setDrawerNotice(null);
+                          onApplyMotionTrackToLayer(trackKeyframes);
+                        }}
+                        className="morph-accent-btn flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-bold disabled:opacity-45"
+                      >
+                        <Crosshair className="h-3.5 w-3.5" />
+                        <span>
+                          {targetLayerLabel
+                            ? isTr
+                              ? `Uygula: ${targetLayerLabel}`
+                              : `Apply: ${targetLayerLabel}`
+                            : isTr
+                              ? 'Seçili Katmana Uygula'
+                              : 'Apply to Selected Layer'}
+                        </span>
+                      </button>
+                      {!targetLayerLabel && (
+                        <p role="status" aria-live="polite" className="text-[10.5px] text-[var(--warn-text)]">
+                          {drawerNotice ||
+                            (isTr
+                              ? 'Hedef yok: önce zaman çizelgesinden PiP, metin veya şekil katmanı seçin.'
+                              : 'No target: select a PiP, text, or shape layer on the timeline first.')}
+                        </p>
+                      )}
+                    </div>
                   )}
                   <button
                     type="button"

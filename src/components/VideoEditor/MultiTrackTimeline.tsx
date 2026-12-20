@@ -644,10 +644,19 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       latestSec = Math.round(Math.max(0, Math.min(clipDur, initOffsetSec + deltaSec)) * 100) / 100;
       onMoveKeyframe?.(clip.id, kfId, latestSec, false);
     };
-    const onUp = () => {
+    const cleanupKf = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+    const onCancel = () => {
+      cleanupKf();
+      if (moved) {
+        onMoveKeyframe?.(clip.id, kfId, initOffsetSec, false);
+      }
+    };
+    const onUp = () => {
+      cleanupKf();
       if (moved) {
         onMoveKeyframe?.(clip.id, kfId, latestSec, true);
       } else {
@@ -657,7 +666,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointercancel', onCancel);
   };
   const startShapeClipDrag = (e: React.PointerEvent, shape: TimelineShapeClip) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -677,10 +686,19 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       latestStart = Math.max(0, Math.round((initStart + deltaSec) * 100) / 100);
       onMoveShapeClip?.(shape.id, latestStart, false);
     };
-    const onUp = () => {
+    const cleanupShape = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+    const onCancel = () => {
+      cleanupShape();
+      if (moved) {
+        onMoveShapeClip?.(shape.id, initStart, false);
+      }
+    };
+    const onUp = () => {
+      cleanupShape();
       if (moved) {
         onMoveShapeClip?.(shape.id, latestStart, true);
       } else {
@@ -689,7 +707,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointercancel', onCancel);
   };
   const activeAudioLayoutMode: ExpTimelineAudioLayoutMode = expTimelineAudioLayoutEnabled
     ? normalizeExpTimelineAudioLayoutMode(expTimelineAudioLayoutMode)
@@ -1756,17 +1774,26 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
       latestDur = Math.round(Math.min(maxAllowed, Math.max(0.15, rawNext)) * 20) / 20;
       onResizeClipAnimDuration?.(clip.id, kind, latestDur, false);
     };
-    const onUp = () => {
+    const cleanupAnim = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+    const onCancel = () => {
+      cleanupAnim();
+      if (moved) {
+        onResizeClipAnimDuration?.(clip.id, kind, initDur, false);
+      }
+    };
+    const onUp = () => {
+      cleanupAnim();
       if (moved) {
         onResizeClipAnimDuration?.(clip.id, kind, latestDur, true);
       }
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointercancel', onCancel);
   };
 
   const activeFxLabel = [
@@ -4556,7 +4583,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
               const cleanup = () => {
                 window.removeEventListener('pointermove', onMove);
                 window.removeEventListener('pointerup', onUp);
-                window.removeEventListener('pointercancel', onUp);
+                window.removeEventListener('pointercancel', onCancel);
                 window.removeEventListener('touchmove', onTouchMoveBlock);
                 if (scrollEl && prevScrollOverflow !== null) {
                   scrollEl.style.overflow = prevScrollOverflow;
@@ -4570,6 +4597,10 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                   fxDragCleanupRef.current = null;
                 }
               };
+              const onCancel = (ev: PointerEvent) => {
+                if (ev.pointerId !== pointerId) return;
+                cleanup();
+              };
               const onUp = (ev: PointerEvent) => {
                 if (ev.pointerId !== pointerId) return;
                 cleanup();
@@ -4578,7 +4609,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
               fxDragCleanupRef.current = cleanup;
               window.addEventListener('pointermove', onMove, {passive: false});
               window.addEventListener('pointerup', onUp);
-              window.addEventListener('pointercancel', onUp);
+              window.addEventListener('pointercancel', onCancel);
             };
 
             return (

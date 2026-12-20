@@ -122,6 +122,7 @@ import {
   WatermarkSettings,
   audioClipTimelineDuration,
   buildPipKeyframesFromTrack,
+  shiftMotionKeyframes,
   autoCutSilenceIntervals,
   clipTimelineDuration,
   clipTimelineEnd,
@@ -6114,7 +6115,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             }
             const nx = Math.max(0, Math.min(1 - init.w, init.x + dx));
             const ny = Math.max(0, Math.min(1 - init.h, init.y + dy));
-            return {...s, x: Number(nx.toFixed(4)), y: Number(ny.toFixed(4))};
+            const actualDx = nx - init.x;
+            const actualDy = ny - init.y;
+            return {
+              ...s,
+              x: Number(nx.toFixed(4)),
+              y: Number(ny.toFixed(4)),
+              ...(init.motionKeyframes
+                ? {motionKeyframes: shiftMotionKeyframes(init.motionKeyframes, actualDx, actualDy)}
+                : {}),
+            };
           }),
         };
         projectRef.current = updated;
@@ -15948,12 +15958,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       onSelectClip={(id) => {
         setSelectedFxClipId(null);
         setReplacingFxClipId(null);
+        setSelectedShapeId(null);
         setSelectedClipId(id);
         setSelectedLayerType('video');
       }}
       onSelectTextClip={(id, openInspector = false) => {
         setSelectedFxClipId(null);
         setReplacingFxClipId(null);
+        setSelectedShapeId(null);
         setSelectedTextId(id);
         setSelectedLayerType('text');
         if (openInspector) {
@@ -15964,12 +15976,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       onSelectAudioClip={(id) => {
         setSelectedFxClipId(null);
         setReplacingFxClipId(null);
+        setSelectedShapeId(null);
         setSelectedAudioId(id);
         setSelectedLayerType('audio');
       }}
       onSelectWatermark={() => {
         setSelectedFxClipId(null);
         setReplacingFxClipId(null);
+        setSelectedShapeId(null);
         setSelectedLayerType('watermark');
       }}
       onOpenItemPopup={(type, id) => {
@@ -17294,13 +17308,31 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             videoWidth={targetDimensions.w}
             videoHeight={targetDimensions.h}
             durationSec={totalTimelineDur}
+            targetLayerLabel={(() => {
+              if (selectedLayerType === 'text' && selectedTextId) {
+                const tClip = project.textClips.find((t) => t.id === selectedTextId);
+                return tClip ? (lang === 'tr' ? `Metin: ${tClip.text.slice(0, 16)}` : `Text: ${tClip.text.slice(0, 16)}`) : null;
+              }
+              if (selectedShapeId) {
+                const sClip = (project.shapeClips ?? []).find((s) => s.id === selectedShapeId);
+                return sClip ? (lang === 'tr' ? `Şekil: ${sClip.label}` : `Shape: ${sClip.label}`) : null;
+              }
+              const pip = project.videoClips.find(
+                (c) => c.id === selectedClipId && isClipPipOverlay(c)
+              );
+              if (pip) {
+                const pipLabel = pip.label ? pip.label.slice(0, 16) : pip.id.slice(0, 12);
+                return lang === 'tr' ? `PiP: ${pipLabel}` : `PiP: ${pipLabel}`;
+              }
+              return null;
+            })()}
             onToast={notifyStatus}
             onApplyMotionTrackToLayer={(trackKfs) => {
               if (!trackKfs || trackKfs.length === 0) return;
               const normalizedPoints = trackKfs.map((pt) => ({
                 timeOffsetSec: Number(Math.max(0, pt.timeSec - trackKfs[0].timeSec).toFixed(3)),
-                x: Math.max(0, Math.min(1, pt.x)),
-                y: Math.max(0, Math.min(1, pt.y)),
+                x: Math.max(0, Math.min(1, pt.x + (typeof pt.w === 'number' ? pt.w / 2 : 0))),
+                y: Math.max(0, Math.min(1, pt.y + (typeof pt.h === 'number' ? pt.h / 2 : 0))),
               }));
               if (selectedLayerType === 'text' && selectedTextId) {
                 commitProject((prev) => ({
@@ -17343,7 +17375,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 const dur = clipTimelineDuration(targetPip);
                 const baseZoom = targetPip.keyframes?.[0]?.zoom ?? 1;
                 const baseOpacity = targetPip.keyframes?.[0]?.opacity ?? 100;
-                const pipKfs = buildPipKeyframesFromTrack(trackKfs, dur, baseZoom, baseOpacity);
+                const pipKfs = buildPipKeyframesFromTrack(
+                  trackKfs,
+                  dur,
+                  baseZoom,
+                  baseOpacity,
+                  targetPip.keyframes
+                );
                 commitProject((prev) => ({
                   ...prev,
                   videoClips: prev.videoClips.map((c) =>

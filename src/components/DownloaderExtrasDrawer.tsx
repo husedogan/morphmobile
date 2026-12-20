@@ -30,6 +30,7 @@ import {
   subscribeDownloadQueue,
 } from '../engine/downloadQueueStore';
 import {loadNativeVaultSecret, saveNativeVaultSecret} from '../engine/morphEnginesBridge';
+import {isNativeApp} from '../engine/nativeBridge';
 import {PartialDownloadEntry} from '../engine/morphEnginesBridge';
 import {ResumeValidationResult, validateResumeTarget} from '../engine/resumeValidator';
 import {
@@ -134,7 +135,20 @@ export const DownloaderExtrasDrawer: React.FC<DownloaderExtrasDrawerProps> = ({
         await clearCookieVaultStorage(LEGACY_COOKIE_STORAGE_KEY);
       } else {
         const savedNative = await saveNativeVaultSecret(LEGACY_COOKIE_STORAGE_KEY, serialized);
-        if (!savedNative && typeof localStorage !== 'undefined') {
+        if (isNativeApp()) {
+          if (!savedNative) {
+            onToast?.(
+              isTr
+                ? 'Güvenli çerez kasasına yazılamadı (düz metin saklanmadı).'
+                : 'Could not write to secure cookie vault (plaintext fallback disabled).'
+            );
+            return;
+          }
+          // Remove any legacy plaintext copy once securely stored in AndroidKeyStore
+          if (typeof localStorage !== 'undefined') {
+            localStorage.removeItem(LEGACY_COOKIE_STORAGE_KEY);
+          }
+        } else if (typeof localStorage !== 'undefined') {
           localStorage.setItem(LEGACY_COOKIE_STORAGE_KEY, serialized);
         }
       }

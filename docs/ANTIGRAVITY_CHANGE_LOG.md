@@ -81,3 +81,33 @@
 5. **Testler & Sürüm Senkronu:**
    - `tests/beta3-native-and-tracking.test.mjs` eklendi.
    - `package.json`, `package-lock.json`, `src/engine/githubUpdater.ts`, `src/engine/mediaUrlResolver.ts`, `src/engine/videoTimelineEngine.ts`, `README.md`, `README.tr.md`, `CHANGELOG.md` ve `tests/unified-wave1-and-integrity.test.mjs` `1.4.9-beta.3` sürümüne senkronize edildi.
+
+---
+
+## 5. Round 8.1 / 8.2 Düzeltmeleri + PDF Düzenleyici İyileştirmeleri (`v1.4.9-beta.3` devamı)
+
+**Tarih:** 2026-12-20  
+**Kapsam:** OpenCode Round 8.1 + Codex Round 8.2 bulguları (F-42, F-44..F-56) ve PDF düzenleyici iyileştirmeleri (kullanıcı talebi: 1-2-3-4).
+
+### Uygulanan Düzeltmeler
+1. **F-49 (`README.md`, `README.tr.md`, `scripts/check-version.mjs`):** Sürüm rozetleri `Morph-1.4.9--beta.3` olarak güncellendi; `check-version.mjs` artık rozet kalıbını zorunlu denetliyor.
+2. **F-42 & F-50 (`SystemGuideFaqPanel.tsx`):** `useModalFocusTrap(dialogRef, open)` bağlandı; `queryCollapsedIds` ile arama doluyken de SSS satırları açılıp kapanabiliyor.
+3. **F-52 (`GlobalSearchOverlay.tsx`):** `combobox` / `listbox` / `option` / `aria-activedescendant` / `aria-selected` semantiği eklendi.
+4. **F-48 (`MorphTabBar.tsx`):** Opsiyonel `idPrefix` + `aria-controls` + roving `tabIndex` + `ArrowLeft`/`ArrowRight`/`Home`/`End` klavye gezinmesi eklendi.
+5. **F-54 (`DownloaderExtrasDrawer.tsx`):** Android (`isNativeApp()`) üzerinde düz metin `localStorage` fallback kapatıldı; başarılı native kayıt sonrası eski düz metin anahtarı siliniyor.
+6. **F-44, F-45, F-46, F-47, F-53, F-55, F-56 (`videoTimelineEngine.ts`, `PreviewMonitor.tsx`, `VideoExtrasDrawer.tsx`, `VideoEditor.tsx`):**
+   - Bayat `selectedShapeId` dört seçim işleyicisinde temizlendi.
+   - `buildPipKeyframesFromTrack` ROI sol-üstü → merkez dönüşümü yapıyor ve mevcut `rotation` kanalını koruyor.
+   - `PreviewMonitor` PiP konumlandırması `translate(%)` yerine sahne yüzdesi (`rect.x * 100 + pipKf.posX`) olarak düzeltildi (2.94× ölçek farkı giderildi).
+   - Takipli şekil sürüklemesinde `shiftMotionKeyframes` ile tüm keyframe'ler kaydırılıyor.
+   - `VideoExtrasDrawer`: Çoklu Kamera sekmesindeki sessiz no-op "Uygula" butonu kaldırıldı; `Takip` sekmesine `Hedef: <katman>`, kalıcı `aria-live` uyarısı ve `"İlk 20 sn analiz edildi"` göstergesi eklendi.
+7. **F-51 (`MultiTrackTimeline.tsx`):** Anahtar kare, şekil klibi, klip animasyon kenarı ve FX sürükleme kollarında `pointercancel` artık commit yapmak yerine iptal edip eski değere döndürüyor.
+8. **PDF Düzenleyici (`PdfDirectEditModal.tsx`, `PdfAdvancedToolsPanel.tsx`):**
+   - Yüksek DPR (`devicePixelRatio`, `targetWidth` up to 2000px) keskin render.
+   - Gerçek `ResizeObserver` sahne genişliğine göre doğru yazı punto ölçeklemesi.
+   - Şekil/daksil/metin kutusu çiziminde `touch-none` + `pointercancel` koruması.
+   - Mod şeridinde `flex-wrap` (sağ kenardan kesilme yok), sade hover-tabanlı metin kutusu çerçeveleri, `text-[var(--accent-text)]` kontrastı.
+   - Her iki modala `useModalFocusTrap` + `Escape` kapatma; `"Bates"` sekme adı Türkçe'de sade `"Numara"` yapıldı (`idPrefix="pdf-adv"`).
+
+### Açık Kalan (Büyük / Sonraki Tur)
+- **F-43 (Metin/şekil `motionKeyframes` FFmpeg export paritesi):** FFmpeg `overlay` ifade hattının genişletilmesi bir sonraki tur (`Round 9`) kapsamına bırakıldı.

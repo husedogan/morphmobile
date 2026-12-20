@@ -228,6 +228,10 @@ export const GlobalSearchOverlay: React.FC<GlobalSearchOverlayProps> = ({
             <input
               ref={inputRef}
               type="text"
+              role="combobox"
+              aria-expanded={open}
+              aria-controls="qs-listbox"
+              aria-activedescendant={hits[activeIdx] ? `qs-opt-${activeIdx}` : undefined}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={isTr ? 'Araç, kitaplık dosyası veya ayar ara...' : 'Search tools, library files, or settings...'}
@@ -268,7 +272,12 @@ export const GlobalSearchOverlay: React.FC<GlobalSearchOverlayProps> = ({
           ))}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-2 space-y-1">
+        <div
+          id="qs-listbox"
+          role="listbox"
+          aria-label={isTr ? 'Arama sonuçları' : 'Search results'}
+          className="min-h-0 flex-1 overflow-y-auto p-2 space-y-1"
+        >
           {hits.length === 0 ? (
             <p className="py-8 text-center text-xs text-[var(--muted)]">
               {isTr ? 'Eşleşen sonuç bulunamadı.' : 'No matching results found.'}
@@ -277,6 +286,9 @@ export const GlobalSearchOverlay: React.FC<GlobalSearchOverlayProps> = ({
             hits.map((hit, idx) => (
               <button
                 key={`${hit.kind}-${hit.id}`}
+                id={`qs-opt-${idx}`}
+                role="option"
+                aria-selected={idx === activeIdx}
                 ref={(el) => {
                   itemRefs.current[idx] = el;
                 }}

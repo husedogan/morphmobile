@@ -33,13 +33,17 @@ const checks = [
   },
   {
     file: 'README.md',
-    ok: read('README.md').includes(version),
-    hint: `version ${version} badge/notes`,
+    ok:
+      read('README.md').includes(version) &&
+      read('README.md').includes(`badge/Morph-${version.replace('-', '--')}`),
+    hint: `version ${version} badge/Morph-${version.replace('-', '--')}`,
   },
   {
     file: 'README.tr.md',
-    ok: read('README.tr.md').includes(version),
-    hint: `version ${version} badge/notes`,
+    ok:
+      read('README.tr.md').includes(version) &&
+      read('README.tr.md').includes(`badge/Morph-${version.replace('-', '--')}`),
+    hint: `version ${version} badge/Morph-${version.replace('-', '--')}`,
   },
   {
     file: 'CHANGELOG.md',

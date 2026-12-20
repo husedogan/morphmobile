@@ -3227,9 +3227,6 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
   const pipMaskStyle = buildCssMaskStyle(pipClip.mask);
   const pipTransformParts: string[] = [];
   if (pipKf.hasKeyframes) {
-    if (Math.abs(pipKf.posX) > 0.1 || Math.abs(pipKf.posY) > 0.1) {
-      pipTransformParts.push(`translate(${pipKf.posX.toFixed(1)}%, ${pipKf.posY.toFixed(1)}%)`);
-    }
     if (Math.abs(pipKf.rotation) > 0.1) {
       pipTransformParts.push(`rotate(${pipKf.rotation.toFixed(1)}deg)`);
     }
@@ -3288,8 +3285,8 @@ const PipLayerVideo: React.FC<PipLayerVideoProps> = ({
     <div
       onPointerDown={(e) => onStartPipDrag(e, pipClip.id)}
       style={{
-        left: `${rect.x * 100}%`,
-        top: `${rect.y * 100}%`,
+        left: `${rect.x * 100 + (pipKf.hasKeyframes ? pipKf.posX : 0)}%`,
+        top: `${rect.y * 100 + (pipKf.hasKeyframes ? pipKf.posY : 0)}%`,
         width: `${rect.w * 100}%`,
         height: `${rect.h * 100}%`,
         opacity: Math.max(0, (pipBaseOpacity / 100) * visualFadeMult * pipAnim.opacityMultiplier),

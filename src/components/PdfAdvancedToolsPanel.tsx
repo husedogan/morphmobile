@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {MorphTabBar} from './MorphTabBar';
 import {
   BookOpen,
@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
+import {useModalFocusTrap} from '../utils/focusTrap';
 import type {Pkcs12CertSummary} from '../engine/pdfDigitalSign';
 import type {PdfMetadataInfo, PdfPageDiffSummary} from '../engine/pdfPostProcess';
 
@@ -43,6 +44,21 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
   const isTr = lang === 'tr';
   const [tab, setTab] = useState<AdvTab>('bates');
   const [busy, setBusy] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalFocusTrap(dialogRef, open);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   // Bates & Header/Footer (PDF-04)
   const [batesPrefix, setBatesPrefix] = useState('DOC-');
@@ -344,7 +360,7 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
   };
 
   const TABS: Array<{id: AdvTab; icon: React.ComponentType<{className?: string}>; tr: string; en: string}> = [
-    {id: 'bates', icon: Hash, tr: 'Bates', en: 'Bates'},
+    {id: 'bates', icon: Hash, tr: 'Numara', en: 'Number'},
     {id: 'crop', icon: Crop, tr: 'Kırp', en: 'Crop'},
     {id: 'meta', icon: Tag, tr: 'Üstveri', en: 'Meta'},
     {id: 'attach', icon: Paperclip, tr: 'Ekler', en: 'Files'},
@@ -361,6 +377,8 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl sm:rounded-3xl"
       >
@@ -384,6 +402,7 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
         <div className="border-b border-[var(--line)] px-3 py-2">
           <MorphTabBar<AdvTab>
             ariaLabel={isTr ? 'Gelişmiş PDF araç sekmeleri' : 'Advanced PDF tool tabs'}
+            idPrefix="pdf-adv"
             activeId={tab}
             onChange={(id) => setTab(id)}
             dense

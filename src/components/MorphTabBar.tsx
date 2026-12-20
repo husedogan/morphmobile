@@ -29,6 +29,7 @@ interface MorphTabBarProps<T extends string = string> {
   fullWidthOnDesktop?: boolean;
   dense?: boolean;
   customTheme?: MorphTabCustomTheme;
+  idPrefix?: string;
 }
 
 let globalTabTransitionMode: ExpTabTransitionPref = 'instant';
@@ -110,6 +111,7 @@ export function MorphTabBar<T extends string = string>({
   fullWidthOnDesktop = false,
   dense = false,
   customTheme,
+  idPrefix,
 }: MorphTabBarProps<T>) {
   const effectiveTransitionMode = transitionMode ?? globalTabTransitionMode;
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -182,7 +184,7 @@ export function MorphTabBar<T extends string = string>({
             : 'w-full sm:w-auto'
       } ${className}`}
     >
-      {items.map((item) => {
+      {items.map((item, idx) => {
         const active = activeId === item.id;
         const Icon = item.Icon;
         const badgePresent =
@@ -225,13 +227,29 @@ export function MorphTabBar<T extends string = string>({
             ref={(el) => {
               btnRefs.current[item.id] = el;
             }}
+            id={idPrefix ? `${idPrefix}-tab-${item.id}` : undefined}
             type="button"
             role="tab"
             aria-selected={active}
+            aria-controls={idPrefix ? `${idPrefix}-panel` : undefined}
+            tabIndex={active ? 0 : -1}
             aria-label={item.label}
             title={item.label}
             data-active={active ? 'true' : 'false'}
             onClick={() => onChange(item.id)}
+            onKeyDown={(e) => {
+              let nextIdx = -1;
+              if (e.key === 'ArrowRight') nextIdx = (idx + 1) % items.length;
+              else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + items.length) % items.length;
+              else if (e.key === 'Home') nextIdx = 0;
+              else if (e.key === 'End') nextIdx = items.length - 1;
+              if (nextIdx >= 0) {
+                e.preventDefault();
+                const nextItem = items[nextIdx];
+                onChange(nextItem.id);
+                btnRefs.current[nextItem.id]?.focus();
+              }
+            }}
             style={{
               transition: timing.buttonTransition,
               ...(customTheme

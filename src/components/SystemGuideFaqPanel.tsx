@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {MorphTabBar, MorphTabItem} from './MorphTabBar';
+import {useModalFocusTrap} from '../utils/focusTrap';
 
 export interface SystemGuideFaqPanelProps {
   lang: Lang;
@@ -192,6 +193,14 @@ export const SystemGuideFaqPanel: React.FC<SystemGuideFaqPanelProps> = ({lang}) 
   const [tab, setTab] = useState<GuideTab>('features');
   const [query, setQuery] = useState('');
   const [openFaqId, setOpenFaqId] = useState<string | null>(FAQ_ROWS[0].id);
+  const [queryCollapsedIds, setQueryCollapsedIds] = useState<string[]>([]);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalFocusTrap(dialogRef, open);
+
+  useEffect(() => {
+    setQueryCollapsedIds([]);
+  }, [query]);
 
   useEffect(() => {
     if (!open) return;
@@ -259,6 +268,8 @@ export const SystemGuideFaqPanel: React.FC<SystemGuideFaqPanelProps> = ({lang}) 
           className="fixed inset-0 z-[92] flex items-end justify-center bg-black/65 backdrop-blur-xs sm:items-center sm:p-4"
         >
           <div
+            ref={dialogRef}
+            tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
             className="flex max-h-[84dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl sm:rounded-3xl"
           >
@@ -366,12 +377,26 @@ export const SystemGuideFaqPanel: React.FC<SystemGuideFaqPanelProps> = ({lang}) 
                   ) : (
                     <div className="divide-y divide-[var(--line)]">
                       {filteredFaqs.map((row) => {
-                        const expanded = openFaqId === row.id || Boolean(query.trim());
+                        const queryActive = Boolean(query.trim());
+                        const expanded = queryActive
+                          ? !queryCollapsedIds.includes(row.id)
+                          : openFaqId === row.id;
                         return (
                           <div key={row.id} className="py-2.5 first:pt-1 last:pb-1">
                             <button
                               type="button"
-                              onClick={() => setOpenFaqId(expanded ? null : row.id)}
+                              aria-expanded={expanded}
+                              onClick={() => {
+                                if (queryActive) {
+                                  setQueryCollapsedIds((prev) =>
+                                    prev.includes(row.id)
+                                      ? prev.filter((id) => id !== row.id)
+                                      : [...prev, row.id]
+                                  );
+                                } else {
+                                  setOpenFaqId(expanded ? null : row.id);
+                                }
+                              }}
                               className="flex w-full items-center justify-between gap-2 text-left"
                             >
                               <span className="text-[12.5px] font-bold leading-snug text-[var(--ink)]">
