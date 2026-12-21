@@ -1,5 +1,18 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.8] - Pre-release
+
+### Fixed
+- **Link Downloader Real Step Order (`Hazırlık → Aktarım → Analiz → Birleştir / Sonlandır`):**
+  - Restored the authentic post-transfer `Analiz` stage order in `JobOverlay.tsx` and aligned `PHASE_ORDER` (`resolving → downloading → analyzing → merging → finalizing`) in `linkDownloader.ts` so `Analiz` reflects real pre-mux track/timestamp analysis (`MP4 izleri analiz ediliyor…` / `Zaman damgaları analiz ediliyor…`) instead of flashing briefly at startup.
+  - Startup/probe lines (`başlatılıyor`, `hazırlanıyor`, `çözümleniyor`, 0% init events) now remain in `Hazırlık` (`resolving`) until real transfer bytes start, eliminating premature `Aktarım` stalls and backward step bounces.
+  - Preserved all `%99` finalization & hang fixes (HLS 2s checkpoint release wait, `yt-dlp` companion audio/mux callbacks, DASH 99% verification).
+- **Auto Engine Selection & Honest Video Quality Choices (`LinkDownloaderPro.tsx`, `linkMetadata.ts`):**
+  - Automatically switches `downloadEngine` to the recommended engine for each new valid URL while respecting manual per-URL engine pins.
+  - Prevents fake `4K / 2K / 1080p60` options on lower-resolution videos: probed `videoFormats` are strictly sorted descending and deduplicated, unprobed fallback uses honest `En İyi (Mevcut)` (`best`) + `1080p–360p`, and `resolveBestFitVideoQuality` automatically caps to the highest real resolution.
+- **Background Download Queue Polish (`DownloadQueuePanel.tsx`, `downloadQueueStore.ts`):**
+  - Disabled "Start Queue" when only failed (`error`) items are selected, and included selected failed items in the aggregate percentage denominator (`computeQueueSummary`).
+
 ## [1.4.9-beta.7] - Pre-release
 
 ### Fixed

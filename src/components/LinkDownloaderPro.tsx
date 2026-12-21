@@ -2756,46 +2756,65 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               ) : qualitySheetEnabled ? (
                 <button
                   type="button"
+                  disabled={format === 'video' && metaLoading && !(meta?.videoFormats && meta.videoFormats.length > 0)}
                   onClick={() => setQualitySheetOpen(true)}
-                  className="mt-2.5 flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2 text-left transition-colors hover:border-[var(--accent)]/60 active:scale-[0.99]"
+                  className="mt-2.5 flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2 text-left transition-colors hover:border-[var(--accent)]/60 active:scale-[0.99] disabled:opacity-80"
                 >
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-[var(--muted)]">
-                      {hasExactSize
-                        ? isTr
-                          ? 'Dosya boyutu (sunucu)'
-                          : 'File size (server)'
-                        : hasDurationEstimate
-                          ? isTr
-                            ? 'Kalite ve tahmini boyut'
-                            : 'Quality & estimated size'
-                          : metaLoading
+                  {format === 'video' && metaLoading && !(meta?.videoFormats && meta.videoFormats.length > 0) ? (
+                    <>
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-[var(--muted)]">
+                          {isTr ? 'Kalite seçenekleri' : 'Quality options'}
+                        </p>
+                        <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
+                          {isTr ? 'Kaliteler taranıyor…' : 'Scanning qualities…'}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-text)]" />
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-[var(--muted)]">
+                          {hasExactSize
                             ? isTr
-                              ? 'Kalite seçimi (süre bekleniyor)'
-                              : 'Quality (checking duration…)'
-                            : isTr
-                              ? 'Kalite seçimi'
-                              : 'Quality selection'}
-                    </p>
-                    <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
-                      {selectedQualityInfo.label}
-                      <span className="ml-1.5 font-normal text-[var(--muted)]">
-                        · {selectedQualityInfo.codec}
-                      </span>
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <span className="font-mono-num text-xs font-bold text-[var(--accent-text)]">
-                      {hasExactSize && meta?.directBytes
-                        ? formatBytes(meta.directBytes)
-                        : hasDurationEstimate && estimatedBytes > 0
-                          ? `~${formatBytes(estimatedBytes)}`
-                          : isTr
-                            ? 'Boyut belirsiz'
-                            : 'Size unknown'}
-                    </span>
-                    <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
-                  </div>
+                              ? 'Dosya boyutu (sunucu)'
+                              : 'File size (server)'
+                            : hasDurationEstimate
+                              ? isTr
+                                ? 'Kalite ve tahmini boyut'
+                                : 'Quality & estimated size'
+                              : metaLoading
+                                ? isTr
+                                  ? 'Kalite seçimi (süre bekleniyor)'
+                                  : 'Quality (checking duration…)'
+                                : isTr
+                                  ? 'Kalite seçimi'
+                                  : 'Quality selection'}
+                        </p>
+                        <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
+                          {selectedQualityInfo.label}
+                          <span className="ml-1.5 font-normal text-[var(--muted)]">
+                            · {selectedQualityInfo.codec}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="font-mono-num text-xs font-bold text-[var(--accent-text)]">
+                          {hasExactSize && meta?.directBytes
+                            ? formatBytes(meta.directBytes)
+                            : hasDurationEstimate && estimatedBytes > 0
+                              ? `~${formatBytes(estimatedBytes)}`
+                              : isTr
+                                ? 'Boyut belirsiz'
+                                : 'Size unknown'}
+                        </span>
+                        <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
+                      </div>
+                    </>
+                  )}
                 </button>
               ) : (
                 <div className="mt-2.5 grid grid-cols-2 gap-1.5">
@@ -2848,9 +2867,13 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                         ? isTr
                           ? 'İndir · Kaynak Kalite'
                           : 'Download · Source'
-                        : isTr
-                          ? `İndir · ${selectedQualityInfo.shortLabel}`
-                          : `Download · ${selectedQualityInfo.shortLabel}`}
+                        : format === 'video' && metaLoading && !(meta?.videoFormats && meta.videoFormats.length > 0)
+                          ? isTr
+                            ? 'İndir'
+                            : 'Download'
+                          : isTr
+                            ? `İndir · ${selectedQualityInfo.shortLabel}`
+                            : `Download · ${selectedQualityInfo.shortLabel}`}
                 </span>
               </button>
 

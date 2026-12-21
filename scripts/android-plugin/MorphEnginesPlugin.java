@@ -3617,7 +3617,7 @@ public class MorphEnginesPlugin extends Plugin {
                             ? Math.min(0.95f, Math.max(0.05f, (float) t / (float) durationUs))
                             : Math.min(0.9f, 0.1f + (count / 25000f) * 0.8f);
                         int scanPct = Math.min(99, Math.max(1, Math.round(scanFrac * 100f)));
-                        progressCb.onProgress(scanFrac, "MP4 zaman damgaları birleştiriliyor (%" + scanPct + ")…");
+                        progressCb.onProgress(scanFrac, "Zaman damgaları analiz ediliyor (%" + scanPct + ")…");
                     }
                 }
                 if (!ex.advance()) break;
@@ -4119,7 +4119,7 @@ public class MorphEnginesPlugin extends Plugin {
             } catch (Exception ignored) {}
 
             if (useLegacyDtsCtts) {
-                if (progressCb != null) progressCb.onProgress(0.02f, containerLabel + " birleştirme hazırlanıyor (%2)…");
+                if (progressCb != null) progressCb.onProgress(0.02f, containerLabel + " izleri analiz ediliyor (%2)…");
                 long[] rawVideoTimes = scanTrackSampleTimes(
                     videoFile,
                     srcVideoTrack,

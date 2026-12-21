@@ -31,7 +31,7 @@ test('Link Downloader phase priority: merging/finalizing beat analyzing and neve
   const dl = readRepo('src/engine/linkDownloader.ts');
   const finIdx = dl.indexOf('finaliz|ctts');
   const mergeIdx = dl.indexOf('uyarlanıp birleştir|mux|remux|merge');
-  const analyzeIdx = dl.indexOf('zaman damga|analiz|inspect|probe|scan');
+  const analyzeIdx = dl.indexOf('zaman damga|izleri analiz|analiz|inspect|probe|scan');
   assert.ok(finIdx > 0 && mergeIdx > finIdx && analyzeIdx > mergeIdx, 'finalizing > merging > analyzing order required');
   assert.match(dl, /lastHlsPhase = phase;/);
   assert.match(dl, /lastMuxPhase = phase;/);
@@ -46,27 +46,34 @@ test('Link Downloader phase priority: merging/finalizing beat analyzing and neve
   assert.match(jobOverlay, /dosya doğrulanıyor/);
   assert.match(
     jobOverlay,
-    /\['prep',\s*'analyze',\s*'transfer',\s*'merge'\]/,
-    'JobOverlay download pipeline order must be Prep -> Analyze -> Transfer -> Merge'
+    /\['prep',\s*'transfer',\s*'analyze',\s*'merge'\]/,
+    'JobOverlay download pipeline order must be Prep -> Transfer -> Analyze -> Merge'
   );
 });
 
-test('Behavioral: inferPhaseFromLine and preventBackwardPhase prevent 83% lock and 99% DASH bounce', () => {
+test('Behavioral: inferPhaseFromLine and preventBackwardPhase enforce Prep -> Transfer -> Analyze -> Merge -> Finalize', () => {
+  assert.equal(inferPhaseFromLine('yt-dlp başlatılıyor…', 'resolving'), 'resolving');
+  assert.equal(inferPhaseFromLine('NewPipe akışı hazırlanıyor…', 'resolving'), 'resolving');
   assert.equal(inferPhaseFromLine('Ses dosyası kontrol ediliyor…', 'downloading'), 'downloading');
+  assert.equal(inferPhaseFromLine('MP4 izleri analiz ediliyor (%2)…', 'downloading'), 'analyzing');
+  assert.equal(inferPhaseFromLine('Zaman damgaları analiz ediliyor (%42)…', 'downloading'), 'analyzing');
   assert.equal(inferPhaseFromLine('MP4 video ve ses birleştiriliyor…', 'downloading'), 'merging');
-  assert.equal(inferPhaseFromLine('MP4 zaman damgaları birleştiriliyor (%42)…', 'downloading'), 'merging');
-  assert.equal(inferPhaseFromLine('MP4 birleştirme hazırlanıyor (%2)…', 'downloading'), 'merging');
   assert.equal(inferPhaseFromLine('Dosya doğrulanıyor…', 'downloading'), 'finalizing');
   assert.equal(inferPhaseFromLine('Kaydediliyor…', 'downloading'), 'finalizing');
 
-  // Cannot bounce backwards from analyzing/merging/finalizing to earlier phases
+  // Cannot bounce backwards from downloading/analyzing/merging/finalizing to earlier phases
+  assert.equal(preventBackwardPhase('downloading', 'resolving'), 'downloading');
   assert.equal(preventBackwardPhase('analyzing', 'resolving'), 'analyzing');
+  assert.equal(preventBackwardPhase('analyzing', 'downloading'), 'analyzing');
   assert.equal(preventBackwardPhase('merging', 'downloading'), 'merging');
   assert.equal(preventBackwardPhase('merging', 'analyzing'), 'merging');
   assert.equal(preventBackwardPhase('finalizing', 'downloading'), 'finalizing');
   assert.equal(preventBackwardPhase('finalizing', 'merging'), 'finalizing');
 
   // Forward transitions and intentional wait exceptions remain allowed
+  assert.equal(preventBackwardPhase('resolving', 'downloading'), 'downloading');
+  assert.equal(preventBackwardPhase('downloading', 'analyzing'), 'analyzing');
+  assert.equal(preventBackwardPhase('analyzing', 'merging'), 'merging');
   assert.equal(preventBackwardPhase('downloading', 'merging'), 'merging');
   assert.equal(preventBackwardPhase('merging', 'finalizing'), 'finalizing');
   assert.equal(preventBackwardPhase('merging', 'offline_wait'), 'offline_wait');
@@ -126,10 +133,10 @@ test('Behavioral: partial wheelConfig backup preserves existing fields when defa
   assert.deepEqual(summary.patch.wheelConfig?.pinnedConvert, ['mp4', 'mp3']);
 });
 
-test('MorphEnginesPlugin.java reports honest merge/verify/save labels, wires yt-dlp companion/mux callbacks, and waits briefly for HLS checkpoint release', () => {
+test('MorphEnginesPlugin.java reports honest analyze/merge/verify/save labels, wires yt-dlp companion/mux callbacks, and waits briefly for HLS checkpoint release', () => {
   const java = readRepo('scripts/android-plugin/MorphEnginesPlugin.java');
-  assert.doesNotMatch(java, /izleri analiz ediliyor/);
-  assert.doesNotMatch(java, /Zaman damgaları analiz ediliyor/);
+  assert.match(java, /izleri analiz ediliyor \(%2\)…/);
+  assert.match(java, /Zaman damgaları analiz ediliyor/);
   assert.doesNotMatch(java, /downloadStreamRangeChunked\(companionUrl,\s*companionFile,\s*ytCancelFlag,\s*null\)/);
   assert.match(java, /MP4 video ve ses birleştiriliyor…/);
   assert.match(java, /Ses dosyası kontrol ediliyor…/);

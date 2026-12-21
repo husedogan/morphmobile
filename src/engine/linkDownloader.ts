@@ -158,19 +158,19 @@ export function inferPhaseFromLine(line: string | undefined, fallback: JobPhase 
   if (/\bhttp\s*(?:error\s*)?429\b|too many requests|hız sınırı|rate[- ]?limit/.test(s)) return 'rate_limited';
   if (/sonlandır|kare zamanlama|mp4 hazır|dosya doğrulanıyor|kaydediliyor|finaliz|ctts/.test(s)) return 'finalizing';
   if (/birleştir|uyarlanıp birleştir|mux|remux|merge/.test(s)) return 'merging';
-  if (/zaman damga|analiz|inspect|probe|scan/.test(s)) return 'analyzing';
-  if (/çözümlen|hazırlan|okunuyor|resolving|reading|prepar/.test(s)) return 'resolving';
+  if (/zaman damga|izleri analiz|analiz|inspect|probe|scan/.test(s)) return 'analyzing';
+  if (/başlatıl|çözümlen|çözül|hazırlan|bağlan|okunuyor|kuyruk|starting|resolving|extracting|connecting|reading|prepar/.test(s)) return 'resolving';
   return fallback;
 }
 
 const PHASE_ORDER: Record<JobPhase, number> = {
   resolving: 0,
-  analyzing: 1,
-  downloading: 2,
-  processing: 2,
-  rate_limited: 2,
-  paused: 2,
-  offline_wait: 2,
+  downloading: 1,
+  processing: 1,
+  rate_limited: 1,
+  paused: 1,
+  offline_wait: 1,
+  analyzing: 2,
   merging: 3,
   finalizing: 4,
 };
@@ -178,8 +178,8 @@ const PHASE_ORDER: Record<JobPhase, number> = {
 export function preventBackwardPhase(prev: JobPhase | null, next: JobPhase): JobPhase {
   if (!prev) return next;
   if (next === 'rate_limited' || next === 'paused' || next === 'offline_wait') return next;
-  // Once analyzing, downloading, merging, or finalizing has begun, never bounce backwards (e.g. Analiz -> Hazırlık).
-  if (PHASE_ORDER[prev] >= PHASE_ORDER.analyzing && PHASE_ORDER[next] < PHASE_ORDER[prev]) {
+  // Once downloading, analyzing, merging, or finalizing has begun, never bounce backwards.
+  if (PHASE_ORDER[prev] >= PHASE_ORDER.downloading && PHASE_ORDER[next] < PHASE_ORDER[prev]) {
     return prev;
   }
   return next;
@@ -199,7 +199,7 @@ export function createYtDlpProgressState(): YtDlpProgressState {
     lastRawPct: -1,
     maxRatio: 0.1,
     downloadStarted: false,
-    lastPhase: 'analyzing',
+    lastPhase: 'resolving',
   };
 }
 
@@ -226,7 +226,12 @@ export function advanceYtDlpProgressState(
   const isDestinationLine = /\[download\]\s+destination:/i.test(rawLine);
   const rawPhase =
     lineMeta.phase ||
-    (isCompanionAudioLine ? 'downloading' : inferPhaseFromLine(rawLine, 'downloading'));
+    (isCompanionAudioLine
+      ? 'downloading'
+      : inferPhaseFromLine(
+          rawLine,
+          state.downloadStarted || (hasValidPct && rawProgress > 0) ? 'downloading' : 'resolving'
+        ));
 
   // Detect second stream download pass (e.g. yt-dlp video pass 100% -> audio pass 0%, or companion audio)
   if (isCompanionAudioLine) {
@@ -240,12 +245,12 @@ export function advanceYtDlpProgressState(
     state.streamIndex = Math.max(2, state.streamIndex + 1);
   }
 
-  if (hasValidPct && rawProgress > 0 && rawPhase !== 'resolving' && rawPhase !== 'analyzing') {
+  if (hasValidPct && rawProgress > 0 && rawPhase !== 'resolving') {
     state.downloadStarted = true;
   }
 
   let nextPhase: JobPhase = rawPhase;
-  if (state.downloadStarted && (nextPhase === 'resolving' || nextPhase === 'analyzing')) {
+  if (state.downloadStarted && nextPhase === 'resolving') {
     nextPhase = 'downloading';
   }
   nextPhase = preventBackwardPhase(state.lastPhase, nextPhase);
@@ -262,6 +267,8 @@ export function advanceYtDlpProgressState(
     } else {
       computedRatio = Math.max(0.88, state.maxRatio);
     }
+  } else if (nextPhase === 'analyzing') {
+    computedRatio = hasValidPct && pct >= 76 && pct <= 92 ? pct / 100 : Math.max(0.84, state.maxRatio);
   } else if (isCompanionAudioLine) {
     if (hasValidPct && pct >= 76 && pct <= 88) {
       computedRatio = pct / 100;
@@ -1389,9 +1396,9 @@ async function downloadNativeHlsStream(
   ).replace(/\.[^.]+$/, '');
   const displayFileName = `${cleanFileStem}.mp4`;
   const hlsStartMs = Date.now();
-  onProgress(0.08, 'HLS akışı analiz ediliyor…', {
+  onProgress(0.08, 'HLS akışı hazırlanıyor…', {
     isDownload: true,
-    phase: 'analyzing',
+    phase: 'resolving',
     activeEngine: 'builtin',
     concurrency,
     platform: 'android',
@@ -1399,7 +1406,7 @@ async function downloadNativeHlsStream(
   });
 
   let listener: PluginListenerHandle | null = null;
-  let lastHlsPhase: JobPhase | null = 'analyzing';
+  let lastHlsPhase: JobPhase | null = 'resolving';
   const onAbort = () => {
     MorphEnginesNative.cancelNewPipe({processId: procId}).catch(() => {});
   };
@@ -1508,13 +1515,13 @@ async function downloadNativeMuxedStreams(
   const procId = `morph-mux-${Date.now().toString(36)}`;
   onProgress(0.08, 'Video ve ses akışları hazırlanıyor…', {
     isDownload: true,
-    phase: 'analyzing',
+    phase: 'resolving',
     activeEngine: 'builtin',
     platform: 'android',
   });
 
   let listener: PluginListenerHandle | null = null;
-  let lastMuxPhase: JobPhase | null = 'analyzing';
+  let lastMuxPhase: JobPhase | null = 'resolving';
   const onAbort = () => {
     MorphEnginesNative.cancelNewPipe({processId: procId}).catch(() => {});
   };
@@ -2322,8 +2329,8 @@ async function runSingleEngineAttempt(
     const isRateLimited = Boolean(extraOptions?.rateLimited);
     const effectiveFragments = isRateLimited ? 1 : (prefs.concurrentFragments ?? 4);
     diag.step('ytdlp_native', `Yerel Python/yt-dlp işlemi başlatılıyor (${effectiveQuality}, ${effectiveFragments}× parça${isRateLimited ? ', yavaş mod' : ''})`);
-    onProgress(0.08, 'yt-dlp akışları analiz ediliyor…', {
-      phase: 'analyzing',
+    onProgress(0.08, 'yt-dlp akışları hazırlanıyor…', {
+      phase: 'resolving',
       concurrency: effectiveFragments,
       platform: 'android',
       indeterminate: true,
@@ -2337,7 +2344,7 @@ async function runSingleEngineAttempt(
 
     try {
       const ytProgressState = createYtDlpProgressState();
-      let lastYtPhase: JobPhase | null = 'analyzing';
+      let lastYtPhase: JobPhase | null = 'resolving';
       listener = await MorphEnginesNative.addListener('ytdlpProgress', (ev) => {
         if (ev.processId !== procId || signal?.aborted) return;
         const step = advanceYtDlpProgressState(ytProgressState, ev, mode);
@@ -2452,8 +2459,8 @@ async function runSingleEngineAttempt(
     await ensureStoragePermission(true);
     const procId = `morph-np-${Date.now().toString(36)}`;
     diag.step('newpipe', `NewPipe Extractor başlatılıyor (${effectiveQuality})`);
-    onProgress(0.08, 'NewPipe akış analiz ediliyor…', {
-      phase: 'analyzing',
+    onProgress(0.08, 'NewPipe akışı hazırlanıyor…', {
+      phase: 'resolving',
       platform: 'android',
       indeterminate: true,
     });
@@ -2465,13 +2472,13 @@ async function runSingleEngineAttempt(
     signal?.addEventListener('abort', onAbort, {once: true});
 
     try {
-      let lastNpPhase: JobPhase | null = 'analyzing';
+      let lastNpPhase: JobPhase | null = 'resolving';
       listener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
         if (ev.processId !== procId || signal?.aborted) return;
         const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
         const ratio = Math.min(0.97, 0.08 + (pct / 100) * 0.89);
         const lineMeta = parseLineTelemetry(ev.line);
-        const rawPhase = lineMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
+        const rawPhase = lineMeta.phase || inferPhaseFromLine(ev.line, pct > 0 ? 'downloading' : 'resolving');
         const phase = preventBackwardPhase(lastNpPhase, rawPhase);
         lastNpPhase = phase;
         const liveBytes = typeof ev.bytes === 'number' && ev.bytes > 0 ? ev.bytes : lineMeta.bytesLoaded;
@@ -4127,19 +4134,19 @@ export async function downloadBuiltInLink(
       };
       signal?.addEventListener('abort', onDashAbort, {once: true});
       try {
-        onProgress(0.08, 'DASH (.mpd) akışı analiz ediliyor…', {
+        onProgress(0.08, 'DASH (.mpd) akışı hazırlanıyor…', {
           isDownload: true,
-          phase: 'analyzing',
+          phase: 'resolving',
           activeEngine: 'builtin',
           platform: 'android',
         });
-        let lastDashPhase: JobPhase | null = 'analyzing';
+        let lastDashPhase: JobPhase | null = 'resolving';
         dashListener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
           if (ev.processId !== dashProcId || signal?.aborted) return;
           const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
           const ratio = Math.min(0.99, 0.08 + (pct / 100) * 0.91);
           const parsedMeta = parseLineTelemetry(ev.line);
-          const rawPhase = parsedMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
+          const rawPhase = parsedMeta.phase || inferPhaseFromLine(ev.line, pct > 0 ? 'downloading' : 'resolving');
           const phase = preventBackwardPhase(lastDashPhase, rawPhase);
           lastDashPhase = phase;
           onProgress(ratio, ev.line || `DASH %${Math.round(pct)}`, {
