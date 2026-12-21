@@ -59,7 +59,8 @@ test('Behavioral: inferPhaseFromLine and preventBackwardPhase prevent 83% lock a
   assert.equal(inferPhaseFromLine('Dosya doğrulanıyor…', 'downloading'), 'finalizing');
   assert.equal(inferPhaseFromLine('Kaydediliyor…', 'downloading'), 'finalizing');
 
-  // Cannot bounce backwards from merging/finalizing to downloading/analyzing/resolving
+  // Cannot bounce backwards from analyzing/merging/finalizing to earlier phases
+  assert.equal(preventBackwardPhase('analyzing', 'resolving'), 'analyzing');
   assert.equal(preventBackwardPhase('merging', 'downloading'), 'merging');
   assert.equal(preventBackwardPhase('merging', 'analyzing'), 'merging');
   assert.equal(preventBackwardPhase('finalizing', 'downloading'), 'finalizing');
@@ -136,4 +137,111 @@ test('MorphEnginesPlugin.java reports honest merge/verify/save labels, wires yt-
   assert.match(java, /Dosya doğrulanıyor…/);
   assert.match(java, /Kaydediliyor…/);
   assert.match(java, /long waitDeadlineMs = System\.currentTimeMillis\(\) \+ 2000L;/);
+});
+
+test('Behavioral: recommendDownloadEngine picks optimal engine per URL/options independently of glow setting', async () => {
+  const {recommendDownloadEngine} = await tsImport('../src/engine/linkMetadata.ts', import.meta.url);
+  const dlPro = readRepo('src/components/LinkDownloaderPro.tsx');
+
+  // YouTube: native -> newpipe, web -> builtin, web + cobaltUrl -> cobalt
+  assert.equal(
+    recommendDownloadEngine({
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      isNative: true,
+      format: 'video',
+    }),
+    'newpipe'
+  );
+  assert.equal(
+    recommendDownloadEngine({
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      isNative: false,
+      format: 'video',
+    }),
+    'builtin'
+  );
+  assert.equal(
+    recommendDownloadEngine({
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      isNative: false,
+      cobaltUrl: 'https://cobalt.example.com',
+      format: 'video',
+    }),
+    'cobalt'
+  );
+
+  // Direct file -> builtin even on native
+  assert.equal(
+    recommendDownloadEngine({
+      url: 'https://cdn.example.com/archive/clip.mp4',
+      isNative: true,
+      format: 'video',
+    }),
+    'builtin'
+  );
+
+  // SponsorBlock or subtitles on native -> ytdlp_native
+  assert.equal(
+    recommendDownloadEngine({
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      isNative: true,
+      format: 'video',
+      showSponsorBlock: true,
+      sbEnabled: true,
+      sbCatsCount: 2,
+    }),
+    'ytdlp_native'
+  );
+  assert.equal(
+    recommendDownloadEngine({
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      isNative: true,
+      format: 'video',
+      showSubtitlesAndCookie: true,
+      embedSubtitles: 'tr',
+    }),
+    'ytdlp_native'
+  );
+
+  // LinkDownloaderPro decouples suggestedEngineId from glow and pins manual selection per URL
+  assert.match(dlPro, /const suggestedEngineId = useMemo/);
+  assert.match(dlPro, /const recommendedEngineId: DownloadEngineId \| null = recommendedEngineGlowOn\s*\?\s*suggestedEngineId\s*:\s*null/);
+  assert.match(dlPro, /userPinnedEngineForUrlRef/);
+});
+
+test('Behavioral: buildVideoQualityChoices and resolveBestFitVideoQuality prevent fake 4K and sort descending', async () => {
+  const {buildVideoQualityChoices, resolveBestFitVideoQuality} = await tsImport(
+    '../src/engine/linkMetadata.ts',
+    import.meta.url
+  );
+
+  // Ascending + duplicate probed formats capped at 720p
+  const probed720 = [
+    {id: '360p', height: 360, fps: 30, codec: 'avc1', container: 'mp4', bitrate: 500_000, estimatedBytes: 5_000_000, isAdaptive: false},
+    {id: '480p', height: 480, fps: 30, codec: 'avc1', container: 'mp4', bitrate: 900_000, estimatedBytes: 9_000_000, isAdaptive: false},
+    {id: '720p', height: 720, fps: 30, codec: 'avc1', container: 'mp4', bitrate: 2_000_000, estimatedBytes: 20_000_000, isAdaptive: false},
+    {id: '720p', height: 720, fps: 30, codec: 'vp9', container: 'webm', bitrate: 1_800_000, estimatedBytes: 18_000_000, isAdaptive: true},
+  ];
+  const choices720 = buildVideoQualityChoices(probed720, 'https://www.youtube.com/watch?v=test1234567', 'tr');
+  assert.deepEqual(
+    choices720.map((c) => c.id),
+    ['720p', '480p', '360p'],
+    'Probed formats must be sorted descending and deduplicated without fake 1080p/2K/4K'
+  );
+  assert.equal(choices720.some((c) => (c.height ?? 0) > 720), false);
+
+  // Requested 4K (2160p) or 'best' must drop cleanly to 720p (highest available <= requested)
+  assert.equal(resolveBestFitVideoQuality(choices720, '2160p', '1080p'), '720p');
+  assert.equal(resolveBestFitVideoQuality(choices720, 'best', '1080p'), '720p');
+  assert.equal(resolveBestFitVideoQuality(choices720, '480p', '1080p'), '480p');
+
+  // Unprobed fallback must NEVER advertise fake 4K/2K/1080p60 and must include honest 'best'
+  const fallbackTr = buildVideoQualityChoices(undefined, 'https://www.youtube.com/watch?v=test1234567', 'tr');
+  assert.equal(fallbackTr[0].id, 'best');
+  assert.equal(fallbackTr[0].label, 'En İyi (Mevcut)');
+  assert.equal(fallbackTr.some((c) => c.id === '2160p' || c.id === '1440p' || c.id === '1080p60'), false);
+
+  const fallbackEn = buildVideoQualityChoices([], 'https://vimeo.com/123456', 'en');
+  assert.equal(fallbackEn[0].id, 'best');
+  assert.equal(fallbackEn[0].label, 'Best (Available)');
 });

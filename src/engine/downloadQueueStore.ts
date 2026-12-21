@@ -166,6 +166,9 @@ export function computeQueueSummary(snap: DownloadQueueSnapshot): QueueSummarySt
       if (it.speedBps && it.speedBps > 0) totalSpeedBps += it.speedBps;
     } else if (it.status === 'error') {
       failed += 1;
+      if (it.selected) {
+        pctTargetCount += 1;
+      }
     } else {
       pending += 1;
       if (it.selected) {

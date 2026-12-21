@@ -60,7 +60,9 @@ import {
   SmartPlatformId,
   SniffedMediaItem,
   SponsorBlockSegment,
+  VideoQualityChoice,
   analyzeSmartLink,
+  buildVideoQualityChoices,
   clearDownloadHistory,
   cleanMediaPageTitle,
   detectPlatformFromUrl,
@@ -73,6 +75,8 @@ import {
   loadDownloadHistory,
   loadSavedCookieProfile,
   probeSniffedStreamInfo,
+  recommendDownloadEngine,
+  resolveBestFitVideoQuality,
   resolveSniffedMediaTitle,
   saveCookieProfile,
   saveDownloadHistoryEntry,
@@ -132,14 +136,6 @@ export interface LinkDownloaderProProps {
 }
 
 type DownloaderTab = 'single' | 'queue' | 'sniffer';
-
-const VIDEO_QUALITIES = [
-  {id: '2160p', label: '4K · 2160p', shortLabel: '4K', codec: 'VP9 / AV1'},
-  {id: '1080p60', label: '1080p 60fps', shortLabel: '1080p60', codec: 'H.264 / MP4'},
-  {id: '1080p', label: '1080p HD', shortLabel: '1080p', codec: 'MP4'},
-  {id: '720p', label: '720p', shortLabel: '720p', codec: 'MP4'},
-  {id: '480p', label: '480p', shortLabel: '480p', codec: 'MP4'},
-];
 
 const AUDIO_QUALITIES = [
   {id: 'mp3_320', label: 'MP3 · 320 kbps', shortLabel: 'MP3 320k', codec: 'En Yüksek'},
@@ -722,66 +718,22 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     }
   }, [initialUrl]);
 
-  const qualityChoices = useMemo<
-    Array<{id: string; label: string; shortLabel: string; codec: string; estimatedBytes?: number; height?: number}>
-  >(() => {
+  const qualityChoices = useMemo<VideoQualityChoice[]>(() => {
     if (format === 'audio') return AUDIO_QUALITIES;
-    const probed = meta?.videoFormats;
-    if (probed && probed.length > 0) {
-      const formatCodecTag = (rawCodec: string, container: string) => {
-        const c = (rawCodec || '').toLowerCase();
-        const cont = (container || 'mp4').toUpperCase();
-        if (c.startsWith('avc1') || c.includes('h264')) return `H.264 · ${cont}`;
-        if (c.startsWith('hvc1') || c.startsWith('hev1') || c.includes('hevc')) return `HEVC · ${cont}`;
-        if (c.startsWith('vp9') || c.startsWith('vp09')) return `VP9 · ${cont}`;
-        if (c.startsWith('av01') || c.includes('av1')) return `AV1 · ${cont}`;
-        return cont;
-      };
-      return probed.map((vf) => {
-        const h = vf.height;
-        const is60 = vf.fps >= 50;
-        const prefix = h >= 2160 ? '4K · ' : h >= 1440 ? '2K · ' : '';
-        const fpsSuffix = is60 ? ' 60fps' : h === 1080 ? ' HD' : '';
-        const shortLabel = h >= 2160 ? (is60 ? '4K60' : '4K') : h >= 1440 ? (is60 ? '2K60' : '2K') : vf.id;
-        return {
-          id: vf.id,
-          label: `${prefix}${h}p${fpsSuffix}`,
-          shortLabel,
-          codec: formatCodecTag(vf.codec, vf.container),
-          estimatedBytes: vf.estimatedBytes > 0 ? vf.estimatedBytes : undefined,
-          height: h,
-        };
-      });
-    }
-    // Platform-aware fallback quality list (D-7: don't show 4K on TikTok/Instagram/X/Reddit/Facebook)
-    const platLower = url.trim() ? detectPlatformFromUrl(url.trim()).platform.toLowerCase() : '';
-    if (
-      platLower.includes('tiktok') ||
-      platLower.includes('instagram') ||
-      platLower === 'x' ||
-      platLower.includes('twitter') ||
-      platLower.includes('reddit') ||
-      platLower.includes('facebook') ||
-      platLower.includes('pinterest')
-    ) {
-      return VIDEO_QUALITIES.filter((q) => q.id !== '2160p' && q.id !== '1080p60');
-    }
-    return VIDEO_QUALITIES;
-  }, [format, meta?.videoFormats, url]);
+    return buildVideoQualityChoices(meta?.videoFormats, url, lang);
+  }, [format, meta?.videoFormats, url, lang]);
 
   useEffect(() => {
     if (format === 'audio' && !AUDIO_QUALITIES.some((q) => q.id === quality)) {
       setQuality(prefs?.proDlDefaultAudioQuality ?? 'mp3_320');
     } else if (format === 'video' && !qualityChoices.some((q) => q.id === quality)) {
-      // Match closest available resolution <= requested height (prevents fake 4K selection on 480p videos)
-      const requestedMatch = quality.match(/(\d{3,4})/);
-      const requestedH = requestedMatch ? Number(requestedMatch[1]) : 1080;
-      const withHeights = qualityChoices.filter((q) => typeof q.height === 'number' && q.height > 0);
-      if (withHeights.length > 0) {
-        const bestFit = withHeights.find((q) => (q.height ?? 0) <= requestedH) ?? withHeights[0];
-        setQuality(bestFit.id);
-      } else {
-        setQuality(prefs?.proDlDefaultQuality ?? '1080p');
+      const nextQuality = resolveBestFitVideoQuality(
+        qualityChoices,
+        quality,
+        prefs?.proDlDefaultQuality ?? 'best'
+      );
+      if (nextQuality !== quality) {
+        setQuality(nextQuality);
       }
     }
   }, [format, quality, qualityChoices, prefs?.proDlDefaultAudioQuality, prefs?.proDlDefaultQuality]);
@@ -842,82 +794,70 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       : typeof prefs?.expDlRecommendedEngineGlow === 'boolean'
         ? prefs.expDlRecommendedEngineGlow
         : true;
-  const recommendedEngineId = useMemo<DownloadEngineId | null>(() => {
-    if (!recommendedEngineGlowOn) return null;
-    const analysis = smartAnalysis ?? analyzeSmartLink(url);
-    if (!analysis || !analysis.valid) return null;
-    const pid = analysis.platformId;
-    const native = isNativeApp();
-    const hasCobalt = Boolean((prefs?.cobaltUrl || '').trim());
-    const isMediaFormat = format !== 'thumbnail' && format !== 'file';
-    const needsYtDlpPro =
-      isMediaFormat &&
-      ((showSponsorBlock && sbEnabled && sbCats.length > 0) ||
-        (showSubtitlesAndCookie && embedSubtitles !== 'off') ||
-        Boolean(cookieText.trim()));
-    const wantsTrim = showTrimTool && trimEnabled && isMediaFormat;
+  const suggestedEngineId = useMemo<DownloadEngineId | null>(
+    () =>
+      recommendDownloadEngine({
+        url,
+        smartAnalysis,
+        isNative: isNativeApp(),
+        cobaltUrl: prefs?.cobaltUrl,
+        format,
+        showSponsorBlock,
+        sbEnabled,
+        sbCatsCount: sbCats.length,
+        showSubtitlesAndCookie,
+        embedSubtitles,
+        cookieText,
+        showTrimTool,
+        trimEnabled,
+      }),
+    [
+      smartAnalysis,
+      url,
+      prefs?.cobaltUrl,
+      showSponsorBlock,
+      sbEnabled,
+      sbCats.length,
+      showSubtitlesAndCookie,
+      embedSubtitles,
+      cookieText,
+      showTrimTool,
+      trimEnabled,
+      format,
+    ]
+  );
+  const recommendedEngineId: DownloadEngineId | null = recommendedEngineGlowOn
+    ? suggestedEngineId
+    : null;
+  const userPinnedEngineForUrlRef = useRef<string | null>(null);
+  const lastAutoEngineKeyRef = useRef<string>('');
+  const normalizedEngineUrl = smartAnalysis?.normalizedUrl || url.trim();
 
-    if (native && needsYtDlpPro) {
-      return 'ytdlp_native';
-    }
-    if (wantsTrim) {
-      if (!native) return 'builtin';
-      if (pid === 'youtube' || pid === 'youtube_music' || pid === 'soundcloud') {
-        return 'newpipe';
-      }
-      return 'ytdlp_native';
-    }
-
-    if (
-      analysis.linkKind === 'DIRECT_FILE' ||
-      pid === 'cloud' ||
-      pid === 'direct_audio' ||
-      pid === 'direct_file' ||
-      pid === 'direct_image' ||
-      pid === 'direct_video'
-    ) {
-      return 'builtin';
-    }
-    if (pid === 'youtube' || pid === 'youtube_music' || pid === 'soundcloud') {
-      if (native) return 'newpipe';
-      return hasCobalt ? 'cobalt' : 'builtin';
+  // Auto-switch active engine to suggestedEngineId for each new valid URL unless user manually pinned an engine for this URL
+  useEffect(() => {
+    if (!suggestedEngineId || !normalizedEngineUrl) {
+      userPinnedEngineForUrlRef.current = null;
+      lastAutoEngineKeyRef.current = '';
+      return;
     }
     if (
-      pid === 'tiktok' ||
-      pid === 'instagram' ||
-      pid === 'twitter' ||
-      pid === 'reddit' ||
-      pid === 'facebook' ||
-      pid === 'pinterest'
+      userPinnedEngineForUrlRef.current &&
+      userPinnedEngineForUrlRef.current !== normalizedEngineUrl
     ) {
-      if (hasCobalt) return 'cobalt';
-      return native ? 'ytdlp_native' : 'builtin';
+      userPinnedEngineForUrlRef.current = null;
     }
-    if (
-      pid === 'twitch' ||
-      pid === 'vimeo' ||
-      pid === 'dailymotion' ||
-      pid === 'spotify' ||
-      analysis.linkKind === 'PLAYLIST'
-    ) {
-      return native ? 'ytdlp_native' : hasCobalt ? 'cobalt' : 'builtin';
+    if (userPinnedEngineForUrlRef.current === normalizedEngineUrl) {
+      return;
     }
-    return native ? 'ytdlp_native' : 'builtin';
-  }, [
-    recommendedEngineGlowOn,
-    smartAnalysis,
-    url,
-    prefs?.cobaltUrl,
-    showSponsorBlock,
-    sbEnabled,
-    sbCats,
-    showSubtitlesAndCookie,
-    embedSubtitles,
-    cookieText,
-    showTrimTool,
-    trimEnabled,
-    format,
-  ]);
+    const autoKey = `${normalizedEngineUrl}|${suggestedEngineId}`;
+    if (lastAutoEngineKeyRef.current === autoKey) return;
+    lastAutoEngineKeyRef.current = autoKey;
+    if (onChangePrefs && activeEngine !== suggestedEngineId) {
+      onChangePrefs((p) =>
+        p.downloadEngine === suggestedEngineId ? p : {...p, downloadEngine: suggestedEngineId}
+      );
+    }
+  }, [suggestedEngineId, normalizedEngineUrl, activeEngine, onChangePrefs]);
   const lastAutoFormatUrlRef = useRef<string>('');
 
   // Auto-select suggested format once per distinct URL & enforce allowedFormats (e.g. YouTube Post -> thumbnail only)
@@ -3163,7 +3103,12 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                       : `${eng.label} · Recommended for this link`
                                     : eng.label
                                 }
-                                onClick={() => onChangePrefs((p) => ({...p, downloadEngine: eng.id}))}
+                                onClick={() => {
+                                  if (normalizedEngineUrl) {
+                                    userPinnedEngineForUrlRef.current = normalizedEngineUrl;
+                                  }
+                                  onChangePrefs((p) => ({...p, downloadEngine: eng.id}));
+                                }}
                                 className={`min-h-[42px] min-w-0 rounded-xl border px-2 text-xs font-bold whitespace-nowrap transition-colors active:scale-[0.98] ${
                                   active && isRecommended
                                     ? 'border-[var(--line)]/60 morph-orbit-fill text-[var(--ink)]'

@@ -178,8 +178,8 @@ const PHASE_ORDER: Record<JobPhase, number> = {
 export function preventBackwardPhase(prev: JobPhase | null, next: JobPhase): JobPhase {
   if (!prev) return next;
   if (next === 'rate_limited' || next === 'paused' || next === 'offline_wait') return next;
-  // Once downloading, merging, or finalizing has begun, never bounce backwards to resolving/analyzing.
-  if (PHASE_ORDER[prev] >= PHASE_ORDER.downloading && PHASE_ORDER[next] < PHASE_ORDER[prev]) {
+  // Once analyzing, downloading, merging, or finalizing has begun, never bounce backwards (e.g. Analiz -> Hazırlık).
+  if (PHASE_ORDER[prev] >= PHASE_ORDER.analyzing && PHASE_ORDER[next] < PHASE_ORDER[prev]) {
     return prev;
   }
   return next;
@@ -199,7 +199,7 @@ export function createYtDlpProgressState(): YtDlpProgressState {
     lastRawPct: -1,
     maxRatio: 0.1,
     downloadStarted: false,
-    lastPhase: null,
+    lastPhase: 'analyzing',
   };
 }
 
@@ -1399,7 +1399,7 @@ async function downloadNativeHlsStream(
   });
 
   let listener: PluginListenerHandle | null = null;
-  let lastHlsPhase: JobPhase | null = null;
+  let lastHlsPhase: JobPhase | null = 'analyzing';
   const onAbort = () => {
     MorphEnginesNative.cancelNewPipe({processId: procId}).catch(() => {});
   };
@@ -1514,7 +1514,7 @@ async function downloadNativeMuxedStreams(
   });
 
   let listener: PluginListenerHandle | null = null;
-  let lastMuxPhase: JobPhase | null = null;
+  let lastMuxPhase: JobPhase | null = 'analyzing';
   const onAbort = () => {
     MorphEnginesNative.cancelNewPipe({processId: procId}).catch(() => {});
   };
@@ -2337,7 +2337,7 @@ async function runSingleEngineAttempt(
 
     try {
       const ytProgressState = createYtDlpProgressState();
-      let lastYtPhase: JobPhase | null = null;
+      let lastYtPhase: JobPhase | null = 'analyzing';
       listener = await MorphEnginesNative.addListener('ytdlpProgress', (ev) => {
         if (ev.processId !== procId || signal?.aborted) return;
         const step = advanceYtDlpProgressState(ytProgressState, ev, mode);
@@ -2465,7 +2465,7 @@ async function runSingleEngineAttempt(
     signal?.addEventListener('abort', onAbort, {once: true});
 
     try {
-      let lastNpPhase: JobPhase | null = null;
+      let lastNpPhase: JobPhase | null = 'analyzing';
       listener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
         if (ev.processId !== procId || signal?.aborted) return;
         const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
@@ -4133,7 +4133,7 @@ export async function downloadBuiltInLink(
           activeEngine: 'builtin',
           platform: 'android',
         });
-        let lastDashPhase: JobPhase | null = null;
+        let lastDashPhase: JobPhase | null = 'analyzing';
         dashListener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
           if (ev.processId !== dashProcId || signal?.aborted) return;
           const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));

@@ -587,7 +587,7 @@ export const DownloadQueuePanel: React.FC<DownloadQueuePanelProps> = ({
             ) : (
               <button
                 type="button"
-                disabled={!queue.some((q) => q.selected && q.status !== 'done')}
+                disabled={!queue.some((q) => q.selected && q.status === 'pending')}
                 onClick={() => void onStartQueue()}
                 className="morph-accent-btn ml-auto flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-45"
               >

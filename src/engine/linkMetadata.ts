@@ -1,4 +1,5 @@
 import {CapacitorHttp} from '@capacitor/core';
+import type {DownloadEngineId} from '../data/models';
 import {BROWSER_USER_AGENT, extractMetaTag} from './mediaUrlResolver';
 import {
   MorphEnginesNative,
@@ -2772,4 +2773,185 @@ export function saveCookieProfile(val: string): void {
   } catch {
     // ignore
   }
+}
+
+export interface VideoQualityChoice {
+  id: string;
+  label: string;
+  shortLabel: string;
+  codec: string;
+  estimatedBytes?: number;
+  height?: number;
+}
+
+export interface RecommendDownloadEngineInput {
+  url: string;
+  smartAnalysis?: ReturnType<typeof analyzeSmartLink> | null;
+  isNative: boolean;
+  cobaltUrl?: string;
+  format: string;
+  showSponsorBlock?: boolean;
+  sbEnabled?: boolean;
+  sbCatsCount?: number;
+  showSubtitlesAndCookie?: boolean;
+  embedSubtitles?: string;
+  cookieText?: string;
+  showTrimTool?: boolean;
+  trimEnabled?: boolean;
+}
+
+export function recommendDownloadEngine(input: RecommendDownloadEngineInput): DownloadEngineId | null {
+  const analysis = input.smartAnalysis ?? analyzeSmartLink(input.url);
+  if (!analysis || !analysis.valid) return null;
+  const pid = analysis.platformId;
+  const native = input.isNative;
+  const hasCobalt = Boolean((input.cobaltUrl || '').trim());
+  const isMediaFormat = input.format !== 'thumbnail' && input.format !== 'file';
+  const needsYtDlpPro =
+    isMediaFormat &&
+    ((Boolean(input.showSponsorBlock) && Boolean(input.sbEnabled) && (input.sbCatsCount ?? 0) > 0) ||
+      (Boolean(input.showSubtitlesAndCookie) && Boolean(input.embedSubtitles) && input.embedSubtitles !== 'off') ||
+      Boolean((input.cookieText || '').trim()));
+  const wantsTrim = Boolean(input.showTrimTool) && Boolean(input.trimEnabled) && isMediaFormat;
+
+  if (native && needsYtDlpPro) {
+    return 'ytdlp_native';
+  }
+  if (wantsTrim) {
+    if (!native) return 'builtin';
+    if (pid === 'youtube' || pid === 'youtube_music' || pid === 'soundcloud') {
+      return 'newpipe';
+    }
+    return 'ytdlp_native';
+  }
+
+  if (
+    analysis.linkKind === 'DIRECT_FILE' ||
+    pid === 'cloud' ||
+    pid === 'direct_audio' ||
+    pid === 'direct_file' ||
+    pid === 'direct_image' ||
+    pid === 'direct_video'
+  ) {
+    return 'builtin';
+  }
+  if (pid === 'youtube' || pid === 'youtube_music' || pid === 'soundcloud') {
+    if (native) return 'newpipe';
+    return hasCobalt ? 'cobalt' : 'builtin';
+  }
+  if (
+    pid === 'tiktok' ||
+    pid === 'instagram' ||
+    pid === 'twitter' ||
+    pid === 'reddit' ||
+    pid === 'facebook' ||
+    pid === 'pinterest'
+  ) {
+    if (hasCobalt) return 'cobalt';
+    return native ? 'ytdlp_native' : 'builtin';
+  }
+  if (
+    pid === 'twitch' ||
+    pid === 'vimeo' ||
+    pid === 'dailymotion' ||
+    pid === 'spotify' ||
+    analysis.linkKind === 'PLAYLIST'
+  ) {
+    return native ? 'ytdlp_native' : hasCobalt ? 'cobalt' : 'builtin';
+  }
+  return native ? 'ytdlp_native' : 'builtin';
+}
+
+export function buildVideoQualityChoices(
+  probed: NativeProbedVideoFormat[] | undefined,
+  _url: string,
+  lang: 'tr' | 'en' = 'tr'
+): VideoQualityChoice[] {
+  const isTr = lang === 'tr';
+  if (probed && probed.length > 0) {
+    const formatCodecTag = (rawCodec: string, container: string) => {
+      const c = (rawCodec || '').toLowerCase();
+      const cont = (container || 'mp4').toUpperCase();
+      if (c.startsWith('avc1') || c.includes('h264')) return `H.264 · ${cont}`;
+      if (c.startsWith('hvc1') || c.startsWith('hev1') || c.includes('hevc')) return `HEVC · ${cont}`;
+      if (c.startsWith('vp9') || c.startsWith('vp09')) return `VP9 · ${cont}`;
+      if (c.startsWith('av01') || c.includes('av1')) return `AV1 · ${cont}`;
+      return cont;
+    };
+
+    const sorted = probed
+      .filter((vf) => typeof vf?.height === 'number' && vf.height > 0)
+      .slice()
+      .sort((a, b) => {
+        if (b.height !== a.height) return b.height - a.height;
+        const fpsDiff = (b.fps || 0) - (a.fps || 0);
+        if (fpsDiff !== 0) return fpsDiff;
+        return (b.bitrate || 0) - (a.bitrate || 0);
+      });
+
+    const seenIds = new Set<string>();
+    const choices: VideoQualityChoice[] = [];
+    for (const vf of sorted) {
+      const h = vf.height;
+      const is60 = (vf.fps || 0) >= 50;
+      const id = vf.id?.trim() || `${h}p${is60 ? '60' : ''}`;
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+      const prefix = h >= 2160 ? '4K · ' : h >= 1440 ? '2K · ' : '';
+      const fpsSuffix = is60 ? ' 60fps' : h === 1080 ? ' HD' : '';
+      const shortLabel =
+        h >= 2160 ? (is60 ? '4K60' : '4K') : h >= 1440 ? (is60 ? '2K60' : '2K') : id;
+      choices.push({
+        id,
+        label: `${prefix}${h}p${fpsSuffix}`,
+        shortLabel,
+        codec: formatCodecTag(vf.codec, vf.container),
+        estimatedBytes: vf.estimatedBytes > 0 ? vf.estimatedBytes : undefined,
+        height: h,
+      });
+    }
+    if (choices.length > 0) return choices;
+  }
+
+  // Honest fallback when real source formats are not yet probed:
+  // never advertise fake 4K/2K/1080p60 tiers that may not exist on the source video.
+  return [
+    {
+      id: 'best',
+      label: isTr ? 'En İyi (Mevcut)' : 'Best (Available)',
+      shortLabel: isTr ? 'En İyi' : 'Best',
+      codec: 'AUTO',
+    },
+    {id: '1080p', label: '1080p HD', shortLabel: '1080p', codec: 'MP4', height: 1080},
+    {id: '720p', label: '720p', shortLabel: '720p', codec: 'MP4', height: 720},
+    {id: '480p', label: '480p', shortLabel: '480p', codec: 'MP4', height: 480},
+    {id: '360p', label: '360p', shortLabel: '360p', codec: 'MP4', height: 360},
+  ];
+}
+
+export function resolveBestFitVideoQuality(
+  choices: VideoQualityChoice[],
+  requestedQuality: string,
+  fallbackDefault = 'best'
+): string {
+  if (choices.some((q) => q.id === requestedQuality)) {
+    return requestedQuality;
+  }
+  const withHeights = choices
+    .filter((q) => typeof q.height === 'number' && q.height > 0)
+    .slice()
+    .sort((a, b) => (b.height ?? 0) - (a.height ?? 0));
+
+  if (requestedQuality === 'best' && withHeights.length > 0) {
+    return withHeights[0].id;
+  }
+  if (withHeights.length > 0) {
+    const requestedMatch = requestedQuality.match(/(\d{3,4})/);
+    const requestedH = requestedMatch ? Number(requestedMatch[1]) : 1080;
+    const bestFit =
+      withHeights.find((q) => (q.height ?? 0) <= requestedH) ??
+      withHeights[withHeights.length - 1];
+    return bestFit.id;
+  }
+  return choices[0]?.id ?? fallbackDefault;
 }

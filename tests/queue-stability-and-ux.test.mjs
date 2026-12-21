@@ -266,4 +266,42 @@ test('5. DownloadQueuePanel and LinkDownloaderPro wire live summary banner, sche
   assert.match(dlPro, /<DownloadQueuePanel/);
   assert.match(dlPro, /queueItemId:\s*item\.id/);
   assert.match(app, /reportQueueItemEngineProgress/);
+  assert.match(panel, /disabled=\{!queue\.some\(\(q\) => q\.selected && q\.status === 'pending'\)\}/);
+});
+
+test('6. computeQueueSummary counts selected failed items in overall percentage denominator', () => {
+  const summary = computeQueueSummary({
+    items: [
+      {
+        id: 'done-1',
+        url: 'https://example.com/ok.mp4',
+        title: 'OK',
+        format: 'video',
+        quality: '720p',
+        selected: true,
+        status: 'done',
+        percent: 100,
+      },
+      {
+        id: 'err-1',
+        url: 'https://example.com/fail.mp4',
+        title: 'Fail',
+        format: 'video',
+        quality: '720p',
+        selected: true,
+        status: 'error',
+        error: 'HTTP 403 Forbidden',
+      },
+    ],
+    running: false,
+    paused: false,
+    concurrency: 2,
+    scheduleNotice: null,
+    activeItemIds: [],
+  });
+
+  assert.equal(summary.done, 1);
+  assert.equal(summary.failed, 1);
+  assert.equal(summary.selected, 2);
+  assert.equal(summary.overallPct, 50, '1 done + 1 failed selected item must report 50%, not 100%');
 });
