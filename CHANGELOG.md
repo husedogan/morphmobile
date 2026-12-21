@@ -1,5 +1,15 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.7] - Pre-release
+
+### Fixed
+- **Link Downloader DASH 99% Finalization & Guard Consistency (Codex + OpenCode verification closure):**
+  - Added `dosya doğrulanıyor` to `finalizing` regex in `linkDownloader.ts` and `JobOverlay.tsx` so 99% DASH verification stays on `Sonlandırma` instead of bouncing to `Aktarım` (`83f "Ses dosyası kontrol ediliyor…"` remains non-finalizing).
+  - Applied `preventBackwardPhase` to both the Native DASH (`downloadDashToMp4`) and generic NewPipe (`downloadWithNewPipe`) listeners for consistency across all engines.
+  - Removed redundant double `sanitizeEngineErrorMessage` calls when building multi-engine `finalError`.
+- **Tests:** Added behavioral unit tests for `inferPhaseFromLine`, `preventBackwardPhase` (including `offline_wait`/`rate_limited` exceptions), and partial `wheelConfig` backup merge.
+- **Rollback safety:** `v1.4.9-beta.5` (`652018e`) remains tagged and untouched; `docs/backups/2026-12-21-dl-phase-fix/rollback.sh` reverts Link Downloader phase changes in one command.
+
 ## [1.4.9-beta.6] - Pre-release
 
 ### Fixed

@@ -152,11 +152,11 @@ export function sanitizeTelemetryStep(raw: string | undefined): string {
   return cleaned;
 }
 
-function inferPhaseFromLine(line: string | undefined, fallback: JobPhase = 'downloading'): JobPhase {
+export function inferPhaseFromLine(line: string | undefined, fallback: JobPhase = 'downloading'): JobPhase {
   const s = (line || '').toLowerCase();
   if (!s) return fallback;
   if (/\bhttp\s*(?:error\s*)?429\b|too many requests|hız sınırı|rate[- ]?limit/.test(s)) return 'rate_limited';
-  if (/sonlandır|kare zamanlama|mp4 hazır|kaydediliyor|finaliz|ctts/.test(s)) return 'finalizing';
+  if (/sonlandır|kare zamanlama|mp4 hazır|dosya doğrulanıyor|kaydediliyor|finaliz|ctts/.test(s)) return 'finalizing';
   if (/birleştir|uyarlanıp birleştir|mux|remux|merge/.test(s)) return 'merging';
   if (/zaman damga|analiz|inspect|probe|scan/.test(s)) return 'analyzing';
   if (/çözümlen|hazırlan|okunuyor|resolving|reading|prepar/.test(s)) return 'resolving';
@@ -175,7 +175,7 @@ const PHASE_ORDER: Record<JobPhase, number> = {
   finalizing: 4,
 };
 
-function preventBackwardPhase(prev: JobPhase | null, next: JobPhase): JobPhase {
+export function preventBackwardPhase(prev: JobPhase | null, next: JobPhase): JobPhase {
   if (!prev) return next;
   if (next === 'rate_limited' || next === 'paused' || next === 'offline_wait') return next;
   // Once downloading, merging, or finalizing has begun, never bounce backwards to resolving/analyzing.
@@ -2346,16 +2346,20 @@ async function runSingleEngineAttempt(
     signal?.addEventListener('abort', onAbort, {once: true});
 
     try {
+      let lastNpPhase: JobPhase | null = null;
       listener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
         if (ev.processId !== procId || signal?.aborted) return;
         const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
         const ratio = Math.min(0.97, 0.14 + (pct / 100) * 0.83);
         const lineMeta = parseLineTelemetry(ev.line);
+        const rawPhase = lineMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
+        const phase = preventBackwardPhase(lastNpPhase, rawPhase);
+        lastNpPhase = phase;
         const liveBytes = typeof ev.bytes === 'number' && ev.bytes > 0 ? ev.bytes : lineMeta.bytesLoaded;
         const liveTotal = typeof ev.total === 'number' && ev.total > 0 ? ev.total : lineMeta.bytesTotal;
         const liveSpeed = typeof ev.speedBps === 'number' && ev.speedBps > 0 ? ev.speedBps : lineMeta.speedBps;
         onProgress(ratio, ev.line || `NewPipe %${Math.round(pct)}`, {
-          phase: lineMeta.phase || inferPhaseFromLine(ev.line, 'downloading'),
+          phase,
           platform: 'android',
           indeterminate: false,
           ...lineMeta,
@@ -4010,12 +4014,15 @@ export async function downloadBuiltInLink(
           activeEngine: 'builtin',
           platform: 'android',
         });
+        let lastDashPhase: JobPhase | null = null;
         dashListener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
           if (ev.processId !== dashProcId || signal?.aborted) return;
           const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
           const ratio = Math.min(0.99, 0.08 + (pct / 100) * 0.91);
           const parsedMeta = parseLineTelemetry(ev.line);
-          const phase = parsedMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
+          const rawPhase = parsedMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
+          const phase = preventBackwardPhase(lastDashPhase, rawPhase);
+          lastDashPhase = phase;
           onProgress(ratio, ev.line || `DASH %${Math.round(pct)}`, {
             isDownload: true,
             activeEngine: 'builtin',
@@ -4447,12 +4454,10 @@ export async function downloadBuiltInLink(
     }
   }
 
-  const primaryMsg = primaryError ? sanitizeEngineErrorMessage(primaryError, lang) : '';
-  const lastMsg = lastError ? sanitizeEngineErrorMessage(lastError, lang) : '';
   const finalError =
-    triedEngines.length > 1 && lastMsg && primaryMsg && lastMsg !== primaryMsg
-      ? `${lastMsg} [${getDownloadEngineLabel(triedEngines[0], lang)}: ${primaryMsg}]`
-      : primaryMsg || lastMsg || (lang === 'tr' ? 'Bağlantı indirilemedi.' : 'Download failed.');
+    triedEngines.length > 1 && lastError && primaryError && lastError !== primaryError
+      ? `${lastError} [${getDownloadEngineLabel(triedEngines[0], lang)}: ${primaryError}]`
+      : primaryError || lastError || (lang === 'tr' ? 'Bağlantı indirilemedi.' : 'Download failed.');
   const rep = diag.finish('failed', {error: finalError});
   throw new LinkDownloadError(`${finalError} (Rapor Kodu: ${rep.id})`, {
     triedEngines,

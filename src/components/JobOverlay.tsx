@@ -553,7 +553,7 @@ function detectStageKind(
   const s = (step || '').toLowerCase();
   const isDl = detectIsDownloadJob(title, step, meta);
 
-  if (/sonlandır|kare zamanlama|mp4 hazır|kaydediliyor|saving|finaliz|ctts/.test(s)) {
+  if (/sonlandır|kare zamanlama|mp4 hazır|dosya doğrulanıyor|kaydediliyor|saving|finaliz|ctts/.test(s)) {
     return 'finalize';
   }
   if (!isDl) {
