@@ -4461,7 +4461,9 @@ export async function downloadBuiltInLink(
       String(extraOptions.subtitles).trim() !== '0' &&
       String(extraOptions.subtitles).trim() !== 'false'
   );
-  const hasManualCookie = Boolean(extraOptions?.cookie?.trim());
+  // Sniffer / WebView captured session cookies are passed directly to builtin Native HLS / IDM engine;
+  // only user-entered manual cookies (non-sniffer) should force yt-dlp as primary engine.
+  const hasManualCookie = !extraOptions?.skipHtmlSniff && Boolean(extraOptions?.cookie?.trim());
   const isMediaMode = mode !== 'thumbnail' && mode !== 'file';
   const requiresYtDlpPro = isMediaMode && (hasSponsorBlock || hasSubtitles || hasManualCookie);
 

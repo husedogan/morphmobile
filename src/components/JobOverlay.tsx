@@ -2255,15 +2255,19 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     ? lang === 'tr'
       ? 'Bekleniyor · 429'
       : 'Waiting · 429'
-    : speedReal
-      ? speedReal
-      : isWaitingPaused
-        ? lang === 'tr'
-          ? 'Bekleniyor'
-          : 'Paused'
-        : isDlJob && activeStageKind === 'download'
-          ? measuringText
-          : naText;
+    : isPostTransferStage && isDlJob
+      ? lang === 'tr'
+        ? 'Aktarım bitti'
+        : 'Transfer done'
+      : speedReal
+        ? speedReal
+        : isWaitingPaused
+          ? lang === 'tr'
+            ? 'Bekleniyor'
+            : 'Paused'
+          : isDlJob && activeStageKind === 'download'
+            ? measuringText
+            : naText;
   const localSpeedDisplay = localProcessSpeed
     ? localProcessSpeed
     : activeStageKind === 'prepare' || elapsedSec < 4

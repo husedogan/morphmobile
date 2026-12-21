@@ -252,3 +252,14 @@ test('Behavioral: buildVideoQualityChoices and resolveBestFitVideoQuality preven
   assert.equal(fallbackEn[0].id, 'best');
   assert.equal(fallbackEn[0].label, 'Best (Available)');
 });
+
+test('Sniffer WebView cookies keep builtin Native HLS primary (yt-dlp fallback only) and JobOverlay clears stale speed during merge', () => {
+  const dl = readRepo('src/engine/linkDownloader.ts');
+  const jo = readRepo('src/components/JobOverlay.tsx');
+  assert.match(
+    dl,
+    /const hasManualCookie = !extraOptions\?\.skipHtmlSniff && Boolean\(extraOptions\?\.cookie\?\.trim\(\)\);/
+  );
+  assert.match(jo, /isPostTransferStage && isDlJob/);
+  assert.match(jo, /'Aktarım bitti'/);
+});

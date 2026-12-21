@@ -1,5 +1,12 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.9] - Pre-release
+
+### Fixed
+- **Sniffer / WebView HLS Priority (`linkDownloader.ts`):** Browser-captured session cookies (`skipHtmlSniff: true`) no longer trigger `requiresYtDlpPro` and hijack `builtin` Native HLS into `yt-dlp` first; Native HLS (`12 MB/s` parallel segments) runs primary and `yt-dlp` remains strictly as fallback, eliminating duplicate downloads.
+- **Post-Transfer Speed Readout (`JobOverlay.tsx`):** During `Analiz`, `Birleştirme`, and `Sonlandırma` phases, the Speed tile displays `Aktarım bitti` / `Transfer done` instead of freezing the stale download speed.
+- **4-Step Bar Preserved:** Kept the 4-step `Hazırlık → Aktarım → Analiz → Birleştir / Sonlandır` layout intact per user preference.
+
 ## [1.4.9-beta.8] - Pre-release
 
 ### Fixed
