@@ -757,8 +757,8 @@ export const StudioScreen: React.FC<StudioScreenProps> = ({
                   {
                     id: 'image_pro',
                     icon: Columns2,
-                    tr: 'Görsel Pro',
-                    en: 'Image Pro',
+                    tr: 'Görsel Stüdyosu',
+                    en: 'Image Studio',
                     onClick: () =>
                       onOpenProSuite
                         ? onOpenProSuite('image_pro')

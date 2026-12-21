@@ -2851,8 +2851,9 @@ export default function App() {
 
   const wheelConfig = prefs.wheelConfig ?? DEFAULT_WHEEL_CONFIG;
 
-  const {wheelTitle, wheelActions} = useMemo<{
+  const {wheelTitle, wheelSubtitle, wheelActions} = useMemo<{
     wheelTitle: string | undefined;
+    wheelSubtitle?: string;
     wheelActions: WheelActionItem[];
   }>(() => {
     const activeWheelStyle = getWheelStyleForKind(prefs, wheelKind);
@@ -2931,7 +2932,11 @@ export default function App() {
           ? ['pdf', 'jpg', 'mp4', 'mp3', 'png', 'webp']
           : ['pdf', 'jpg', 'mp4', 'mp3'];
         return {
-          wheelTitle: t('Convert', lang),
+          wheelTitle: lang === 'tr' ? 'Dönüştür (karışık)' : 'Convert (mixed)',
+          wheelSubtitle:
+            lang === 'tr'
+              ? 'Karışık türler tek seferde dönüştürülemez — ZIP Yap kullanın'
+              : 'Mixed file types cannot convert together — use Make ZIP',
           wheelActions: [
             {id: 'local:ZIP_CREATE', label: t('WheelZip', lang), icon: FileArchive},
             {id: 'open:tools', label: t('AllToolsShort', lang), icon: SlidersHorizontal},
@@ -4847,6 +4852,7 @@ export default function App() {
             <WheelMenu
               open={wheelKind !== null && !useExpForCurrent}
               title={wheelTitle}
+              subtitle={wheelSubtitle}
               actions={wheelActions}
               lang={lang}
               menuStyle={getWheelStyleForKind(prefs, wheelKind)}
@@ -5393,6 +5399,9 @@ export default function App() {
         onClose={() => setImageProModal((p) => ({...p, open: false}))}
         onExportBlob={(blob, fileName, toolLabel) => {
           void handleProExportBlobs([{blob, name: fileName}], toolLabel);
+        }}
+        onExportBlobs={(outputs, toolLabel) => {
+          void handleProExportBlobs(outputs, toolLabel);
         }}
         onShowToast={showToast}
       />

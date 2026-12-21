@@ -104,7 +104,7 @@ import {
   getWheelModeForKind,
 } from '../data/models';
 import {DEFAULT_PREFS} from '../engine/libraryDb';
-import {exportSafePrefsForBackup, validateImportedPrefsPatch} from '../engine/prefsBackup';
+import {exportSafePrefsForBackup, summarizeImportedPrefsPatch} from '../engine/prefsBackup';
 import {previewUiTouchSound} from './ExperimentalFxLayer';
 import {MorphTabBar} from './MorphTabBar';
 import {
@@ -492,31 +492,64 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         );
         return;
       }
+      let appliedCount = 0;
+      let skippedCount = 0;
+      let restoredOther = false;
       if (parsed.prefs && typeof parsed.prefs === 'object' && !Array.isArray(parsed.prefs)) {
-        const sanitized = validateImportedPrefsPatch(parsed.prefs, {
+        const summary = summarizeImportedPrefsPatch(parsed.prefs, {
           includeAdminOnly: false,
           defaultWheelConfig: DEFAULT_PREFS.wheelConfig,
         });
-        if (sanitized) {
-          onChangePrefs((prev) => ({...prev, ...sanitized}));
+        appliedCount = summary.appliedCount;
+        skippedCount = summary.skippedCount;
+        if (summary.appliedCount > 0) {
+          onChangePrefs((prev) => ({...prev, ...summary.patch}));
         }
       }
       if (Array.isArray(parsed.pipelines) && parsed.pipelines.length > 0) {
         savePipelines(parsed.pipelines as ReturnType<typeof loadPipelines>);
+        restoredOther = true;
       }
       if (Array.isArray(parsed.libraryFolders) && parsed.libraryFolders.length > 0) {
         saveLibraryFolders(parsed.libraryFolders as ReturnType<typeof loadLibraryFolders>);
+        restoredOther = true;
       }
       if (Array.isArray(parsed.autoCategoryRules) && parsed.autoCategoryRules.length > 0) {
         saveAutoCategoryRules(parsed.autoCategoryRules as ReturnType<typeof loadAutoCategoryRules>);
+        restoredOther = true;
       }
       if (Array.isArray(parsed.pinnedTools)) {
         savePinnedTools(parsed.pinnedTools as ReturnType<typeof loadPinnedTools>);
         onPinnedChanged?.();
+        restoredOther = true;
       }
-      onShowToast?.(
-        lang === 'tr' ? 'Yedek başarıyla geri yüklendi.' : 'Backup restored successfully.'
-      );
+      if (appliedCount === 0 && !restoredOther) {
+        onShowToast?.(
+          lang === 'tr'
+            ? skippedCount > 0
+              ? `Yedekte uygulanabilir ayar bulunamadı (${skippedCount} gizli/deneysel/geçersiz alan atlandı).`
+              : 'Yedekte uygulanabilir alan bulunamadı.'
+            : skippedCount > 0
+              ? `No applicable settings found (${skippedCount} secret/experimental/invalid skipped).`
+              : 'No applicable fields found in backup.'
+        );
+      } else if (skippedCount > 0) {
+        onShowToast?.(
+          lang === 'tr'
+            ? `Yedek geri yüklendi: ${appliedCount} ayar uygulandı, ${skippedCount} alan atlandı.`
+            : `Backup restored: ${appliedCount} applied, ${skippedCount} skipped.`
+        );
+      } else {
+        onShowToast?.(
+          lang === 'tr'
+            ? appliedCount > 0
+              ? `Yedek geri yüklendi (${appliedCount} ayar).`
+              : 'Yedek başarıyla geri yüklendi.'
+            : appliedCount > 0
+              ? `Backup restored (${appliedCount} settings).`
+              : 'Backup restored successfully.'
+        );
+      }
     } catch {
       onShowToast?.(
         lang === 'tr' ? 'Yedek dosyası okunamadı veya bozuk.' : 'Backup file could not be read or is invalid.'
@@ -8621,63 +8654,37 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             <div
               role="group"
               aria-label={lang === 'tr' ? 'Yedeği indir, yükle veya sıfırla' : 'Export, restore or reset settings'}
-              className="mt-3 flex w-full items-center overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--inset)] divide-x divide-[var(--line)]"
+              className="mt-3 grid w-full grid-cols-3 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--inset)] divide-x divide-[var(--line)]"
             >
               <button
                 type="button"
                 onClick={() => {
-                  if (expandedBackupAction === 'export') {
-                    setExpandedBackupAction(null);
-                    void handleExportSettingsBackup();
-                  } else {
-                    setExpandedBackupAction('export');
-                  }
+                  setExpandedBackupAction(null);
+                  void handleExportSettingsBackup();
                 }}
-                aria-expanded={expandedBackupAction === 'export'}
                 title={lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
                 aria-label={lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
-                className={`flex h-9 items-center justify-center text-[var(--accent-text)] transition-all duration-200 hover:bg-[var(--accent-soft)] active:scale-[0.99] ${
-                  expandedBackupAction === 'export'
-                    ? 'flex-1 gap-1.5 bg-[var(--accent-soft)] px-3'
-                    : expandedBackupAction
-                      ? 'w-11 shrink-0'
-                      : 'flex-1'
-                }`}
+                className="flex min-h-[40px] items-center justify-center gap-1.5 px-2 text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] active:scale-[0.99]"
               >
-                <Download className="h-4 w-4 shrink-0" />
-                {expandedBackupAction === 'export' && (
-                  <span className="whitespace-nowrap text-xs font-bold">
-                    {lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
-                  </span>
-                )}
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span className="whitespace-nowrap text-[11px] font-bold">
+                  {lang === 'tr' ? 'İndir' : 'Export'}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  if (expandedBackupAction === 'import') {
-                    setExpandedBackupAction(null);
-                    backupFileInputRef.current?.click();
-                  } else {
-                    setExpandedBackupAction('import');
-                  }
+                  setExpandedBackupAction(null);
+                  backupFileInputRef.current?.click();
                 }}
-                aria-expanded={expandedBackupAction === 'import'}
                 title={lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
                 aria-label={lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
-                className={`flex h-9 items-center justify-center text-[var(--accent-text)] transition-all duration-200 hover:bg-[var(--accent-soft)] active:scale-[0.99] ${
-                  expandedBackupAction === 'import'
-                    ? 'flex-1 gap-1.5 bg-[var(--accent-soft)] px-3'
-                    : expandedBackupAction
-                      ? 'w-11 shrink-0'
-                      : 'flex-1'
-                }`}
+                className="flex min-h-[40px] items-center justify-center gap-1.5 px-2 text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] active:scale-[0.99]"
               >
-                <Upload className="h-4 w-4 shrink-0" />
-                {expandedBackupAction === 'import' && (
-                  <span className="whitespace-nowrap text-xs font-bold">
-                    {lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
-                  </span>
-                )}
+                <Upload className="h-3.5 w-3.5 shrink-0" />
+                <span className="whitespace-nowrap text-[11px] font-bold">
+                  {lang === 'tr' ? 'Yükle' : 'Import'}
+                </span>
               </button>
               <button
                 type="button"
@@ -8687,20 +8694,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 aria-expanded={expandedBackupAction === 'reset'}
                 title={lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
                 aria-label={lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
-                className={`flex h-9 items-center justify-center text-[var(--danger)] transition-all duration-200 hover:bg-rose-500/10 active:scale-[0.99] ${
-                  expandedBackupAction === 'reset'
-                    ? 'flex-1 gap-1.5 bg-rose-500/15 px-3'
-                    : expandedBackupAction
-                      ? 'w-11 shrink-0'
-                      : 'flex-1'
+                className={`flex min-h-[40px] items-center justify-center gap-1.5 px-2 text-[var(--danger)] transition-colors hover:bg-rose-500/10 active:scale-[0.99] ${
+                  expandedBackupAction === 'reset' ? 'bg-rose-500/15' : ''
                 }`}
               >
                 <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                {expandedBackupAction === 'reset' && (
-                  <span className="whitespace-nowrap text-xs font-bold">
-                    {lang === 'tr' ? 'Ayarları Sıfırla' : 'Reset Settings'}
-                  </span>
-                )}
+                <span className="whitespace-nowrap text-[11px] font-bold">
+                  {lang === 'tr' ? 'Sıfırla' : 'Reset'}
+                </span>
               </button>
             </div>
 

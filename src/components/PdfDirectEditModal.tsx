@@ -525,8 +525,8 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         </div>
       </div>
 
-      {/* Mode Strip (wraps cleanly without right-edge clipping) */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
+      {/* Mode Strip (fixed balanced 4-column grid on mobile) */}
+      <div className="grid grid-cols-4 gap-1.5 border-b border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5 sm:flex sm:flex-wrap sm:items-center">
         {(
           [
             {id: 'edit_text', icon: Type, tr: 'Metin Düzenle', en: 'Edit Text'},
@@ -544,12 +544,12 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
               key={item.id}
               type="button"
               onClick={() => setToolMode(item.id)}
-              className={`flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold whitespace-nowrap ${
+              className={`flex min-h-[36px] min-w-0 items-center justify-center gap-1 rounded-xl px-1.5 text-[10px] font-bold break-normal sm:shrink-0 sm:px-2.5 sm:text-[11px] sm:whitespace-nowrap ${
                 active ? 'morph-accent-btn' : 'border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
               }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span>{isTr ? item.tr : item.en}</span>
+              <span className="break-normal">{isTr ? item.tr : item.en}</span>
             </button>
           );
         })}
@@ -557,10 +557,10 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         <button
           type="button"
           onClick={() => handleInsertBlankPage('lined')}
-          className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)] whitespace-nowrap"
+          className="flex min-h-[36px] min-w-0 items-center justify-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-1.5 text-[10px] font-semibold text-[var(--ink)] break-normal sm:shrink-0 sm:px-2.5 sm:text-[11px] sm:whitespace-nowrap"
         >
           <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
-          <span>{isTr ? '+ Sayfa' : '+ Page'}</span>
+          <span className="break-normal">{isTr ? '+ Sayfa' : '+ Page'}</span>
         </button>
 
         {blocks.length === 0 && !loadingPage && (
@@ -568,10 +568,10 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
             type="button"
             disabled={runningOcr}
             onClick={() => void handleRunOcr()}
-            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 text-[11px] font-bold text-[var(--accent-text)] whitespace-nowrap"
+            className="flex min-h-[36px] min-w-0 items-center justify-center gap-1 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-1.5 text-[10px] font-bold text-[var(--accent-text)] break-normal sm:shrink-0 sm:px-2.5 sm:text-[11px] sm:whitespace-nowrap"
           >
             {runningOcr ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanText className="h-3.5 w-3.5" />}
-            <span>{isTr ? 'OCR ile Metin Bul' : 'Find Text via OCR'}</span>
+            <span className="break-normal">{isTr ? 'OCR Bul' : 'OCR Find'}</span>
           </button>
         )}
       </div>

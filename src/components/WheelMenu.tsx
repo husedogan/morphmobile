@@ -36,6 +36,7 @@ export interface WheelActionItem {
 interface WheelMenuProps {
   open: boolean;
   title?: string;
+  subtitle?: string;
   actions: WheelActionItem[];
   lang: Lang;
   menuStyle?: WheelMenuStylePref;
@@ -619,6 +620,7 @@ function hitWheelTarget(
 export const WheelMenu: React.FC<WheelMenuProps> = ({
   open,
   title,
+  subtitle,
   actions,
   lang,
   menuStyle: rawMenuStyle = 'classic',
@@ -1386,8 +1388,15 @@ export const WheelMenu: React.FC<WheelMenuProps> = ({
         >
           {/* Roadmap Stage 2 #15: Remove truncate whitespace-nowrap clipping on WheelMenu header pill */}
           {title && (
-            <div className="flex min-h-[42px] max-w-full items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-1.5 text-center text-xs font-bold leading-tight tracking-wide break-normal text-[var(--ink)] shadow-lg">
-              <span className="break-normal">{title}</span>
+            <div className="flex flex-col items-center gap-1">
+              <div className="flex min-h-[42px] max-w-full items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-1.5 text-center text-xs font-bold leading-tight tracking-wide break-normal text-[var(--ink)] shadow-lg">
+                <span className="break-normal">{title}</span>
+              </div>
+              {subtitle && (
+                <p className="max-w-[280px] rounded-full border border-[var(--line)]/80 bg-[var(--surface)]/95 px-3 py-1 text-center text-[10.5px] font-medium leading-tight break-normal text-[var(--muted)] shadow">
+                  {subtitle}
+                </p>
+              )}
             </div>
           )}
           {canTopCustomize && (

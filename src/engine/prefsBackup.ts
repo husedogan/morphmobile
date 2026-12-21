@@ -65,6 +65,58 @@ export interface ValidatePrefsOptions {
   defaultWheelConfig?: WheelConfigPrefs;
 }
 
+export type SkippedPrefReason = 'secret' | 'dev' | 'exp' | 'invalid';
+
+export interface PrefsImportSummary {
+  patch: Partial<Prefs>;
+  appliedCount: number;
+  skippedCount: number;
+  skippedByReason: Record<SkippedPrefReason, number>;
+}
+
+/**
+ * Summarizes an imported Prefs JSON object without leaking skipped key names to user UI.
+ */
+export function summarizeImportedPrefsPatch(
+  raw: unknown,
+  options: ValidatePrefsOptions = {}
+): PrefsImportSummary {
+  const skippedByReason: Record<SkippedPrefReason, number> = {
+    secret: 0,
+    dev: 0,
+    exp: 0,
+    invalid: 0,
+  };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {patch: {}, appliedCount: 0, skippedCount: 0, skippedByReason};
+  }
+  const includeAdminOnly = options.includeAdminOnly ?? true;
+  const obj = raw as Record<string, unknown>;
+  const patch = validateImportedPrefsPatch(raw, options) ?? {};
+  const appliedKeys = new Set<string>(Object.keys(patch));
+
+  for (const key of Object.keys(obj)) {
+    if (appliedKeys.has(key)) continue;
+    // Compatibility alias for SponsorBlock categories
+    if (key === 'proDlSponsorBlockCategories' && appliedKeys.has('proDlSponsorBlockCats')) continue;
+    if (key === 'downloadShield' && obj.downloadShield && typeof obj.downloadShield === 'object') continue;
+    if (!includeAdminOnly && BACKUP_SECRET_PREF_KEYS.has(key)) {
+      skippedByReason.secret += 1;
+    } else if (!includeAdminOnly && key.startsWith('dev')) {
+      skippedByReason.dev += 1;
+    } else if (!includeAdminOnly && key.startsWith('exp')) {
+      skippedByReason.exp += 1;
+    } else {
+      skippedByReason.invalid += 1;
+    }
+  }
+
+  const appliedCount = appliedKeys.size;
+  const skippedCount =
+    skippedByReason.secret + skippedByReason.dev + skippedByReason.exp + skippedByReason.invalid;
+  return {patch, appliedCount, skippedCount, skippedByReason};
+}
+
 /**
  * Single source of truth for validating imported Prefs JSON in both SettingsScreen and AdminPanel.
  */

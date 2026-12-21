@@ -1087,7 +1087,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           </h1>
           {!simpleMode && items.length > 0 && (
             <p className="mt-0.5 truncate text-xs text-[var(--muted)] sm:text-sm">
-              {`${t('HistoryLabel', lang)} · ${items.length} ${t('HistoryRecords', lang)}`}
+              <span className="sm:hidden">{`${items.length} ${t('HistoryRecords', lang)}`}</span>
+              <span className="hidden sm:inline">{`${t('HistoryLabel', lang)} · ${items.length} ${t('HistoryRecords', lang)}`}</span>
             </p>
           )}
         </div>
@@ -1115,14 +1116,16 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                     return !v;
                   });
                 }}
-                className={`flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                aria-label={selectMode ? t('Cancel', lang) : lang === 'tr' ? 'Seç' : 'Select'}
+                title={selectMode ? t('Cancel', lang) : lang === 'tr' ? 'Seç' : 'Select'}
+                className={`flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors sm:px-3.5 ${
                   selectMode
                     ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
                     : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]'
                 }`}
               >
                 <CheckSquare className="h-3.5 w-3.5 shrink-0" />
-                <span>{selectMode ? t('Cancel', lang) : lang === 'tr' ? 'Seç' : 'Select'}</span>
+                <span className="hidden sm:inline">{selectMode ? t('Cancel', lang) : lang === 'tr' ? 'Seç' : 'Select'}</span>
               </button>
             )}
             <button
@@ -1130,10 +1133,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               onClick={() => setConfirmClear(true)}
               aria-label={t('ClearLibrary', lang)}
               title={t('ClearLibrary', lang)}
-              className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-semibold whitespace-nowrap text-[var(--danger)] hover:border-[var(--danger)]"
+              className="flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold whitespace-nowrap text-[var(--danger)] hover:border-[var(--danger)] sm:px-3.5"
             >
               <Trash2 className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden min-[380px]:inline">{t('ClearLibrary', lang)}</span>
+              <span className="hidden sm:inline">{t('ClearLibrary', lang)}</span>
             </button>
           </>
         )}

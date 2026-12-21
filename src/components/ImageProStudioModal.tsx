@@ -363,6 +363,7 @@ interface ImageProStudioModalProps {
   initialTab?: ImageProTab;
   onClose: () => void;
   onExportBlob: (blob: Blob, fileName: string, toolLabel: string) => void;
+  onExportBlobs?: (outputs: Array<{blob: Blob; name: string}>, toolLabel: string) => void;
   onShowToast?: (msg: string) => void;
 }
 
@@ -375,6 +376,7 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
   initialTab = 'compare',
   onClose,
   onExportBlob,
+  onExportBlobs,
   onShowToast,
 }) => {
   const isTr = lang === 'tr';
@@ -702,7 +704,9 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
       return fallback === 'jpeg' ? 'jpg' : fallback;
     };
 
-    const processSingleFile = async (itemFile: File) => {
+    const processSingleFile = async (
+      itemFile: File
+    ): Promise<{blob: Blob; name: string; toolLabel: string} | null> => {
       const stem = itemFile.name.replace(/\.[^.]+$/, '');
       if (tab === 'compare') {
         const currentKey = `${cmpFormat}:${cmpQuality}:${cmpMaxW}`;
@@ -711,46 +715,67 @@ export const ImageProStudioModal: React.FC<ImageProStudioModalProps> = ({
             ? cmpPreview
             : await renderLiveImagePreview(itemFile, cmpFormat, cmpQuality / 100, cmpMaxW);
         const ext = extFromMime(preview.blob.type || preview.mime, cmpFormat);
-        onExportBlob(preview.blob, `${stem}_q${cmpQuality}.${ext}`, isTr ? 'Canlı Sıkıştırma' : 'Live Compare Compress');
+        return {blob: preview.blob, name: `${stem}_q${cmpQuality}.${ext}`, toolLabel: isTr ? 'Canlı Sıkıştırma' : 'Live Compare Compress'};
       } else if (tab === 'target_kb') {
         const res =
           itemFile === file && targetResult
             ? targetResult
             : await compressImageToTargetKb(itemFile, targetKb, targetFmt);
         const ext = res.ext || extFromMime(res.blob.type, targetFmt);
-        onExportBlob(res.blob, `${stem}_${targetKb}kb.${ext}`, isTr ? 'Hedef Boyut Sıkıştırma' : 'Target KB Compress');
+        return {blob: res.blob, name: `${stem}_${targetKb}kb.${ext}`, toolLabel: isTr ? 'Hedef Boyut Sıkıştırma' : 'Target KB Compress'};
       } else if (tab === 'bg_palette') {
         const out = itemFile === file && bgBlob ? bgBlob : await runBgRemoveForFile(itemFile);
-        onExportBlob(out, `${stem}_nobg.png`, isTr ? 'Arka Plan Silici' : 'Background Remover');
+        return {blob: out, name: `${stem}_nobg.png`, toolLabel: isTr ? 'Arka Plan Silici' : 'Background Remover'};
       } else if (tab === 'modern') {
         if (modernFmt === 'ico') {
           const ico = await encodeIcoFromImage(itemFile);
-          onExportBlob(ico, `${stem}.ico`, isTr ? 'ICO Dönüştürücü' : 'ICO Generator');
+          return {blob: ico, name: `${stem}.ico`, toolLabel: isTr ? 'ICO Dönüştürücü' : 'ICO Generator'};
         } else {
           const res = await renderLiveImagePreview(itemFile, modernFmt, 0.88, 0);
           const ext = extFromMime(res.blob.type || res.mime, modernFmt);
-          onExportBlob(res.blob, `${stem}.${ext}`, isTr ? 'Modern Format Dönüştürücü' : 'Modern Image Export');
+          return {blob: res.blob, name: `${stem}.${ext}`, toolLabel: isTr ? 'Modern Format Dönüştürücü' : 'Modern Image Export'};
         }
       }
+      return null;
     };
 
     setBusy(true);
     try {
       if (queue.length === 1) {
-        await processSingleFile(queue[0]);
+        const single = await processSingleFile(queue[0]);
+        if (single) {
+          if (onExportBlobs) {
+            onExportBlobs([{blob: single.blob, name: single.name}], single.toolLabel);
+          } else {
+            onExportBlob(single.blob, single.name, single.toolLabel);
+          }
+        }
         onClose();
       } else {
+        const outputs: Array<{blob: Blob; name: string}> = [];
+        let batchLabel = isTr ? 'Toplu Görsel İşlem' : 'Batch Image Export';
         for (let i = 0; i < queue.length; i++) {
           const itemFile = queue[i];
           setBatchProgress({current: i + 1, total: queue.length, fileName: itemFile.name});
           await new Promise<void>((r) => window.setTimeout(r, 0));
-          await processSingleFile(itemFile);
+          const res = await processSingleFile(itemFile);
+          if (res) {
+            outputs.push({blob: res.blob, name: res.name});
+            batchLabel = res.toolLabel;
+          }
         }
-        onShowToast?.(
-          isTr
-            ? `${queue.length} görsel toplu olarak işlendi ve dışa aktarıldı.`
-            : `Processed and exported ${queue.length} images.`
-        );
+        if (outputs.length > 0) {
+          if (onExportBlobs) {
+            onExportBlobs(outputs, batchLabel);
+          } else {
+            for (const o of outputs) onExportBlob(o.blob, o.name, batchLabel);
+            onShowToast?.(
+              isTr
+                ? `${outputs.length} görsel toplu olarak işlendi ve dışa aktarıldı.`
+                : `Processed and exported ${outputs.length} images.`
+            );
+          }
+        }
         onClose();
       }
     } catch (err) {

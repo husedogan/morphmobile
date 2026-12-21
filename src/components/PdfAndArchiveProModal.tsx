@@ -2811,7 +2811,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         </div>
 
         {/* Tabs */}
-        <div className="flex flex-wrap gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5">
+        <div className="grid grid-cols-5 gap-1 border-b border-[var(--line)] bg-[var(--inset)] p-1.5">
           {(
             [
               {id: 'pdf_organize' as const, icon: FileText, tr: 'Sayfa', en: 'Pages'},
@@ -2828,12 +2828,12 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex min-h-[44px] min-w-[88px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[10.5px] font-bold whitespace-nowrap transition-colors sm:min-w-0 sm:flex-row sm:gap-1.5 sm:text-xs ${
+                className={`flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[9.5px] font-bold break-normal transition-colors sm:flex-row sm:gap-1.5 sm:px-2 sm:text-xs ${
                   active ? 'morph-accent-btn shadow-sm' : 'text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span>{isTr ? item.tr : item.en}</span>
+                <span className="break-normal">{isTr ? item.tr : item.en}</span>
               </button>
             );
           })}
@@ -3337,7 +3337,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                     ? `${pageRedactions.length}/${redactions.length}`
                     : String(pageRedactions.length);
                 return (
-                  <div className="flex flex-wrap gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1.5">
+                  <div className="grid grid-cols-4 gap-1 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-1.5">
                     {(
                       [
                         {id: 'redact' as const, icon: ShieldAlert, tr: `Sansür (${redactBadge})`, en: `Redact (${redactBadge})`},
@@ -3353,12 +3353,12 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                           key={modeBtn.id}
                           type="button"
                           onClick={() => setSignToolMode(modeBtn.id)}
-                          className={`flex min-h-[40px] min-w-[84px] flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 text-[11px] font-bold break-normal ${
+                          className={`flex min-h-[40px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[9.5px] font-bold break-normal sm:flex-row sm:gap-1.5 sm:px-2 sm:text-[11px] ${
                             active ? 'morph-accent-btn shadow-sm' : 'text-[var(--muted)] hover:text-[var(--ink)]'
                           }`}
                         >
                           <Icon className="h-3.5 w-3.5 shrink-0" />
-                          <span>{isTr ? modeBtn.tr : modeBtn.en}</span>
+                          <span className="break-normal">{isTr ? modeBtn.tr : modeBtn.en}</span>
                         </button>
                       );
                     })}
@@ -4782,7 +4782,21 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                   <Plus className="h-3.5 w-3.5" />
                   <span>{isTr ? 'Arşive Dosya Ekle' : 'Add Files'}</span>
                 </button>
-                {zipObj && (
+                {!zipObj && !archiveLoading && !archiveNeedsPassword && (
+                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--line)] bg-[var(--inset)]/60 px-4 py-10 text-center">
+                  <Archive className="mb-2.5 h-8 w-8 text-[var(--accent-text)] opacity-80" />
+                  <p className="text-xs font-bold text-[var(--ink)]">
+                    {isTr ? 'Henüz arşiv yüklenmedi' : 'No archive loaded yet'}
+                  </p>
+                  <p className="mt-1 max-w-[280px] text-[11px] leading-relaxed text-[var(--muted)]">
+                    {isTr
+                      ? 'ZIP, RAR veya 7z dosyası açarak içeriği inceleyebilir ya da yukarıdan dosya ekleyip yeni ZIP/7z oluşturabilirsin.'
+                      : 'Open a ZIP, RAR, or 7z file to inspect its contents, or add files above to build a new ZIP/7z archive.'}
+                  </p>
+                </div>
+              )}
+
+              {zipObj && (
                   <div className="ml-auto flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
@@ -4837,6 +4851,20 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                   >
                     {isTr ? 'Kilidi Aç' : 'Unlock'}
                   </button>
+                </div>
+              )}
+
+              {!zipObj && !archiveLoading && !archiveNeedsPassword && (
+                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--line)] bg-[var(--inset)]/60 px-4 py-10 text-center">
+                  <Archive className="mb-2.5 h-8 w-8 text-[var(--accent-text)] opacity-80" />
+                  <p className="text-xs font-bold text-[var(--ink)]">
+                    {isTr ? 'Henüz arşiv yüklenmedi' : 'No archive loaded yet'}
+                  </p>
+                  <p className="mt-1 max-w-[280px] text-[11px] leading-relaxed text-[var(--muted)]">
+                    {isTr
+                      ? 'ZIP, RAR veya 7z dosyası açarak içeriği inceleyebilir ya da yukarıdan dosya ekleyip yeni ZIP/7z oluşturabilirsin.'
+                      : 'Open a ZIP, RAR, or 7z file to inspect its contents, or add files above to build a new ZIP/7z archive.'}
+                  </p>
                 </div>
               )}
 
@@ -4990,11 +5018,13 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                 <div>
                   <p className="text-xs font-bold text-[var(--ink)]">
                     {isTr
-                      ? `Otomasyon Tarifleri (${studioFiles.length} Stüdyo dosyasına uygulanır)`
-                      : `Automation Pipelines (Runs on ${studioFiles.length} Studio files)`}
+                      ? `Otomasyon Tarifleri (${pipelines.length})`
+                      : `Automation Pipelines (${pipelines.length})`}
                   </p>
                   <p className="text-[11px] text-[var(--muted)]">
-                    {isTr ? 'Çok adımlı işlemleri tek tuşla toplu çalıştır' : 'Run multi-step workflows in 1 tap'}
+                    {isTr
+                      ? `Çok adımlı işlemleri tek tuşla çalıştır · Stüdyo: ${studioFiles.length} dosya`
+                      : `Run multi-step workflows in 1 tap · Studio: ${studioFiles.length} file(s)`}
                   </p>
                 </div>
                 <button
