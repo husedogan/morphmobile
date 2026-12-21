@@ -2042,8 +2042,19 @@ export default function App() {
         filename: options.filename?.trim() || undefined,
       };
 
+      const queueItemId = isQueueItem ? options.queueItemId?.trim() || '' : '';
+      let unregisterQueueAbort: (() => void) | null = null;
+      let queueStoreMod: typeof import('./engine/downloadQueueStore') | null = null;
       if (isQueueItem) {
         queueAbortsRef.current.add(ctrl);
+        if (queueItemId) {
+          try {
+            queueStoreMod = await import('./engine/downloadQueueStore');
+            unregisterQueueAbort = queueStoreMod.registerQueueItemAbort(queueItemId, ctrl);
+          } catch {
+            // Queue store progress binding optional
+          }
+        }
       } else {
         jobPausedRef.current = false;
         setJobPaused(false);
@@ -2153,8 +2164,15 @@ export default function App() {
           options.format || 'video',
           title,
           (progress, step, meta) => {
-            if (!ctrl.signal.aborted && !isQueueItem && jobIdCounterRef.current === runId) {
-              const cleanStep = sanitizeTelemetryStep(step);
+            if (ctrl.signal.aborted) return;
+            const cleanStep = sanitizeTelemetryStep(step);
+            if (isQueueItem) {
+              if (queueItemId && queueStoreMod) {
+                queueStoreMod.reportQueueItemEngineProgress(queueItemId, progress, cleanStep, meta);
+              }
+              return;
+            }
+            if (jobIdCounterRef.current === runId) {
               if (cleanStep.includes('yedek') || cleanStep.toLowerCase().includes('backup engine')) {
                 fallbackNotice = cleanStep;
               }
@@ -2407,6 +2425,7 @@ export default function App() {
       } finally {
         if (isQueueItem) {
           queueAbortsRef.current.delete(ctrl);
+          unregisterQueueAbort?.();
         }
       }
     },

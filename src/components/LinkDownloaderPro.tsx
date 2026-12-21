@@ -86,15 +86,13 @@ import {isNativeApp} from '../engine/nativeBridge';
 import {WebIdmBrowserModal} from './WebIdmBrowserModal';
 import {resolveAutoCategoryForFile} from '../engine/workspaceProStore';
 import {
-  clearQueue as clearPersistentQueue,
   getDownloadQueueSnapshot,
   setQueueConcurrencyPref,
   setQueueItems,
   startPersistentQueue,
-  stopQueue as stopPersistentQueue,
   subscribeDownloadQueue,
-  toggleQueuePause,
 } from '../engine/downloadQueueStore';
+import {DownloadQueueBanner, DownloadQueuePanel} from './DownloadQueuePanel';
 import {expandUrlPattern} from '../engine/urlBatchGenerator';
 import {loadCookieVaultRaw, saveCookieVaultRaw} from '../engine/cookieVault';
 import {setPendingDownloadRuntimeHints} from '../engine/linkDownloader';
@@ -1355,6 +1353,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             ...(item.pairedAudioUrl ? {pairedAudioUrl: item.pairedAudioUrl} : {}),
             ...(item.isHls ? {hlsMux: '1', forceHls: '1'} : {}),
             queueMode: '1',
+            queueItemId: item.id,
           })
         );
       },
@@ -2446,6 +2445,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           />
         );
       })()}
+
+      {/* Live Background Queue Summary Strip (visible across Quick Download, Queue, and Sniffer tabs) */}
+      {showQueueTab && (
+        <DownloadQueueBanner
+          queueSnap={queueSnap}
+          lang={lang}
+          isOnQueueTab={activeTab === 'queue'}
+          onOpenQueueTab={() => setActiveTab('queue')}
+          onCancelAll={() => onCancelQueue?.()}
+        />
+      )}
 
       {/* Collapsible History Drawer */}
       {showHistory && (
@@ -3725,300 +3735,22 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
       {/* ==================== TAB 2: MULTI-LINK QUEUE ==================== */}
       {activeTab === 'queue' && showQueueTab && (
-        <div className="mt-4 space-y-4">
-          {renderLinkErrorCard()}
-          <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
-            <p className="text-xs font-bold text-[var(--ink)]">
-              {isTr ? 'Çoklu Bağlantı / Oynatma Listesi Ekle' : 'Add Multiple Links / Playlist'}
-            </p>
-            <textarea
-              rows={3}
-              value={queuePasteText}
-              onChange={(e) => setQueuePasteText(e.target.value)}
-              placeholder={
-                isTr
-                  ? 'Her satıra bir bağlantı yapıştır:\nhttps://youtu.be/...\nhttps://instagram.com/reel/...'
-                  : 'Paste one URL per line:\nhttps://youtu.be/...\nhttps://instagram.com/reel/...'
-              }
-              className="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 font-mono text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
-            />
-            <div className="mt-2.5 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleAddQueueUrls}
-                className="morph-accent-btn flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl text-xs font-bold"
-              >
-                <Plus className="h-4 w-4" />
-                <span>{isTr ? 'Kuyruğa Ekle' : 'Add to Queue'}</span>
-              </button>
-              {queue.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearPersistentQueue(() => onCancelQueue?.());
-                  }}
-                  className="flex h-[42px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--danger)]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>{isTr ? 'Temizle' : 'Clear'}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {queue.length > 0 && (() => {
-            const allSelected = queue.every((q) => q.selected);
-            const failedCount = queue.filter((q) => q.status === 'error').length;
-            return (
-              <div className="space-y-3 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono-num text-xs font-bold text-[var(--ink)]">
-                    {isTr
-                      ? `Kuyruk (${queue.filter((q) => q.selected).length}/${queue.length} seçili)`
-                      : `Queue (${queue.filter((q) => q.selected).length}/${queue.length} selected)`}
-                  </span>
-
-                  {/* 1x / 2x / 3x Concurrency Toggle */}
-                  <div className="flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1">
-                    <span className="px-1.5 text-[10px] font-bold text-[var(--muted)]">
-                      {isTr ? 'Eşzamanlı' : 'Parallel'}
-                    </span>
-                    {([1, 2, 3] as const).map((n) => {
-                      const active = queueConcurrency === n;
-                      return (
-                        <button
-                          key={n}
-                          type="button"
-                          disabled={queueRunning}
-                          onClick={() => {
-                            setQueueConcurrency(n);
-                            onChangePrefs?.((p) => ({...p, proDlQueueConcurrency: n}));
-                          }}
-                          className={`font-mono-num min-h-[32px] min-w-[34px] rounded-lg border px-2 text-[11px] font-bold transition-colors disabled:opacity-50 ${
-                            active
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
-                              : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          {n}×
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Action Bar: Select All + Retry Failed + Start / Pause / Stop */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={queueRunning}
-                    onClick={() => {
-                      setQueue((prev) => {
-                        const next = prev.map((q) => ({...q, selected: !allSelected}));
-                        saveDownloadQueue(next);
-                        return next;
-                      });
-                    }}
-                    className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-45"
-                  >
-                    {allSelected ? (
-                      <Square className="h-3.5 w-3.5 text-[var(--muted)]" />
-                    ) : (
-                      <CheckSquare className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                    )}
-                    <span className="break-normal">
-                      {allSelected
-                        ? isTr
-                          ? 'Seçimi Kaldır'
-                          : 'Clear Selection'
-                        : isTr
-                          ? 'Tümünü Seç'
-                          : 'Select All'}
-                    </span>
-                  </button>
-
-                  {!queueRunning && failedCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQueue((prev) => {
-                          const next = prev.map((q) =>
-                            q.status === 'error'
-                              ? {...q, status: 'pending' as const, error: undefined, selected: true}
-                              : q
-                          );
-                          saveDownloadQueue(next);
-                          return next;
-                        });
-                      }}
-                      className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-amber-500/45 bg-amber-500/12 px-3 text-xs font-bold text-amber-700 dark:text-amber-400 transition-colors hover:bg-amber-500/20"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      <span className="break-normal">
-                        {isTr ? `Hatalıları Tekrar Dene (${failedCount})` : `Retry Failed (${failedCount})`}
-                      </span>
-                    </button>
-                  )}
-
-                  {queueRunning ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          toggleQueuePause();
-                          if (!queuePaused) {
-                            onCancelQueue?.();
-                          }
-                        }}
-                        className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--accent)] bg-[var(--accent)]/15 px-3 text-xs font-bold text-[var(--accent-text)]"
-                      >
-                        {queuePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                        <span className="break-normal">
-                          {queuePaused ? (isTr ? 'Devam Et' : 'Resume') : isTr ? 'Duraklat' : 'Pause'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          stopPersistentQueue(() => onCancelQueue?.());
-                        }}
-                        className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--danger)]/50 bg-[var(--danger)]/12 px-3 text-xs font-bold text-[var(--danger)]"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        <span className="break-normal">{isTr ? 'Durdur' : 'Stop'}</span>
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={!queue.some((q) => q.selected && q.status !== 'done')}
-                      onClick={handleRunQueue}
-                      className="morph-accent-btn ml-auto flex min-h-[42px] items-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-45"
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      <span className="break-normal">
-                        {isTr ? 'Kuyruğu Başlat' : 'Start Queue'}
-                      </span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
-                  {queue.map((item, qIdx) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 py-2"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQueue((prev) => {
-                            const next = prev.map((q) =>
-                              q.id === item.id ? {...q, selected: !q.selected} : q
-                            );
-                            saveDownloadQueue(next);
-                            return next;
-                          });
-                        }}
-                        aria-label={isTr ? 'Öğeyi seç' : 'Select item'}
-                        className="flex min-h-[42px] min-w-[36px] shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)]/80 text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]/50"
-                      >
-                        {item.selected ? (
-                          <CheckSquare className="h-4 w-4" />
-                        ) : (
-                          <Square className="h-4 w-4 text-[var(--muted)]" />
-                        )}
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <LongPressTruncatedText
-                          as="p"
-                          lang={lang}
-                          text={item.title || item.url}
-                          className="truncate text-xs font-semibold text-[var(--ink)]"
-                        />
-                        <p className="truncate font-mono text-[10px] text-[var(--muted)]">{item.url}</p>
-                        {item.status === 'error' && item.error && (
-                          <p className="mt-0.5 break-normal text-[10px] leading-snug text-[var(--danger)]">{item.error}</p>
-                        )}
-                      </div>
-                      {!queueRunning && queue.length > 1 && (
-                        <div className="flex shrink-0 flex-col gap-0.5">
-                          <button
-                            type="button"
-                            disabled={qIdx === 0}
-                            onClick={() => {
-                              setQueue((prev) => {
-                                if (qIdx <= 0) return prev;
-                                const next = prev.slice();
-                                [next[qIdx - 1], next[qIdx]] = [next[qIdx], next[qIdx - 1]];
-                                saveDownloadQueue(next);
-                                return next;
-                              });
-                            }}
-                            aria-label={isTr ? 'Yukarı taşı' : 'Move up'}
-                            className="flex h-5 w-5 items-center justify-center rounded border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-30"
-                          >
-                            <ChevronUp className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={qIdx === queue.length - 1}
-                            onClick={() => {
-                              setQueue((prev) => {
-                                if (qIdx >= prev.length - 1) return prev;
-                                const next = prev.slice();
-                                [next[qIdx + 1], next[qIdx]] = [next[qIdx], next[qIdx + 1]];
-                                saveDownloadQueue(next);
-                                return next;
-                              });
-                            }}
-                            aria-label={isTr ? 'Aşağı taşı' : 'Move down'}
-                            className="flex h-5 w-5 items-center justify-center rounded border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-30"
-                          >
-                            <ChevronDown className="h-3 w-3" />
-                          </button>
-                        </div>
-                      )}
-                      <span
-                        className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                          item.status === 'done'
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                            : item.status === 'downloading'
-                              ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                              : item.status === 'error'
-                                ? 'bg-red-500/15 text-red-700 dark:text-red-400'
-                                : 'bg-[var(--surface)] text-[var(--muted)]'
-                        }`}
-                      >
-                        {item.status === 'done'
-                          ? isTr ? 'Tamam' : 'Done'
-                          : item.status === 'downloading'
-                            ? isTr ? 'İniyor...' : 'Running'
-                            : item.status === 'error'
-                              ? isTr ? 'Hata' : 'Error'
-                              : isTr ? 'Bekliyor' : 'Pending'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQueue((prev) => {
-                            const next = prev.filter((q) => q.id !== item.id);
-                            saveDownloadQueue(next);
-                            return next;
-                          });
-                        }}
-                        aria-label={isTr ? 'Kaldır' : 'Remove'}
-                        className="flex min-h-[38px] min-w-[36px] shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)]/80 text-[var(--muted)] transition-colors hover:border-[var(--danger)]/50 hover:text-[var(--danger)]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            );
-          })()}
-        </div>
+        <DownloadQueuePanel
+          queueSnap={queueSnap}
+          queuePasteText={queuePasteText}
+          onChangeQueuePasteText={setQueuePasteText}
+          onAddQueueUrls={handleAddQueueUrls}
+          onStartQueue={handleRunQueue}
+          onCancelAll={() => onCancelQueue?.()}
+          onChangeConcurrency={(n) => {
+            setQueueConcurrency(n);
+            onChangePrefs?.((p) => ({...p, proDlQueueConcurrency: n}));
+          }}
+          defaultVideoQuality={prefs?.proDlDefaultQuality || quality || '1080p'}
+          defaultAudioQuality={prefs?.proDlDefaultAudioQuality || 'mp3_320'}
+          lang={lang}
+          errorCard={renderLinkErrorCard()}
+        />
       )}
 
       {/* ==================== TAB 3: STREAM SNIFFER ==================== */}

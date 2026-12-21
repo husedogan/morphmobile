@@ -1,5 +1,4 @@
 // [Roadmap 1.8 & 3C] Persistent background download queue store that survives LinkDownloaderPro unmount
-import {PluginListenerHandle} from '@capacitor/core';
 import {Prefs} from '../data/models';
 import {
   DownloadQueueItem,
@@ -7,8 +6,6 @@ import {
   loadDownloadQueue,
   saveDownloadQueue,
 } from './linkMetadata';
-import {MorphEnginesNative} from './morphEnginesBridge';
-import {isNativeApp} from './nativeBridge';
 import {checkQueueChargeWifiSchedule} from './linkDownloader';
 import {isWithinScheduleWindow} from './urlBatchGenerator';
 
@@ -16,16 +13,24 @@ export interface QueueItemLiveProgress {
   percent: number;
   speedBps?: number;
   phase?: string;
+  stepText?: string;
   bytesLoaded?: number;
   bytesTotal?: number;
+  retryCount?: number;
+  maxRetries?: number;
+  retryInSec?: number;
 }
 
 export interface PersistentQueueItem extends DownloadQueueItem {
   percent?: number;
   speedBps?: number;
   phase?: string;
+  stepText?: string;
   bytesLoaded?: number;
   bytesTotal?: number;
+  retryCount?: number;
+  maxRetries?: number;
+  retryInSec?: number;
   thumbnail?: string;
   durationSec?: number;
   skippedDuplicate?: boolean;
@@ -41,6 +46,17 @@ export interface DownloadQueueSnapshot {
   activeItemIds: string[];
 }
 
+export interface QueueSummaryStats {
+  total: number;
+  selected: number;
+  pending: number;
+  active: number;
+  done: number;
+  failed: number;
+  overallPct: number;
+  totalSpeedBps: number;
+}
+
 export type QueueTaskRunner = (
   item: PersistentQueueItem,
   reportProgress: (patch: Partial<QueueItemLiveProgress>) => void
@@ -49,6 +65,9 @@ export type QueueTaskRunner = (
 type QueueListener = () => void;
 
 const listeners = new Set<QueueListener>();
+
+const MAX_TRANSIENT_RETRIES = 2;
+const TRANSIENT_RETRY_DELAYS_MS = [2000, 5000];
 
 let state: DownloadQueueSnapshot = {
   items: loadDownloadQueue().map((item) =>
@@ -66,7 +85,9 @@ let state: DownloadQueueSnapshot = {
 let stoppedFlag = false;
 let pausedFlag = false;
 let activeCancelCallback: (() => void) | null = null;
-let nativeProgressHandles: PluginListenerHandle[] = [];
+let activeAttemptedIds: Set<string> | null = null;
+const itemAbortControllers = new Map<string, AbortController>();
+const cancelledItemIds = new Set<string>();
 
 function emit(): void {
   for (const fn of listeners) {
@@ -119,9 +140,76 @@ export function subscribeDownloadQueue(listener: QueueListener): () => void {
   };
 }
 
+export function computeQueueSummary(snap: DownloadQueueSnapshot): QueueSummaryStats {
+  const items = snap.items;
+  let selected = 0;
+  let pending = 0;
+  let active = 0;
+  let done = 0;
+  let failed = 0;
+  let totalSpeedBps = 0;
+  let pctSum = 0;
+  let pctTargetCount = 0;
+
+  for (const it of items) {
+    if (it.selected) selected += 1;
+    if (it.status === 'done') {
+      done += 1;
+      if (it.selected || snap.running) {
+        pctSum += 100;
+        pctTargetCount += 1;
+      }
+    } else if (it.status === 'downloading') {
+      active += 1;
+      pctSum += Math.max(0, Math.min(99, it.percent ?? 0));
+      pctTargetCount += 1;
+      if (it.speedBps && it.speedBps > 0) totalSpeedBps += it.speedBps;
+    } else if (it.status === 'error') {
+      failed += 1;
+    } else {
+      pending += 1;
+      if (it.selected) {
+        pctTargetCount += 1;
+      }
+    }
+  }
+
+  const overallPct = pctTargetCount > 0 ? Math.min(100, Math.round(pctSum / pctTargetCount)) : 0;
+  return {
+    total: items.length,
+    selected,
+    pending,
+    active,
+    done,
+    failed,
+    overallPct,
+    totalSpeedBps,
+  };
+}
+
+export function isTransientQueueError(message: string | undefined): boolean {
+  const s = (message || '').toLowerCase();
+  if (!s) return false;
+  if (
+    /cancelled|iptal|\b401\b|\b403\b|\b404\b|\b410\b|forbidden|not found|debrid|drm|cloudflare|desteklenmiyor|unsupported|geçersiz|invalid url|sessiz video/.test(
+      s
+    )
+  ) {
+    return false;
+  }
+  return /\b429\b|\b502\b|\b503\b|\b504\b|\b500\b|too many requests|rate[- ]?limit|hız sınırı|timeout|timed out|zaman aşımı|network|bağlantı|failed to fetch|econnreset|etimedout|eai_again|socket|offline|geçici|temporarily|reset by peer/.test(
+    s
+  );
+}
+
 export function setQueueConcurrencyPref(n: 1 | 2 | 3): void {
   if (state.concurrency === n) return;
   updateState({concurrency: n});
+}
+
+export function dismissQueueScheduleNotice(): void {
+  if (!state.scheduleNotice) return;
+  updateState({scheduleNotice: null});
 }
 
 export function setQueueItems(
@@ -145,7 +233,57 @@ export function addQueueItems(newItems: PersistentQueueItem[]): number {
   return filtered.length;
 }
 
+export function registerQueueItemAbort(id: string, ctrl: AbortController): () => void {
+  itemAbortControllers.set(id, ctrl);
+  return () => {
+    if (itemAbortControllers.get(id) === ctrl) {
+      itemAbortControllers.delete(id);
+    }
+  };
+}
+
+export function cancelQueueItem(id: string): void {
+  cancelledItemIds.add(id);
+  const ctrl = itemAbortControllers.get(id);
+  if (ctrl) {
+    try {
+      ctrl.abort();
+    } catch {
+      // ignore
+    }
+    itemAbortControllers.delete(id);
+  }
+  updateState(
+    {
+      items: state.items.map((q) =>
+        q.id === id && q.status === 'downloading'
+          ? {
+              ...q,
+              status: 'pending' as const,
+              percent: undefined,
+              speedBps: undefined,
+              phase: undefined,
+              stepText: undefined,
+              bytesLoaded: undefined,
+              bytesTotal: undefined,
+              retryCount: undefined,
+              maxRetries: undefined,
+              retryInSec: undefined,
+              error: undefined,
+            }
+          : q
+      ),
+      activeItemIds: state.activeItemIds.filter((x) => x !== id),
+    },
+    true
+  );
+}
+
 export function removeQueueItem(id: string): void {
+  if (itemAbortControllers.has(id) || state.activeItemIds.includes(id)) {
+    cancelQueueItem(id);
+  }
+  activeAttemptedIds?.delete(id);
   updateState(
     {
       items: state.items.filter((q) => q.id !== id),
@@ -153,6 +291,12 @@ export function removeQueueItem(id: string): void {
     },
     true
   );
+}
+
+export function clearCompletedQueueItems(): void {
+  const remaining = state.items.filter((q) => q.status !== 'done');
+  if (remaining.length === state.items.length) return;
+  updateState({items: remaining}, true);
 }
 
 export function toggleQueueItemSelected(id: string): void {
@@ -202,7 +346,41 @@ export function toggleQueueItemMode(
   );
 }
 
+export function retryQueueItem(id: string): void {
+  cancelledItemIds.delete(id);
+  activeAttemptedIds?.delete(id);
+  updateState(
+    {
+      items: state.items.map((q) =>
+        q.id === id && q.status !== 'downloading'
+          ? {
+              ...q,
+              status: 'pending' as const,
+              error: undefined,
+              percent: undefined,
+              speedBps: undefined,
+              phase: undefined,
+              stepText: undefined,
+              bytesLoaded: undefined,
+              bytesTotal: undefined,
+              retryCount: undefined,
+              maxRetries: undefined,
+              retryInSec: undefined,
+              selected: true,
+            }
+          : q
+      ),
+    },
+    true
+  );
+}
+
 export function retryFailedQueueItems(): void {
+  const failedIds = state.items.filter((q) => q.status === 'error').map((q) => q.id);
+  for (const id of failedIds) {
+    cancelledItemIds.delete(id);
+    activeAttemptedIds?.delete(id);
+  }
   updateState(
     {
       items: state.items.map((q) =>
@@ -214,6 +392,12 @@ export function retryFailedQueueItems(): void {
               percent: undefined,
               speedBps: undefined,
               phase: undefined,
+              stepText: undefined,
+              bytesLoaded: undefined,
+              bytesTotal: undefined,
+              retryCount: undefined,
+              maxRetries: undefined,
+              retryInSec: undefined,
               selected: true,
             }
           : q
@@ -233,8 +417,12 @@ export function updateQueueItemProgress(id: string, patch: Partial<QueueItemLive
       percent: patch.percent !== undefined ? Math.max(0, Math.min(100, Math.round(patch.percent))) : q.percent,
       speedBps: patch.speedBps !== undefined ? patch.speedBps : q.speedBps,
       phase: patch.phase !== undefined ? patch.phase : q.phase,
+      stepText: patch.stepText !== undefined ? patch.stepText : q.stepText,
       bytesLoaded: patch.bytesLoaded !== undefined ? patch.bytesLoaded : q.bytesLoaded,
       bytesTotal: patch.bytesTotal !== undefined ? patch.bytesTotal : q.bytesTotal,
+      retryCount: patch.retryCount !== undefined ? patch.retryCount : q.retryCount,
+      maxRetries: patch.maxRetries !== undefined ? patch.maxRetries : q.maxRetries,
+      retryInSec: patch.retryInSec !== undefined ? patch.retryInSec : q.retryInSec,
     };
   });
   if (changed) {
@@ -242,6 +430,37 @@ export function updateQueueItemProgress(id: string, patch: Partial<QueueItemLive
   }
 }
 
+export function reportQueueItemEngineProgress(
+  id: string,
+  progress: number,
+  step?: string,
+  meta?: {
+    phase?: string;
+    speedBps?: number;
+    bytesLoaded?: number;
+    bytesTotal?: number;
+  }
+): void {
+  const current = state.items.find((q) => q.id === id);
+  if (!current || current.status !== 'downloading') return;
+  const incomingPct =
+    Number.isFinite(progress) && progress >= 0 ? Math.min(99, Math.max(1, Math.round(progress * 100))) : undefined;
+  const nextPct =
+    incomingPct !== undefined
+      ? Math.max(current.percent ?? 0, incomingPct)
+      : current.percent;
+  updateQueueItemProgress(id, {
+    percent: nextPct,
+    phase: meta?.phase ?? current.phase,
+    stepText: step?.trim() || current.stepText,
+    speedBps: meta?.speedBps && meta.speedBps > 0 ? meta.speedBps : current.speedBps,
+    bytesLoaded: meta?.bytesLoaded && meta.bytesLoaded > 0 ? meta.bytesLoaded : current.bytesLoaded,
+    bytesTotal: meta?.bytesTotal && meta.bytesTotal > 0 ? meta.bytesTotal : current.bytesTotal,
+    retryInSec: undefined,
+  });
+}
+
+// Graceful pause: active downloads finish cleanly while pending items wait until resumed.
 export function pauseQueue(): void {
   if (!state.running) return;
   pausedFlag = true;
@@ -266,6 +485,14 @@ export function stopQueue(onCancel?: () => void): void {
   stoppedFlag = true;
   pausedFlag = false;
   updateState({paused: false, scheduleNotice: null});
+  for (const ctrl of itemAbortControllers.values()) {
+    try {
+      ctrl.abort();
+    } catch {
+      // ignore
+    }
+  }
+  itemAbortControllers.clear();
   try {
     onCancel?.();
   } catch {
@@ -282,49 +509,9 @@ export function clearQueue(onCancel?: () => void): void {
   if (state.running) {
     stopQueue(onCancel);
   }
+  activeAttemptedIds?.clear();
+  cancelledItemIds.clear();
   updateState({items: [], activeItemIds: [], scheduleNotice: null}, true);
-}
-
-async function attachNativeQueueProgressListeners(): Promise<void> {
-  await detachNativeQueueProgressListeners();
-  if (!isNativeApp()) return;
-  const applyToActive = (pct: number, speedBps?: number, phase?: string, bytesLoaded?: number, bytesTotal?: number) => {
-    const activeIds = state.activeItemIds;
-    if (activeIds.length === 0) return;
-    // When running 1 active job, map exact native telemetry directly; when parallel, update the primary active item smoothly
-    const targetId = activeIds[0];
-    if (!targetId) return;
-    updateQueueItemProgress(targetId, {
-      percent: pct >= 0 ? pct : undefined,
-      speedBps: speedBps && speedBps > 0 ? speedBps : undefined,
-      phase,
-      bytesLoaded: bytesLoaded && bytesLoaded > 0 ? bytesLoaded : undefined,
-      bytesTotal: bytesTotal && bytesTotal > 0 ? bytesTotal : undefined,
-    });
-  };
-  try {
-    const h1 = await MorphEnginesNative.addListener('diskProgress', (ev) => {
-      const pct = ev.total > 0 ? Math.min(99, Math.round((ev.bytes / ev.total) * 100)) : -1;
-      applyToActive(pct, ev.speedBps, ev.state, ev.bytes, ev.total);
-    });
-    const h2 = await MorphEnginesNative.addListener('ytdlpProgress', (ev) => {
-      const pct = Number.isFinite(ev.progress) ? Math.min(99, Math.max(0, Math.round(ev.progress))) : -1;
-      applyToActive(pct, undefined, 'downloading');
-    });
-    const h3 = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
-      const pct = Number.isFinite(ev.progress) ? Math.min(99, Math.max(0, Math.round(ev.progress))) : -1;
-      applyToActive(pct, ev.speedBps, 'downloading', ev.bytes, ev.total);
-    });
-    nativeProgressHandles = [h1, h2, h3];
-  } catch {
-    // Listener attachment optional
-  }
-}
-
-async function detachNativeQueueProgressListeners(): Promise<void> {
-  const handles = nativeProgressHandles;
-  nativeProgressHandles = [];
-  await Promise.all(handles.map((h) => h.remove().catch(() => {})));
 }
 
 export function normalizeUrlForDuplicateCheck(raw: string): string {
@@ -361,11 +548,43 @@ export function isUrlInDownloadHistory(url: string): boolean {
   return hist.some((h) => h.status === 'completed' && normalizeUrlForDuplicateCheck(h.url) === norm);
 }
 
+async function waitInterruptibleRetry(
+  itemId: string,
+  delayMs: number,
+  retryIndex: number,
+  maxRetries: number,
+  lang: 'tr' | 'en'
+): Promise<boolean> {
+  const totalSec = Math.max(1, Math.ceil(delayMs / 1000));
+  for (let sec = totalSec; sec > 0; sec -= 1) {
+    if (stoppedFlag || cancelledItemIds.has(itemId)) return false;
+    updateQueueItemProgress(itemId, {
+      phase: 'retrying',
+      retryCount: retryIndex,
+      maxRetries,
+      retryInSec: sec,
+      speedBps: undefined,
+      stepText:
+        lang === 'tr'
+          ? `Geçici hata · ${sec} sn sonra tekrar (${retryIndex}/${maxRetries})`
+          : `Transient error · retrying in ${sec}s (${retryIndex}/${maxRetries})`,
+    });
+    const chunkEnd = Date.now() + Math.min(1000, delayMs);
+    while (Date.now() < chunkEnd) {
+      if (stoppedFlag || cancelledItemIds.has(itemId)) return false;
+      await new Promise((r) => setTimeout(r, Math.min(150, Math.max(20, chunkEnd - Date.now()))));
+    }
+  }
+  return !stoppedFlag && !cancelledItemIds.has(itemId);
+}
+
 export async function startPersistentQueue(options: {
   runner: QueueTaskRunner;
   concurrency?: 1 | 2 | 3;
   prefs?: Prefs;
   lang?: 'tr' | 'en';
+  maxTransientRetries?: number;
+  retryDelaysMs?: number[];
   onCancel?: () => void;
   onFinished?: () => void;
 }): Promise<void> {
@@ -401,8 +620,12 @@ export async function startPersistentQueue(options: {
     : null;
 
   const effConcurrency = options.concurrency ?? state.concurrency ?? 2;
+  const maxRetries = Math.max(0, options.maxTransientRetries ?? MAX_TRANSIENT_RETRIES);
+  const retryDelays = options.retryDelaysMs ?? TRANSIENT_RETRY_DELAYS_MS;
+
   stoppedFlag = false;
   pausedFlag = false;
+  cancelledItemIds.clear();
   activeCancelCallback = options.onCancel ?? null;
 
   updateState({
@@ -413,11 +636,10 @@ export async function startPersistentQueue(options: {
     activeItemIds: [],
   });
 
-  await attachNativeQueueProgressListeners();
-
   // DL-01: Dynamic queue consumption — claim next eligible item from live state.items each iteration
-  // so items added via addQueueItems() while running are picked up automatically.
+  // so items added via addQueueItems() or retried via retryQueueItem() while running are picked up automatically.
   const attemptedIds = new Set<string>();
+  activeAttemptedIds = attemptedIds;
   const workerCount = Math.max(1, effConcurrency);
 
   const claimNextItem = (): PersistentQueueItem | null => {
@@ -426,13 +648,14 @@ export async function startPersistentQueue(options: {
     );
     if (!next) return null;
     attemptedIds.add(next.id);
+    cancelledItemIds.delete(next.id);
     return next;
   };
 
   const runWorker = async () => {
     while (!stoppedFlag) {
       while (pausedFlag && !stoppedFlag) {
-        await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, 200));
       }
       if (stoppedFlag) break;
 
@@ -449,6 +672,7 @@ export async function startPersistentQueue(options: {
                     ...q,
                     status: 'done' as const,
                     percent: 100,
+                    phase: 'done',
                     skippedDuplicate: true,
                     error: undefined,
                   }
@@ -471,6 +695,10 @@ export async function startPersistentQueue(options: {
                   percent: 3,
                   speedBps: undefined,
                   phase: 'resolving',
+                  stepText: lang === 'tr' ? 'Bağlantı hazırlanıyor…' : 'Preparing link…',
+                  retryCount: 0,
+                  maxRetries,
+                  retryInSec: undefined,
                 }
               : q
           ),
@@ -483,22 +711,61 @@ export async function startPersistentQueue(options: {
         const candidates = [item.url, ...(item.mirrorUrls ?? []).filter((m) => m && m !== item.url)];
         let lastErr: unknown = null;
         let succeeded = false;
-        for (const candidateUrl of candidates) {
-          if (stoppedFlag) break;
-          try {
-            const runItem = candidateUrl === item.url ? item : {...item, url: candidateUrl};
-            await options.runner(runItem, (patch) => {
-              updateQueueItemProgress(item.id, patch);
+
+        for (let attempt = 0; attempt <= maxRetries && !succeeded; attempt += 1) {
+          if (stoppedFlag || cancelledItemIds.has(item.id)) break;
+          if (attempt > 0) {
+            const delayMs = retryDelays[Math.min(attempt - 1, retryDelays.length - 1)] ?? 2000;
+            const keepGoing = await waitInterruptibleRetry(item.id, delayMs, attempt, maxRetries, lang);
+            if (!keepGoing) break;
+            updateQueueItemProgress(item.id, {
+              percent: 5,
+              phase: 'resolving',
+              retryCount: attempt,
+              maxRetries,
+              retryInSec: undefined,
+              stepText:
+                lang === 'tr'
+                  ? `Yeniden deneniyor (${attempt}/${maxRetries})…`
+                  : `Retrying (${attempt}/${maxRetries})…`,
             });
-            succeeded = true;
+          }
+
+          let transientFailed = false;
+          for (const candidateUrl of candidates) {
+            if (stoppedFlag || cancelledItemIds.has(item.id)) break;
+            try {
+              const runItem = candidateUrl === item.url ? item : {...item, url: candidateUrl};
+              await options.runner(runItem, (patch) => {
+                updateQueueItemProgress(item.id, patch);
+              });
+              succeeded = true;
+              break;
+            } catch (err) {
+              lastErr = err;
+              const msg = err instanceof Error ? err.message : String(err || '');
+              if (stoppedFlag || cancelledItemIds.has(item.id) || msg === 'Cancelled') {
+                transientFailed = false;
+                break;
+              }
+              if (isTransientQueueError(msg)) {
+                transientFailed = true;
+              }
+            }
+          }
+
+          if (!succeeded && !transientFailed) {
             break;
-          } catch (err) {
-            lastErr = err;
-            const msg = err instanceof Error ? err.message : '';
-            if (stoppedFlag || msg === 'Cancelled') break;
           }
         }
-        if (!succeeded) throw lastErr ?? new Error('Failed');
+
+        if (!succeeded) {
+          if (stoppedFlag || cancelledItemIds.has(item.id)) {
+            throw new Error('Cancelled');
+          }
+          throw lastErr ?? new Error('Failed');
+        }
+
         updateState(
           {
             items: state.items.map((q) =>
@@ -508,6 +775,9 @@ export async function startPersistentQueue(options: {
                     status: 'done' as const,
                     percent: 100,
                     phase: 'done',
+                    stepText: undefined,
+                    speedBps: undefined,
+                    retryInSec: undefined,
                     error: undefined,
                   }
                 : q
@@ -518,24 +788,39 @@ export async function startPersistentQueue(options: {
         );
       } catch (e) {
         const msg = e instanceof Error ? e.message : 'Failed';
-        const wasStopped = stoppedFlag || msg === 'Cancelled';
+        const wasSingleCancelled = cancelledItemIds.has(item.id);
+        const wasCancelled = stoppedFlag || wasSingleCancelled || msg === 'Cancelled';
+        if (wasCancelled) {
+          cancelledItemIds.delete(item.id);
+          if (stoppedFlag) {
+            attemptedIds.delete(item.id);
+          }
+        }
         updateState(
           {
             items: state.items.map((q) =>
               q.id === item.id
-                ? wasStopped
+                ? wasCancelled
                   ? {
                       ...q,
                       status: 'pending' as const,
                       percent: undefined,
                       speedBps: undefined,
                       phase: undefined,
+                      stepText: undefined,
+                      bytesLoaded: undefined,
+                      bytesTotal: undefined,
+                      retryCount: undefined,
+                      maxRetries: undefined,
+                      retryInSec: undefined,
                       error: undefined,
                     }
                   : {
                       ...q,
                       status: 'error' as const,
                       phase: 'error',
+                      speedBps: undefined,
+                      retryInSec: undefined,
                       error: msg,
                     }
                 : q
@@ -551,9 +836,11 @@ export async function startPersistentQueue(options: {
   try {
     await Promise.all(Array.from({length: workerCount}, () => runWorker()));
   } finally {
-    await detachNativeQueueProgressListeners();
+    activeAttemptedIds = null;
     stoppedFlag = false;
     pausedFlag = false;
+    cancelledItemIds.clear();
+    itemAbortControllers.clear();
     activeCancelCallback = null;
     updateState({running: false, paused: false, activeItemIds: []});
     try {

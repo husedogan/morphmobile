@@ -136,6 +136,19 @@ Bu dosya; sonraki oturumların veya başka araçların (Antigravity vb.) **neyin
   - `scripts/android-plugin/MorphEnginesPlugin.java`: `downloadWithYtDlp` içindeki eşlikçi ses/video indirme ve FFmpeg/MediaMuxer birleştirme çağrılarına canlı `ytdlpProgress` + bildirim geri çağrıları bağlandı (`Dosya doğrulanıyor…` / `Kaydediliyor…` dahil); mux sırasında kalan `"izleri analiz ediliyor"` / `"Zaman damgaları analiz ediliyor"` metinleri birleştirme fazına uyarlandı.
   - `tests/dl-phase-and-99-fix.test.mjs` & `package-lock.json`: Yeni davranış testleri eklendi (**151/151**); `package-lock.json` kök sürümü `1.4.9-beta.7` ile eşitlendi.
 
+### O. Arka Plan İndirme Kuyruğu Kararlılığı ve Modernize Kuyruk Arayüzü (`1.4.9-beta.7`)
+- **Değişenler:**
+  - `src/engine/downloadQueueStore.ts`:
+    - *Zarif Duraklatma:* Duraklatma artık aktif indirmeyi iptal etmeden bitmesini bekler ve sıradakileri durdurur; durdurma/iptal sonrası `attemptedIds` temizlenerek devam ettirme hatası giderildi.
+    - *Öğe Bazlı İlerleme & İptal:* Paralel (`2×`/`3×`) modda `activeIds[0]` çakışmasına yol açan genel dinleyici kaldırılarak her kuyruk öğesine kendi `reportQueueItemEngineProgress` ve `registerQueueItemAbort` / `cancelQueueItem` hattı bağlandı (hem Web/PWA hem Android için).
+    - *Otomatik Geçici Hata Tekrarı:* `isTransientQueueError` ile geçici ağ / 429 / 502-504 / zaman aşımı hatalarında geri sayımlı otomatik tekrar (en fazla 2 kez) eklendi; kalıcı 403/404/DRM hataları anında raporlanır.
+    - *Özet & Yönetim:* `computeQueueSummary`, `retryQueueItem`, `clearCompletedQueueItems` ve `dismissQueueScheduleNotice` eklendi.
+  - `src/App.tsx`: `handleRunLink` içinde `isQueueItem` için tembel `import('./engine/downloadQueueStore')` ile öğe bazlı canlı ilerleme ve iptal kaydı bağlandı.
+  - `src/components/DownloadQueuePanel.tsx` & `src/components/LinkDownloaderPro.tsx`:
+    - Tüm indirici sekmelerinde görünen canlı özet şeridi (`DownloadQueueBanner`: durum, tamamlanan/toplam, toplu hız, ilerleme çubuğu, duraklat/durdur/kuyruğa git) eklendi.
+    - Modernize `DownloadQueuePanel`: durum filtreleri (`Tümü / Bekleyen / Aktif / Tamam / Hatalı`), zaman penceresi/şarj uyarı şeridi, satır içi temizleme onayı (`window.confirm` yok), öğe bazlı canlı ilerleme çubuğu, format geçişi (`MP4/MP3`), tekil iptal ve tekil/toplu tekrar deneme eklendi.
+  - `tests/queue-stability-and-ux.test.mjs`: 5 yeni davranış testi eklendi.
+
 ---
 
 ## 2. Bilinçli Olarak UYGULANMAYAN Maddeler (Tekrar Uygulanmamalı)
