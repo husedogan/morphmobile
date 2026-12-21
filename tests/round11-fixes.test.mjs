@@ -53,7 +53,7 @@ test('F-83, F-84, F-85, F-86, F-88, F-89, F-91 & no visible Pro labels', () => {
   assert.match(pdfModal, /Otomasyon Tarifleri \(\$\{pipelines\.length\}\)/);
 
   const pdfEdit = readRepo('src/components/PdfDirectEditModal.tsx');
-  assert.match(pdfEdit, /grid grid-cols-4 gap-1\.5/);
+  assert.match(pdfEdit, /flex flex-wrap items-center gap-1\.5 border-b/);
 
   const settings = readRepo('src/components/SettingsScreen.tsx');
   assert.match(settings, /grid w-full grid-cols-3/);

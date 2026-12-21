@@ -3358,7 +3358,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                           }`}
                         >
                           <Icon className="h-3.5 w-3.5 shrink-0" />
-                          <span className="break-normal">{isTr ? modeBtn.tr : modeBtn.en}</span>
+                          <span className="whitespace-nowrap">{isTr ? modeBtn.tr : modeBtn.en}</span>
                         </button>
                       );
                     })}
@@ -4782,20 +4782,6 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                   <Plus className="h-3.5 w-3.5" />
                   <span>{isTr ? 'Arşive Dosya Ekle' : 'Add Files'}</span>
                 </button>
-                {!zipObj && !archiveLoading && !archiveNeedsPassword && (
-                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--line)] bg-[var(--inset)]/60 px-4 py-10 text-center">
-                  <Archive className="mb-2.5 h-8 w-8 text-[var(--accent-text)] opacity-80" />
-                  <p className="text-xs font-bold text-[var(--ink)]">
-                    {isTr ? 'Henüz arşiv yüklenmedi' : 'No archive loaded yet'}
-                  </p>
-                  <p className="mt-1 max-w-[280px] text-[11px] leading-relaxed text-[var(--muted)]">
-                    {isTr
-                      ? 'ZIP, RAR veya 7z dosyası açarak içeriği inceleyebilir ya da yukarıdan dosya ekleyip yeni ZIP/7z oluşturabilirsin.'
-                      : 'Open a ZIP, RAR, or 7z file to inspect its contents, or add files above to build a new ZIP/7z archive.'}
-                  </p>
-                </div>
-              )}
-
               {zipObj && (
                   <div className="ml-auto flex shrink-0 items-center gap-1.5">
                     <button

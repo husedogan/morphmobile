@@ -2636,12 +2636,7 @@ export default function App() {
   );
 
   const handleDeleteExport = useCallback(async (id: string) => {
-    let isStarred = false;
-    setLibrary((prev) => {
-      const found = prev.find((i) => i.id === id);
-      if (found?.starred) isStarred = true;
-      return prev;
-    });
+    const isStarred = Boolean(library.find((i) => i.id === id)?.starred);
     if (isStarred) {
       showToast(
         lang === 'tr'
@@ -2665,7 +2660,7 @@ export default function App() {
       if (found?.previewUrl) URL.revokeObjectURL(found.previewUrl);
       return prev.filter((i) => i.id !== id);
     });
-  }, [lang, showToast]);
+  }, [lang, library, showToast]);
 
   const handleClearLibrary = useCallback(async () => {
     await clearAllExports();

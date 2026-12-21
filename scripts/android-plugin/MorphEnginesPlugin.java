@@ -10793,7 +10793,7 @@ public class MorphEnginesPlugin extends Plugin {
                     });
                     if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                     if (integrityGuard) {
-                        emitNewPipeProgress(processId, 83f, "Ses dosyası doğrulanıyor…");
+                        emitNewPipeProgress(processId, 83f, "Ses dosyası kontrol ediliyor…");
                         verifyDownloadedMediaIntegrity(audioPart);
                     }
                     emitNewPipeProgress(processId, 84f, "MP4 video ve ses birleştiriliyor…");

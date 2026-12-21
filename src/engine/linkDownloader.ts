@@ -156,7 +156,7 @@ function inferPhaseFromLine(line: string | undefined, fallback: JobPhase = 'down
   const s = (line || '').toLowerCase();
   if (!s) return fallback;
   if (/\bhttp\s*(?:error\s*)?429\b|too many requests|hız sınırı|rate[- ]?limit/.test(s)) return 'rate_limited';
-  if (/sonlandır|kare zamanlama|mp4 hazır|kaydediliyor|doğrulanıyor|finaliz|ctts/.test(s)) return 'finalizing';
+  if (/sonlandır|kare zamanlama|mp4 hazır|kaydediliyor|finaliz|ctts/.test(s)) return 'finalizing';
   if (/birleştir|uyarlanıp birleştir|mux|remux|merge/.test(s)) return 'merging';
   if (/zaman damga|analiz|inspect|probe|scan/.test(s)) return 'analyzing';
   if (/çözümlen|hazırlan|okunuyor|resolving|reading|prepar/.test(s)) return 'resolving';
@@ -4447,10 +4447,12 @@ export async function downloadBuiltInLink(
     }
   }
 
-  const finalError = sanitizeEngineErrorMessage(
-    primaryError || lastError || (lang === 'tr' ? 'Bağlantı indirilemedi.' : 'Download failed.'),
-    lang
-  );
+  const primaryMsg = primaryError ? sanitizeEngineErrorMessage(primaryError, lang) : '';
+  const lastMsg = lastError ? sanitizeEngineErrorMessage(lastError, lang) : '';
+  const finalError =
+    triedEngines.length > 1 && lastMsg && primaryMsg && lastMsg !== primaryMsg
+      ? `${lastMsg} [${getDownloadEngineLabel(triedEngines[0], lang)}: ${primaryMsg}]`
+      : primaryMsg || lastMsg || (lang === 'tr' ? 'Bağlantı indirilemedi.' : 'Download failed.');
   const rep = diag.finish('failed', {error: finalError});
   throw new LinkDownloadError(`${finalError} (Rapor Kodu: ${rep.id})`, {
     triedEngines,

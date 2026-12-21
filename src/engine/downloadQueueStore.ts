@@ -388,7 +388,7 @@ export async function startPersistentQueue(options: {
     return;
   }
 
-  const hasInitialTargets = state.items.some((q) => q.selected && q.status !== 'done' && q.status !== 'downloading');
+  const hasInitialTargets = state.items.some((q) => q.selected && q.status === 'pending');
   if (!hasInitialTargets) return;
 
   const skipDupes = Boolean(options.prefs?.dlSkipDuplicates);

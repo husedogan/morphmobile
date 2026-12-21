@@ -498,7 +498,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       if (parsed.prefs && typeof parsed.prefs === 'object' && !Array.isArray(parsed.prefs)) {
         const summary = summarizeImportedPrefsPatch(parsed.prefs, {
           includeAdminOnly: false,
-          defaultWheelConfig: DEFAULT_PREFS.wheelConfig,
+          defaultWheelConfig: prefs.wheelConfig ?? DEFAULT_PREFS.wheelConfig,
         });
         appliedCount = summary.appliedCount;
         skippedCount = summary.skippedCount;

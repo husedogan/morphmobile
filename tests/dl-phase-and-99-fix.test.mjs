@@ -34,6 +34,7 @@ test('MorphEnginesPlugin.java reports honest merge/verify/save labels and waits 
   assert.doesNotMatch(java, /MP4 izleri analiz ediliyor…/);
   assert.doesNotMatch(java, /WebM izleri analiz ediliyor…/);
   assert.match(java, /MP4 video ve ses birleştiriliyor…/);
+  assert.match(java, /Ses dosyası kontrol ediliyor…/);
   assert.match(java, /Dosya doğrulanıyor…/);
   assert.match(java, /Kaydediliyor…/);
   assert.match(java, /long waitDeadlineMs = System\.currentTimeMillis\(\) \+ 2000L;/);
