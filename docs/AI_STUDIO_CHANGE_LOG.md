@@ -128,6 +128,14 @@ Bu dosya; sonraki oturumların veya başka araçların (Antigravity vb.) **neyin
   - `src/components/LocalAiModelsPanel.tsx`: Varsayılan `data-setting-id` değeri `studio-local-ai` olarak güncellendi.
   - `package-lock.json`: `npm install --package-lock-only --legacy-peer-deps` ile `package.json` (`1.4.9-beta.4`) sürümüne eşitlendi (`npm ci --legacy-peer-deps --dry-run` doğrulandı).
 
+### N. Link İndirici Aşama Sırası, İlerleme Sıçraması ve yt-dlp Birleştirme Düzeltmeleri (`1.4.9-beta.7`)
+- **Değişenler:**
+  - `src/components/JobOverlay.tsx`: İndirme aşama sırası `linkDownloader.ts` `PHASE_ORDER` ile birebir hizalandı (`Hazırlık → Analiz → Aktarım → Birleştir / Sonlandır`); `isPostTransferStage` içinden `analyze` çıkarıldı; `computeActiveStagePct` sabit bantlar yerine `stageStartPct` bazlı akıcı hesaplamaya geçirildi.
+  - `src/engine/linkDownloader.ts`: HLS, Muxed, DASH, NewPipe, Disk ve `yt-dlp` başlangıç oranları akış formüllerinin alt sınırıyla hizalandı (başlangıç sıçraması + donma kelepçesi kaldırıldı); `yt-dlp` için iki akışlı (`video → ses/eşlikçi → birleştirme → doğrulama/kaydetme`) `createYtDlpProgressState` / `advanceYtDlpProgressState` durum makinesi eklenip gerçek aşama metinlerinin gizlenmesi giderildi.
+  - `src/App.tsx`: `handleRunLink` içinde yedek motora (`activeEngine`) geçişte ilerleme ve sayaçların eski motorda takılı kalmaması sağlandı.
+  - `scripts/android-plugin/MorphEnginesPlugin.java`: `downloadWithYtDlp` içindeki eşlikçi ses/video indirme ve FFmpeg/MediaMuxer birleştirme çağrılarına canlı `ytdlpProgress` + bildirim geri çağrıları bağlandı (`Dosya doğrulanıyor…` / `Kaydediliyor…` dahil); mux sırasında kalan `"izleri analiz ediliyor"` / `"Zaman damgaları analiz ediliyor"` metinleri birleştirme fazına uyarlandı.
+  - `tests/dl-phase-and-99-fix.test.mjs` & `package-lock.json`: Yeni davranış testleri eklendi (**151/151**); `package-lock.json` kök sürümü `1.4.9-beta.7` ile eşitlendi.
+
 ---
 
 ## 2. Bilinçli Olarak UYGULANMAYAN Maddeler (Tekrar Uygulanmamalı)

@@ -185,6 +185,147 @@ export function preventBackwardPhase(prev: JobPhase | null, next: JobPhase): Job
   return next;
 }
 
+export interface YtDlpProgressState {
+  streamIndex: number;
+  lastRawPct: number;
+  maxRatio: number;
+  downloadStarted: boolean;
+  lastPhase: JobPhase | null;
+}
+
+export function createYtDlpProgressState(): YtDlpProgressState {
+  return {
+    streamIndex: 1,
+    lastRawPct: -1,
+    maxRatio: 0.1,
+    downloadStarted: false,
+    lastPhase: null,
+  };
+}
+
+export function advanceYtDlpProgressState(
+  state: YtDlpProgressState,
+  ev: {progress: number; etaSec?: number; line?: string},
+  mode: string
+): {
+  ratio: number;
+  phase: JobPhase;
+  stepText: string;
+  indeterminate: boolean;
+  lineMeta: Partial<JobTelemetryMeta>;
+} {
+  const rawLine = (ev.line || '').trim();
+  const lowLine = rawLine.toLowerCase();
+  const rawProgress = Number(ev.progress);
+  const hasValidPct = Number.isFinite(rawProgress) && rawProgress >= 0;
+  const pct = hasValidPct ? Math.max(0, Math.min(100, rawProgress)) : 0;
+  const lineMeta = parseLineTelemetry(rawLine);
+
+  const isCompanionAudioLine =
+    /ses kanalı indiriliyor|video kanalı indiriliyor|companion/i.test(lowLine);
+  const isDestinationLine = /\[download\]\s+destination:/i.test(rawLine);
+  const rawPhase =
+    lineMeta.phase ||
+    (isCompanionAudioLine ? 'downloading' : inferPhaseFromLine(rawLine, 'downloading'));
+
+  // Detect second stream download pass (e.g. yt-dlp video pass 100% -> audio pass 0%, or companion audio)
+  if (isCompanionAudioLine) {
+    state.streamIndex = Math.max(2, state.streamIndex);
+  } else if (
+    rawPhase === 'downloading' &&
+    state.downloadStarted &&
+    ((isDestinationLine && state.lastRawPct >= 50) ||
+      (hasValidPct && state.lastRawPct >= 90 && pct <= 15))
+  ) {
+    state.streamIndex = Math.max(2, state.streamIndex + 1);
+  }
+
+  if (hasValidPct && rawProgress > 0 && rawPhase !== 'resolving' && rawPhase !== 'analyzing') {
+    state.downloadStarted = true;
+  }
+
+  let nextPhase: JobPhase = rawPhase;
+  if (state.downloadStarted && (nextPhase === 'resolving' || nextPhase === 'analyzing')) {
+    nextPhase = 'downloading';
+  }
+  nextPhase = preventBackwardPhase(state.lastPhase, nextPhase);
+  state.lastPhase = nextPhase;
+
+  let computedRatio = state.maxRatio;
+  if (nextPhase === 'finalizing') {
+    computedRatio = hasValidPct && pct >= 97 ? Math.min(0.99, pct / 100) : Math.max(0.97, state.maxRatio);
+  } else if (nextPhase === 'merging') {
+    if (hasValidPct && pct >= 88 && pct <= 97) {
+      computedRatio = pct / 100;
+    } else if (hasValidPct) {
+      computedRatio = 0.88 + (pct / 100) * 0.09;
+    } else {
+      computedRatio = Math.max(0.88, state.maxRatio);
+    }
+  } else if (isCompanionAudioLine) {
+    if (hasValidPct && pct >= 76 && pct <= 88) {
+      computedRatio = pct / 100;
+    } else {
+      computedRatio = 0.76 + (pct / 100) * 0.12;
+    }
+  } else if (hasValidPct) {
+    if (mode === 'video') {
+      if (state.streamIndex <= 1) {
+        computedRatio = 0.1 + (pct / 100) * 0.66;
+      } else {
+        computedRatio = 0.76 + (pct / 100) * 0.12;
+      }
+    } else {
+      if (state.streamIndex <= 1) {
+        computedRatio = 0.1 + (pct / 100) * 0.84;
+      } else {
+        computedRatio = 0.94 + (pct / 100) * 0.03;
+      }
+    }
+  }
+
+  if (hasValidPct && rawPhase === 'downloading' && !isCompanionAudioLine) {
+    state.lastRawPct = pct;
+  }
+
+  const ratio = state.downloadStarted || nextPhase === 'merging' || nextPhase === 'finalizing'
+    ? Math.max(state.maxRatio, Math.min(0.99, computedRatio))
+    : Math.min(0.99, computedRatio);
+  state.maxRatio = Math.max(state.maxRatio, ratio);
+
+  const etaLabel = ev.etaSec && ev.etaSec > 0 ? ` · ~${ev.etaSec} sn` : '';
+  let stepText: string;
+  if (nextPhase === 'finalizing') {
+    stepText =
+      rawLine && !rawLine.startsWith('[')
+        ? sanitizeTelemetryStep(rawLine)
+        : 'Dosya doğrulanıyor…';
+  } else if (nextPhase === 'merging') {
+    stepText =
+      rawLine && !rawLine.startsWith('[')
+        ? sanitizeTelemetryStep(rawLine)
+        : 'Video ve ses birleştiriliyor…';
+  } else if (isCompanionAudioLine) {
+    stepText = sanitizeTelemetryStep(rawLine);
+  } else if (nextPhase === 'rate_limited') {
+    stepText = sanitizeTelemetryStep(rawLine) || 'Hız sınırı bekleniyor…';
+  } else {
+    const streamPrefix = mode === 'video' && state.streamIndex >= 2 ? 'Ses kanalı' : 'yt-dlp';
+    const shownPct = hasValidPct
+      ? Math.round(pct)
+      : Math.max(0, Math.min(100, Math.round(((ratio - 0.1) / 0.88) * 100)));
+    stepText = `${streamPrefix} %${shownPct}${etaLabel}`;
+  }
+
+  return {
+    ratio,
+    phase: nextPhase,
+    stepText,
+    indeterminate: !state.downloadStarted && !hasValidPct && nextPhase !== 'merging' && nextPhase !== 'finalizing',
+    lineMeta,
+  };
+}
+
 function parseLineTelemetry(line: string | undefined): Partial<JobTelemetryMeta> {
   const s = (line || '').trim();
   if (!s) return {};
@@ -1248,9 +1389,9 @@ async function downloadNativeHlsStream(
   ).replace(/\.[^.]+$/, '');
   const displayFileName = `${cleanFileStem}.mp4`;
   const hlsStartMs = Date.now();
-  onProgress(0.14, 'HLS akışı indiriliyor…', {
+  onProgress(0.08, 'HLS akışı analiz ediliyor…', {
     isDownload: true,
-    phase: 'downloading',
+    phase: 'analyzing',
     activeEngine: 'builtin',
     concurrency,
     platform: 'android',
@@ -1365,9 +1506,9 @@ async function downloadNativeMuxedStreams(
 ): Promise<ExportItem> {
   await ensureStoragePermission(true);
   const procId = `morph-mux-${Date.now().toString(36)}`;
-  onProgress(0.14, 'Video ve ses akışı birleştiriliyor…', {
+  onProgress(0.08, 'Video ve ses akışları hazırlanıyor…', {
     isDownload: true,
-    phase: 'downloading',
+    phase: 'analyzing',
     activeEngine: 'builtin',
     platform: 'android',
   });
@@ -1589,7 +1730,7 @@ async function finalizeNativeDiskDownload(
     resolved?.suggestedName,
     mode
   );
-  onProgress(0.24, initialName, {
+  onProgress(0.1, initialName, {
     isDownload: true,
     phase: 'downloading',
     filename: initialName,
@@ -1661,7 +1802,7 @@ async function finalizeNativeDiskDownload(
           }
         }
         if (ev.state === 'offline_wait') {
-          const ratio = ev.total > 0 ? Math.min(0.96, 0.24 + (ev.bytes / ev.total) * 0.72) : -1;
+          const ratio = ev.total > 0 ? Math.min(0.96, 0.1 + (ev.bytes / ev.total) * 0.86) : -1;
           onProgress(
             ratio,
             lang === 'tr'
@@ -1681,7 +1822,7 @@ async function finalizeNativeDiskDownload(
         }
         if (ev.state === 'rate_limited') {
           const sec = Math.max(1, Number(ev.retryAfterSec) || 1);
-          const ratio = ev.total > 0 ? Math.min(0.96, 0.24 + (ev.bytes / ev.total) * 0.72) : -1;
+          const ratio = ev.total > 0 ? Math.min(0.96, 0.1 + (ev.bytes / ev.total) * 0.86) : -1;
           onProgress(
             ratio,
             lang === 'tr'
@@ -1706,7 +1847,7 @@ async function finalizeNativeDiskDownload(
         }
         const speedStr = ev.speedBps > 0 ? ` · ${formatBytes(ev.speedBps)}/${lang === 'tr' ? 'sn' : 's'}` : '';
         if (ev.total > 0) {
-          const ratio = Math.min(0.96, 0.24 + (ev.bytes / ev.total) * 0.72);
+          const ratio = Math.min(0.96, 0.1 + (ev.bytes / ev.total) * 0.86);
           onProgress(ratio, `${formatBytes(ev.bytes)} / ${formatBytes(ev.total)}${speedStr}`, {
             isDownload: true,
             phase: 'downloading',
@@ -2181,8 +2322,8 @@ async function runSingleEngineAttempt(
     const isRateLimited = Boolean(extraOptions?.rateLimited);
     const effectiveFragments = isRateLimited ? 1 : (prefs.concurrentFragments ?? 4);
     diag.step('ytdlp_native', `Yerel Python/yt-dlp işlemi başlatılıyor (${effectiveQuality}, ${effectiveFragments}× parça${isRateLimited ? ', yavaş mod' : ''})`);
-    onProgress(0.18, 'yt-dlp hazırlanıyor…', {
-      phase: 'resolving',
+    onProgress(0.08, 'yt-dlp akışları analiz ediliyor…', {
+      phase: 'analyzing',
       concurrency: effectiveFragments,
       platform: 'android',
       indeterminate: true,
@@ -2195,41 +2336,19 @@ async function runSingleEngineAttempt(
     signal?.addEventListener('abort', onAbort, {once: true});
 
     try {
-      let maxYtRatio = 0.2;
-      let ytDownloadStarted = false;
+      const ytProgressState = createYtDlpProgressState();
       let lastYtPhase: JobPhase | null = null;
       listener = await MorphEnginesNative.addListener('ytdlpProgress', (ev) => {
         if (ev.processId !== procId || signal?.aborted) return;
-        const rawProgress = Number(ev.progress);
-        const hasValidPct = Number.isFinite(rawProgress) && rawProgress >= 0;
-        if (hasValidPct && rawProgress > 0) {
-          ytDownloadStarted = true;
-        }
-        const pct = hasValidPct ? Math.max(0, Math.min(100, rawProgress)) : 0;
-        const computedRatio = hasValidPct
-          ? Math.min(0.96, 0.2 + (pct / 100) * 0.76)
-          : maxYtRatio;
-        const ratio = ytDownloadStarted
-          ? Math.max(maxYtRatio, computedRatio)
-          : computedRatio;
-        maxYtRatio = Math.max(maxYtRatio, ratio);
-
-        const lineMeta = parseLineTelemetry(ev.line);
-        let nextPhase = lineMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
-        // Never bounce backwards from downloading/merging/finalizing to resolving/analyzing on stray status lines
-        if (ytDownloadStarted && (nextPhase === 'resolving' || nextPhase === 'analyzing')) {
-          nextPhase = 'downloading';
-        }
-        nextPhase = preventBackwardPhase(lastYtPhase, nextPhase);
+        const step = advanceYtDlpProgressState(ytProgressState, ev, mode);
+        const nextPhase = preventBackwardPhase(lastYtPhase, step.phase);
         lastYtPhase = nextPhase;
-        const displayPct = Math.round(((ratio - 0.2) / 0.76) * 100);
-        const etaLabel = ev.etaSec > 0 ? ` · ~${ev.etaSec} sn` : '';
-        onProgress(ratio, `yt-dlp %${Math.max(0, Math.min(100, displayPct))}${etaLabel}`, {
-          ...lineMeta,
+        onProgress(step.ratio, step.stepText, {
+          ...step.lineMeta,
           phase: nextPhase,
           concurrency: effectiveFragments,
           platform: 'android',
-          indeterminate: false,
+          indeterminate: step.indeterminate,
         });
       });
 
@@ -2333,8 +2452,8 @@ async function runSingleEngineAttempt(
     await ensureStoragePermission(true);
     const procId = `morph-np-${Date.now().toString(36)}`;
     diag.step('newpipe', `NewPipe Extractor başlatılıyor (${effectiveQuality})`);
-    onProgress(0.14, 'NewPipe akış çözümlüyor…', {
-      phase: 'resolving',
+    onProgress(0.08, 'NewPipe akış analiz ediliyor…', {
+      phase: 'analyzing',
       platform: 'android',
       indeterminate: true,
     });
@@ -2350,7 +2469,7 @@ async function runSingleEngineAttempt(
       listener = await MorphEnginesNative.addListener('newpipeProgress', (ev) => {
         if (ev.processId !== procId || signal?.aborted) return;
         const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
-        const ratio = Math.min(0.97, 0.14 + (pct / 100) * 0.83);
+        const ratio = Math.min(0.97, 0.08 + (pct / 100) * 0.89);
         const lineMeta = parseLineTelemetry(ev.line);
         const rawPhase = lineMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
         const phase = preventBackwardPhase(lastNpPhase, rawPhase);
@@ -4008,9 +4127,9 @@ export async function downloadBuiltInLink(
       };
       signal?.addEventListener('abort', onDashAbort, {once: true});
       try {
-        onProgress(0.15, 'DASH (.mpd) akışı yerel motorla indiriliyor…', {
+        onProgress(0.08, 'DASH (.mpd) akışı analiz ediliyor…', {
           isDownload: true,
-          phase: 'downloading',
+          phase: 'analyzing',
           activeEngine: 'builtin',
           platform: 'android',
         });

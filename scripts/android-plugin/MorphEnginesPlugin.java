@@ -3617,7 +3617,7 @@ public class MorphEnginesPlugin extends Plugin {
                             ? Math.min(0.95f, Math.max(0.05f, (float) t / (float) durationUs))
                             : Math.min(0.9f, 0.1f + (count / 25000f) * 0.8f);
                         int scanPct = Math.min(99, Math.max(1, Math.round(scanFrac * 100f)));
-                        progressCb.onProgress(scanFrac, "Zaman damgaları analiz ediliyor (%" + scanPct + ")…");
+                        progressCb.onProgress(scanFrac, "MP4 zaman damgaları birleştiriliyor (%" + scanPct + ")…");
                     }
                 }
                 if (!ex.advance()) break;
@@ -4119,7 +4119,7 @@ public class MorphEnginesPlugin extends Plugin {
             } catch (Exception ignored) {}
 
             if (useLegacyDtsCtts) {
-                if (progressCb != null) progressCb.onProgress(0.02f, containerLabel + " izleri analiz ediliyor (%2)…");
+                if (progressCb != null) progressCb.onProgress(0.02f, containerLabel + " birleştirme hazırlanıyor (%2)…");
                 long[] rawVideoTimes = scanTrackSampleTimes(
                     videoFile,
                     srcVideoTrack,
@@ -6158,7 +6158,30 @@ public class MorphEnginesPlugin extends Plugin {
                                         ? (isWebmProduced ? "ytdlp_companion.webm" : "ytdlp_companion.m4a")
                                         : "ytdlp_companion.mp4"
                                 );
-                                downloadStreamRangeChunked(companionUrl, companionFile, ytCancelFlag, null);
+                                final String compLabel = hasV ? "Ses kanalı indiriliyor" : "Video kanalı indiriliyor";
+                                final long[] lastCompEmitMs = new long[]{0L};
+                                JSObject compStartEv = new JSObject();
+                                compStartEv.put("processId", processId);
+                                compStartEv.put("progress", 78f);
+                                compStartEv.put("etaSec", 0L);
+                                compStartEv.put("line", compLabel + "…");
+                                notifyListeners("ytdlpProgress", compStartEv);
+                                updateDownloadServiceProgressSafe(appCtx, compLabel, 78);
+                                downloadStreamRangeChunked(companionUrl, companionFile, ytCancelFlag, (dl, tot) -> {
+                                    long nowMs = android.os.SystemClock.uptimeMillis();
+                                    if (nowMs - lastCompEmitMs[0] < 180L && (tot <= 0L || dl < tot)) return;
+                                    lastCompEmitMs[0] = nowMs;
+                                    float frac = tot > 0L ? Math.max(0f, Math.min(1f, (float) dl / (float) tot)) : 0.5f;
+                                    float overallPct = 78f + frac * 10f;
+                                    int subPct = Math.min(100, Math.max(1, Math.round(frac * 100f)));
+                                    JSObject cev = new JSObject();
+                                    cev.put("processId", processId);
+                                    cev.put("progress", overallPct);
+                                    cev.put("etaSec", 0L);
+                                    cev.put("line", compLabel + " (%" + subPct + ")…");
+                                    notifyListeners("ytdlpProgress", cev);
+                                    updateDownloadServiceProgressSafe(appCtx, compLabel, Math.round(overallPct));
+                                });
                                 if (companionFile.exists() && companionFile.length() > 0) {
                                     File effectiveCompanion = companionFile;
                                     // If primary track was already trimmed via --download-sections, match companion duration cleanly before muxing
@@ -6203,6 +6226,7 @@ public class MorphEnginesPlugin extends Plugin {
                                     );
                                     File vSrc = hasV ? produced : effectiveCompanion;
                                     File aSrc = hasV ? effectiveCompanion : produced;
+                                    final long[] lastMuxEmitMs = new long[]{0L};
                                     muxMediaVideoAndAudioWithFfmpegFallback(
                                         appCtx,
                                         stageDir,
@@ -6210,7 +6234,23 @@ public class MorphEnginesPlugin extends Plugin {
                                         aSrc,
                                         muxOut,
                                         ytCancelFlag,
-                                        null,
+                                        (frac, stage) -> {
+                                            long nowMs = android.os.SystemClock.uptimeMillis();
+                                            float clampedFrac = Math.max(0f, Math.min(1f, frac));
+                                            if (nowMs - lastMuxEmitMs[0] < 160L && clampedFrac < 0.99f && clampedFrac > 0.03f) return;
+                                            lastMuxEmitMs[0] = nowMs;
+                                            float overallPct = 88f + clampedFrac * 9f;
+                                            String stageText = (stage != null && !stage.isEmpty())
+                                                ? stage
+                                                : "Video ve ses birleştiriliyor…";
+                                            JSObject mev = new JSObject();
+                                            mev.put("processId", processId);
+                                            mev.put("progress", overallPct);
+                                            mev.put("etaSec", 0L);
+                                            mev.put("line", stageText);
+                                            notifyListeners("ytdlpProgress", mev);
+                                            updateDownloadServiceProgressSafe(appCtx, stageText, Math.round(overallPct));
+                                        },
                                         isWebmProduced
                                     );
                                     produced = muxOut;
@@ -6282,9 +6322,25 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                 }
 
+                JSObject verifyEv = new JSObject();
+                verifyEv.put("processId", processId);
+                verifyEv.put("progress", 98f);
+                verifyEv.put("etaSec", 0L);
+                verifyEv.put("line", "Dosya doğrulanıyor…");
+                notifyListeners("ytdlpProgress", verifyEv);
+                updateDownloadServiceProgressSafe(appCtx, "Dosya doğrulanıyor…", 98);
+
                 File docsMorph = getPublicMorphSubDir(appCtx, autoSubFolder ? resolveSubFolderForMode(mode, produced.getName()) : "");
                 String cleanName = sanitizeFileName(produced.getName());
                 File finalDest = uniqueDestinationFile(docsMorph, cleanName);
+
+                JSObject saveEv = new JSObject();
+                saveEv.put("processId", processId);
+                saveEv.put("progress", 99f);
+                saveEv.put("etaSec", 0L);
+                saveEv.put("line", "Kaydediliyor…");
+                notifyListeners("ytdlpProgress", saveEv);
+                updateDownloadServiceProgressSafe(appCtx, "Kaydediliyor…", 99);
 
                 moveOrCopyFile(produced, finalDest);
                 String mime = guessMimeFromFile(finalDest.getName());
@@ -9754,7 +9810,7 @@ public class MorphEnginesPlugin extends Plugin {
             long firstRawPts = extractor.getSampleTime();
             long basePtsUs = firstRawPts > 1_000_000L ? Math.max(0L, firstRawPts - 150_000L) : 0L;
             if (vIdx >= 0) {
-                if (progressCb != null) progressCb.onProgress(0.02f, "MP4 izleri analiz ediliyor (%2)…");
+                if (progressCb != null) progressCb.onProgress(0.02f, "MP4 birleştirme hazırlanıyor (%2)…");
                 long[] rawVideoTimes = scanTrackSampleTimes(
                     tsFile,
                     vIdx,

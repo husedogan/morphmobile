@@ -2160,9 +2160,30 @@ export default function App() {
               }
               setJob((cur) => {
                 const prevMeta = cur.status === 'running' ? (cur.meta ?? initMeta) : initMeta;
+                const engineSwitched = Boolean(
+                  meta?.activeEngine &&
+                    prevMeta.activeEngine &&
+                    meta.activeEngine !== prevMeta.activeEngine
+                );
+                const baseMeta: JobTelemetryMeta = engineSwitched
+                  ? {
+                      ...prevMeta,
+                      ...(lastLinkMetaRef.current ?? {}),
+                      bytesLoaded: undefined,
+                      bytesTotal: undefined,
+                      segmentsDone: undefined,
+                      segmentsTotal: undefined,
+                      speedBps: undefined,
+                      httpStatus: undefined,
+                      retryAfterSec: undefined,
+                      rateLimitUntilMs: undefined,
+                    }
+                  : {
+                      ...prevMeta,
+                      ...(lastLinkMetaRef.current ?? {}),
+                    };
                 const nextMeta: JobTelemetryMeta = {
-                  ...prevMeta,
-                  ...(lastLinkMetaRef.current ?? {}),
+                  ...baseMeta,
                   ...(meta ?? {}),
                   indeterminate:
                     meta?.indeterminate !== undefined
@@ -2173,9 +2194,13 @@ export default function App() {
                 };
                 lastLinkMetaRef.current = nextMeta;
                 const prevProgress = cur.status === 'running' ? cur.progress : 0.05;
+                const clampedIncoming =
+                  progress >= 0 && Number.isFinite(progress) ? Math.min(0.99, progress) : -1;
                 const nextProgress =
-                  progress >= 0 && Number.isFinite(progress)
-                    ? Math.max(prevProgress, Math.min(0.99, progress))
+                  clampedIncoming >= 0
+                    ? engineSwitched
+                      ? Math.max(0.06, clampedIncoming)
+                      : Math.max(prevProgress, clampedIncoming)
                     : prevProgress;
                 return {
                   status: 'running',

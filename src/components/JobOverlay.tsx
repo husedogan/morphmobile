@@ -811,7 +811,8 @@ function computeActiveStagePct(
   progress: number,
   telemetry: ParsedStepTelemetry,
   meta?: JobTelemetryMeta,
-  isDl = true
+  isDl = true,
+  stageStartPct = 0
 ): number | null {
   if (meta?.indeterminate && progress <= 0.16 && telemetry.bytesRatioPct === null && !meta?.segmentsTotal) {
     return null;
@@ -837,15 +838,21 @@ function computeActiveStagePct(
     return Math.min(100, Math.max(0, Math.round((progress / prepSpan) * 100)));
   }
   if (kind === 'analyze') {
-    const norm = Math.max(0, Math.min(1, (progress - 0.8) / 0.04));
+    const start = Math.max(0.04, Math.min(0.14, stageStartPct || 0.05));
+    const span = Math.max(0.04, 0.18 - start);
+    const norm = Math.max(0, Math.min(1, (progress - start) / span));
     return Math.min(99, Math.max(0, Math.round(norm * 100)));
   }
   if (kind === 'merge') {
-    const norm = Math.max(0, Math.min(1, (progress - 0.83) / 0.13));
+    const start = Math.max(0.5, Math.min(0.92, stageStartPct > 0.2 ? stageStartPct : 0.78));
+    const span = Math.max(0.05, 0.97 - start);
+    const norm = Math.max(0, Math.min(1, (progress - start) / span));
     return Math.min(99, Math.max(0, Math.round(norm * 100)));
   }
   if (kind === 'finalize') {
-    const norm = Math.max(0, Math.min(1, (progress - 0.95) / 0.05));
+    const start = Math.max(0.92, Math.min(0.985, stageStartPct > 0.85 ? stageStartPct : 0.95));
+    const span = Math.max(0.015, 1 - start);
+    const norm = Math.max(0, Math.min(1, (progress - start) / span));
     return Math.min(100, Math.max(0, Math.round(norm * 100)));
   }
   return Math.min(100, Math.max(0, Math.round(progress * 100)));
@@ -1903,7 +1910,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     telemetry.segTotal === null;
 
   const isPostTransferStage =
-    activeStageKind === 'analyze' || activeStageKind === 'merge' || activeStageKind === 'finalize';
+    activeStageKind === 'merge' || activeStageKind === 'finalize';
   const isWaitingPaused = isRateLimitedState || isOfflineWaitState;
 
   // Honest smoothed ETA computation (never guesses during waits or indeterminate probes;
@@ -1959,7 +1966,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     jobProgress,
     telemetry,
     jobMeta,
-    isDlJobForEta
+    isDlJobForEta,
+    trState.stageStartPct
   );
   const capsuleAction = getCapsuleActionLabel(
     jobStep,
@@ -2184,7 +2192,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const isDlJob = detectIsDownloadJob(jobTitle, jobStep, jobMeta);
   const activePipeKey = stageKindToPipelineKey(activeStageKind, isDlJob);
   const pipeOrder: PipelineStepKey[] = isDlJob
-    ? ['prep', 'transfer', 'analyze', 'merge']
+    ? ['prep', 'analyze', 'transfer', 'merge']
     : ['prep', 'transfer', 'merge'];
   const activePipeIdx = Math.max(0, pipeOrder.indexOf(activePipeKey));
 
@@ -2200,14 +2208,14 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           Icon: StageIconPrepare,
         },
         {
-          id: 'transfer',
-          label: lang === 'tr' ? 'Aktarım' : 'Transfer',
-          Icon: StageIconDownload,
-        },
-        {
           id: 'analyze',
           label: lang === 'tr' ? 'Analiz' : 'Analyze',
           Icon: StageIconAnalyze,
+        },
+        {
+          id: 'transfer',
+          label: lang === 'tr' ? 'Aktarım' : 'Transfer',
+          Icon: StageIconDownload,
         },
         {
           id: 'merge',
