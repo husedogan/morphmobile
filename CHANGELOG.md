@@ -1,5 +1,14 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.10] - Pre-release
+
+### Changed
+- **3-Step Dynamic Download Pipeline (`JobOverlay.tsx`):**
+  - Simplified the download stepper from 4 steps to 3 dynamic steps (`Hazırlık → Aktarım → [Analiz / Birleştir / Sonlandır]`) with zero `px`/layout changes.
+  - Step 3 dynamically morphs its icon, label, and accent color across `Analiz` (amber, when real post-transfer `TS_PTS_SCAN` runs), `Birleştir` (cyan, `BMFF_MUX_IO` / `TS_REMUX_IO`), and `Sonlandır` (emerald, `FINAL_COMMIT`), eliminating skipped `Analiz` steps on WebM/HLS/`yt-dlp` downloads.
+  - Early pre-transfer `analyze` (`progress < 0.25`) maps cleanly to `Hazırlık` (`prep`) instead of jumping to Step 3 or showing `Aktarım bitti`.
+  - Added continuous `pipeStartPct → 1.0` progress and `pipeStartAt` ETA tracking across Step 3 so `Analiz → Birleştir → Sonlandır` never rewinds percentage.
+
 ## [1.4.9-beta.9] - Pre-release
 
 ### Fixed

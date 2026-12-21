@@ -404,7 +404,7 @@ const StageIconFinalize: React.FC<StageIconProps> = ({className}) => (
 );
 
 type JobStageKind = 'prepare' | 'download' | 'process' | 'analyze' | 'merge' | 'finalize';
-type PipelineStepKey = 'prep' | 'transfer' | 'analyze' | 'merge';
+type PipelineStepKey = 'prep' | 'transfer' | 'merge';
 
 interface ParsedStepTelemetry {
   subPct: number | null;
@@ -577,10 +577,17 @@ function detectStageKind(
   return 'download';
 }
 
-function stageKindToPipelineKey(kind: JobStageKind, isDl = true): PipelineStepKey {
+export function stageKindToPipelineKey(
+  kind: JobStageKind,
+  isDl = true,
+  progress = 0
+): PipelineStepKey {
   if (kind === 'prepare') return 'prep';
   if (kind === 'download' || kind === 'process') return 'transfer';
-  if (kind === 'analyze') return isDl ? 'analyze' : 'transfer';
+  if (kind === 'analyze') {
+    if (!isDl) return 'transfer';
+    return progress < 0.25 ? 'prep' : 'merge';
+  }
   return 'merge';
 }
 
@@ -806,13 +813,14 @@ function getCapsuleActionLabel(
       : 'Processing';
 }
 
-function computeActiveStagePct(
+export function computeActiveStagePct(
   kind: JobStageKind,
   progress: number,
   telemetry: ParsedStepTelemetry,
   meta?: JobTelemetryMeta,
   isDl = true,
-  stageStartPct = 0
+  stageStartPct = 0,
+  pipeStartPct = 0
 ): number | null {
   if (meta?.indeterminate && progress <= 0.16 && telemetry.bytesRatioPct === null && !meta?.segmentsTotal) {
     return null;
@@ -833,27 +841,18 @@ function computeActiveStagePct(
       return Math.min(100, Math.max(0, telemetry.bytesRatioPct));
     }
   }
-  if (kind === 'prepare') {
+  if (kind === 'prepare' || (kind === 'analyze' && progress < 0.25)) {
     const prepSpan = isDl ? 0.14 : 0.08;
     return Math.min(100, Math.max(0, Math.round((progress / prepSpan) * 100)));
   }
-  if (kind === 'analyze') {
-    const start = Math.max(0.5, Math.min(0.86, stageStartPct > 0.2 ? stageStartPct : 0.78));
-    const span = Math.max(0.04, 0.88 - start);
+  if ((kind === 'analyze' && progress >= 0.25) || kind === 'merge' || kind === 'finalize') {
+    const anchor = pipeStartPct > 0.2 ? pipeStartPct : stageStartPct > 0.2 ? stageStartPct : 0.78;
+    const start = Math.max(0.5, Math.min(0.95, anchor));
+    const span = Math.max(0.04, 1 - start);
     const norm = Math.max(0, Math.min(1, (progress - start) / span));
-    return Math.min(99, Math.max(0, Math.round(norm * 100)));
-  }
-  if (kind === 'merge') {
-    const start = Math.max(0.5, Math.min(0.92, stageStartPct > 0.2 ? stageStartPct : 0.78));
-    const span = Math.max(0.05, 0.97 - start);
-    const norm = Math.max(0, Math.min(1, (progress - start) / span));
-    return Math.min(99, Math.max(0, Math.round(norm * 100)));
-  }
-  if (kind === 'finalize') {
-    const start = Math.max(0.92, Math.min(0.985, stageStartPct > 0.85 ? stageStartPct : 0.95));
-    const span = Math.max(0.015, 1 - start);
-    const norm = Math.max(0, Math.min(1, (progress - start) / span));
-    return Math.min(100, Math.max(0, Math.round(norm * 100)));
+    return kind === 'finalize'
+      ? Math.min(100, Math.max(0, Math.round(norm * 100)))
+      : Math.min(99, Math.max(0, Math.round(norm * 100)));
   }
   return Math.min(100, Math.max(0, Math.round(progress * 100)));
 }
@@ -1048,6 +1047,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     pipelineKey: PipelineStepKey;
     stageStartAt: number;
     stageStartPct: number;
+    pipeStartAt: number;
+    pipeStartPct: number;
     lastMovedPct: number;
     lastMovedAt: number;
     completedDurations: Partial<Record<PipelineStepKey, number>>;
@@ -1056,6 +1057,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     pipelineKey: 'prep',
     stageStartAt: Date.now(),
     stageStartPct: 0,
+    pipeStartAt: Date.now(),
+    pipeStartPct: 0,
     lastMovedPct: 0,
     lastMovedAt: Date.now(),
     completedDurations: {},
@@ -1182,9 +1185,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       smoothedEtaRef.current = {stageKey: initKind, val: null};
       stageTrackerRef.current = {
         kind: initKind,
-        pipelineKey: stageKindToPipelineKey(initKind, initIsDl),
+        pipelineKey: stageKindToPipelineKey(initKind, initIsDl, jobProgress),
         stageStartAt: start,
         stageStartPct: jobProgress,
+        pipeStartAt: start,
+        pipeStartPct: jobProgress,
         lastMovedPct: jobProgress,
         lastMovedAt: start,
         completedDurations: {},
@@ -1225,21 +1230,25 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     const now = Date.now();
     const nextIsDl = detectIsDownloadJob(jobTitle, jobStep, jobMeta);
     const nextKind = detectStageKind(jobStep, jobTitle, jobProgress, jobMeta);
-    const nextPipeKey = stageKindToPipelineKey(nextKind, nextIsDl);
+    const nextPipeKey = stageKindToPipelineKey(nextKind, nextIsDl, jobProgress);
     const tr = stageTrackerRef.current;
 
-    if (nextKind !== tr.kind) {
+    if (nextKind !== tr.kind || nextPipeKey !== tr.pipelineKey) {
       if (nextPipeKey !== tr.pipelineKey) {
-        const spentSec = Math.max(0.5, (now - tr.stageStartAt) / 1000);
+        const spentSec = Math.max(0.5, (now - tr.pipeStartAt) / 1000);
         tr.completedDurations[tr.pipelineKey] = spentSec;
+        tr.pipelineKey = nextPipeKey;
+        tr.pipeStartAt = now;
+        tr.pipeStartPct = jobProgress;
       }
-      tr.kind = nextKind;
-      tr.pipelineKey = nextPipeKey;
-      tr.stageStartAt = now;
-      tr.stageStartPct = jobProgress;
+      if (nextKind !== tr.kind) {
+        tr.kind = nextKind;
+        tr.stageStartAt = now;
+        tr.stageStartPct = jobProgress;
+        smoothedEtaRef.current = {stageKey: nextKind, val: null};
+      }
       tr.lastMovedPct = jobProgress;
       tr.lastMovedAt = now;
-      smoothedEtaRef.current = {stageKey: nextKind, val: null};
     } else if (Math.abs(jobProgress - tr.lastMovedPct) >= 0.004 || (jobMeta?.bytesLoaded ?? 0) > 0) {
       if (Math.abs(jobProgress - tr.lastMovedPct) >= 0.004) {
         tr.lastMovedPct = jobProgress;
@@ -1896,7 +1905,6 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
   const pct = Math.min(100, Math.max(0, Math.round(jobProgress * 100)));
   const elapsedSec = Math.max(0, (nowMs - startedAt) / 1000);
   const trState = stageTrackerRef.current;
-  const stageElapsedSec = Math.max(0, (nowMs - trState.stageStartAt) / 1000);
   const stalledSec = Math.max(0, (nowMs - trState.lastMovedAt) / 1000);
   const telemetry = parseStepTelemetry(jobStep);
 
@@ -1909,13 +1917,14 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     !(jobMeta?.segmentsTotal && jobMeta.segmentsTotal > 0) &&
     telemetry.segTotal === null;
 
-  const isPostTransferStage =
-    activeStageKind === 'analyze' || activeStageKind === 'merge' || activeStageKind === 'finalize';
+  const isDlJobForEta = detectIsDownloadJob(jobTitle, jobStep, jobMeta);
+  const activePipeKeyForStage = stageKindToPipelineKey(activeStageKind, isDlJobForEta, jobProgress);
+  const isPostTransferStage = activePipeKeyForStage === 'merge';
   const isWaitingPaused = isRateLimitedState || isOfflineWaitState;
+  const pipeElapsedSec = Math.max(0, (nowMs - trState.pipeStartAt) / 1000);
 
   // Honest smoothed ETA computation (never guesses during waits or indeterminate probes;
   // local video encoding gets wider stall window so heavy frames never flicker ETA to N/A)
-  const isDlJobForEta = detectIsDownloadJob(jobTitle, jobStep, jobMeta);
   const etaStallWindowSec = isDlJobForEta ? 14 : 48;
   let rawEtaSec: number | null = null;
   if (!isWaitingPaused && !isIndeterminate && stalledSec <= etaStallWindowSec && elapsedSec >= 3 && jobProgress < 0.99) {
@@ -1927,8 +1936,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
       jobMeta.bytesTotal > jobMeta.bytesLoaded
     ) {
       rawEtaSec = (jobMeta.bytesTotal - jobMeta.bytesLoaded) / jobMeta.speedBps;
-    } else if (isPostTransferStage && jobProgress > trState.stageStartPct + 0.015) {
-      const stageRate = (jobProgress - trState.stageStartPct) / Math.max(1, stageElapsedSec);
+    } else if (isPostTransferStage && jobProgress > trState.pipeStartPct + 0.015) {
+      const stageRate = (jobProgress - trState.pipeStartPct) / Math.max(1, pipeElapsedSec);
       if (stageRate > 0.0005) {
         rawEtaSec = (1 - jobProgress) / stageRate;
       }
@@ -1967,7 +1976,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
     telemetry,
     jobMeta,
     isDlJobForEta,
-    trState.stageStartPct
+    trState.stageStartPct,
+    trState.pipeStartPct
   );
   const capsuleAction = getCapsuleActionLabel(
     jobStep,
@@ -2190,10 +2200,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           : 'Technical';
 
   const isDlJob = detectIsDownloadJob(jobTitle, jobStep, jobMeta);
-  const activePipeKey = stageKindToPipelineKey(activeStageKind, isDlJob);
-  const pipeOrder: PipelineStepKey[] = isDlJob
-    ? ['prep', 'transfer', 'analyze', 'merge']
-    : ['prep', 'transfer', 'merge'];
+  const activePipeKey = stageKindToPipelineKey(activeStageKind, isDlJob, jobProgress);
+  const pipeOrder: PipelineStepKey[] = ['prep', 'transfer', 'merge'];
   const activePipeIdx = Math.max(0, pipeOrder.indexOf(activePipeKey));
 
   const stageSteps: Array<{
@@ -2213,21 +2221,25 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
           Icon: StageIconDownload,
         },
         {
-          id: 'analyze',
-          label: lang === 'tr' ? 'Analiz' : 'Analyze',
-          Icon: StageIconAnalyze,
-        },
-        {
           id: 'merge',
           label:
-            activeStageKind === 'finalize'
+            activeStageKind === 'analyze' && activePipeKey === 'merge'
               ? lang === 'tr'
-                ? 'Sonlandır'
-                : 'Finalize'
-              : lang === 'tr'
-                ? 'Birleştir'
-                : 'Merge',
-          Icon: activeStageKind === 'finalize' ? StageIconFinalize : StageIconMerge,
+                ? 'Analiz'
+                : 'Analyze'
+              : activeStageKind === 'finalize'
+                ? lang === 'tr'
+                  ? 'Sonlandır'
+                  : 'Finalize'
+                : lang === 'tr'
+                  ? 'Birleştir'
+                  : 'Merge',
+          Icon:
+            activeStageKind === 'analyze' && activePipeKey === 'merge'
+              ? StageIconAnalyze
+              : activeStageKind === 'finalize'
+                ? StageIconFinalize
+                : StageIconMerge,
         },
       ]
     : [

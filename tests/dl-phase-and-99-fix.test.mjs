@@ -46,9 +46,12 @@ test('Link Downloader phase priority: merging/finalizing beat analyzing and neve
   assert.match(jobOverlay, /dosya doğrulanıyor/);
   assert.match(
     jobOverlay,
-    /\['prep',\s*'transfer',\s*'analyze',\s*'merge'\]/,
-    'JobOverlay download pipeline order must be Prep -> Transfer -> Analyze -> Merge'
+    /const pipeOrder: PipelineStepKey\[\] = \['prep',\s*'transfer',\s*'merge'\];/,
+    'JobOverlay download pipeline order must be 3-step Prep -> Transfer -> Dynamic Merge'
   );
+  assert.match(jobOverlay, /TS_PTS_SCAN/);
+  assert.match(jobOverlay, /BMFF_MUX_IO/);
+  assert.match(jobOverlay, /FINAL_COMMIT/);
 });
 
 test('Behavioral: inferPhaseFromLine and preventBackwardPhase enforce Prep -> Transfer -> Analyze -> Merge -> Finalize', () => {
@@ -262,4 +265,53 @@ test('Sniffer WebView cookies keep builtin Native HLS primary (yt-dlp fallback o
   );
   assert.match(jo, /isPostTransferStage && isDlJob/);
   assert.match(jo, /'Aktarım bitti'/);
+});
+
+test('Behavioral: JobOverlay 3-step dynamic pipeline maps early analyze to prep, post-transfer analyze to merge, and keeps Step 3 percentage monotonic', async () => {
+  const {stageKindToPipelineKey, computeActiveStagePct} = await tsImport(
+    '../src/components/JobOverlay.tsx',
+    import.meta.url
+  );
+  const jo = readRepo('src/components/JobOverlay.tsx');
+
+  // Early analyze (< 0.25) stays on Step 1 ('prep') instead of jumping to Step 3
+  assert.equal(stageKindToPipelineKey('analyze', true, 0.1), 'prep');
+  assert.equal(stageKindToPipelineKey('prepare', true, 0.05), 'prep');
+  assert.equal(stageKindToPipelineKey('download', true, 0.45), 'transfer');
+
+  // Post-transfer TS_PTS_SCAN (>= 0.25), merge, and finalize all map to Step 3 ('merge')
+  assert.equal(stageKindToPipelineKey('analyze', true, 0.78), 'merge');
+  assert.equal(stageKindToPipelineKey('merge', true, 0.85), 'merge');
+  assert.equal(stageKindToPipelineKey('finalize', true, 0.96), 'merge');
+
+  // Continuous monotonic Step 3 progress across Analyze -> Merge -> Finalize (never rewinds)
+  const emptyTelemetry = {
+    subPct: null,
+    segDone: null,
+    segTotal: null,
+    bytesSummary: null,
+    bytesRatioPct: null,
+    speedText: null,
+  };
+  const pipeStartPct = 0.78;
+  const pctAnalyze = computeActiveStagePct('analyze', 0.80, emptyTelemetry, undefined, true, 0.78, pipeStartPct);
+  const pctMerge1 = computeActiveStagePct('merge', 0.86, emptyTelemetry, undefined, true, 0.82, pipeStartPct);
+  const pctMerge2 = computeActiveStagePct('merge', 0.94, emptyTelemetry, undefined, true, 0.82, pipeStartPct);
+  const pctFinalize = computeActiveStagePct('finalize', 0.98, emptyTelemetry, undefined, true, 0.96, pipeStartPct);
+  assert.ok(
+    pctAnalyze !== null &&
+      pctMerge1 !== null &&
+      pctMerge2 !== null &&
+      pctFinalize !== null &&
+      pctAnalyze < pctMerge1 &&
+      pctMerge1 < pctMerge2 &&
+      pctMerge2 < pctFinalize,
+    `Expected monotonic Step 3 pct across Analyze->Merge->Finalize, got ${pctAnalyze} -> ${pctMerge1} -> ${pctMerge2} -> ${pctFinalize}`
+  );
+
+  // Dynamic Step 3 label/icon switches cleanly for Analyze / Merge / Finalize
+  assert.match(jo, /activeStageKind === 'analyze' && activePipeKey === 'merge'/);
+  assert.match(jo, /StageIconAnalyze/);
+  assert.match(jo, /StageIconFinalize/);
+  assert.match(jo, /StageIconMerge/);
 });
