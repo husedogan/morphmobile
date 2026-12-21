@@ -156,11 +156,33 @@ function inferPhaseFromLine(line: string | undefined, fallback: JobPhase = 'down
   const s = (line || '').toLowerCase();
   if (!s) return fallback;
   if (/\bhttp\s*(?:error\s*)?429\b|too many requests|hız sınırı|rate[- ]?limit/.test(s)) return 'rate_limited';
+  if (/sonlandır|kare zamanlama|mp4 hazır|kaydediliyor|doğrulanıyor|finaliz|ctts/.test(s)) return 'finalizing';
+  if (/birleştir|uyarlanıp birleştir|mux|remux|merge/.test(s)) return 'merging';
   if (/zaman damga|analiz|inspect|probe|scan/.test(s)) return 'analyzing';
-  if (/birleştir|mux|remux|merge/.test(s)) return 'merging';
-  if (/sonlandır|kare zamanlama|mp4 hazır|kaydediliyor|finaliz|ctts/.test(s)) return 'finalizing';
   if (/çözümlen|hazırlan|okunuyor|resolving|reading|prepar/.test(s)) return 'resolving';
   return fallback;
+}
+
+const PHASE_ORDER: Record<JobPhase, number> = {
+  resolving: 0,
+  analyzing: 1,
+  downloading: 2,
+  processing: 2,
+  rate_limited: 2,
+  paused: 2,
+  offline_wait: 2,
+  merging: 3,
+  finalizing: 4,
+};
+
+function preventBackwardPhase(prev: JobPhase | null, next: JobPhase): JobPhase {
+  if (!prev) return next;
+  if (next === 'rate_limited' || next === 'paused' || next === 'offline_wait') return next;
+  // Once downloading, merging, or finalizing has begun, never bounce backwards to resolving/analyzing.
+  if (PHASE_ORDER[prev] >= PHASE_ORDER.downloading && PHASE_ORDER[next] < PHASE_ORDER[prev]) {
+    return prev;
+  }
+  return next;
 }
 
 function parseLineTelemetry(line: string | undefined): Partial<JobTelemetryMeta> {
@@ -1236,6 +1258,7 @@ async function downloadNativeHlsStream(
   });
 
   let listener: PluginListenerHandle | null = null;
+  let lastHlsPhase: JobPhase | null = null;
   const onAbort = () => {
     MorphEnginesNative.cancelNewPipe({processId: procId}).catch(() => {});
   };
@@ -1247,7 +1270,9 @@ async function downloadNativeHlsStream(
       const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
       const ratio = pct > 0 ? Math.min(0.99, 0.08 + (pct / 100) * 0.91) : -1;
       const parsedMeta = parseLineTelemetry(ev.line);
-      const phase = parsedMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
+      const rawPhase = parsedMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
+      const phase = preventBackwardPhase(lastHlsPhase, rawPhase);
+      lastHlsPhase = phase;
       const liveBytes =
         typeof ev.bytes === 'number' && ev.bytes > 0 ? ev.bytes : parsedMeta.bytesLoaded;
       const elapsedSec = Math.max(0.5, (Date.now() - hlsStartMs) / 1000);
@@ -1348,6 +1373,7 @@ async function downloadNativeMuxedStreams(
   });
 
   let listener: PluginListenerHandle | null = null;
+  let lastMuxPhase: JobPhase | null = null;
   const onAbort = () => {
     MorphEnginesNative.cancelNewPipe({processId: procId}).catch(() => {});
   };
@@ -1359,11 +1385,14 @@ async function downloadNativeMuxedStreams(
       const pct = Math.max(0, Math.min(100, Number(ev.progress) || 0));
       const ratio = Math.min(0.99, 0.08 + (pct / 100) * 0.91);
       const parsedMeta = parseLineTelemetry(ev.line);
+      const rawPhase = parsedMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
+      const phase = preventBackwardPhase(lastMuxPhase, rawPhase);
+      lastMuxPhase = phase;
       onProgress(ratio, ev.line || `Birleştiriliyor %${Math.round(pct)}`, {
         isDownload: true,
         activeEngine: 'builtin',
         platform: 'android',
-        phase: parsedMeta.phase || inferPhaseFromLine(ev.line, 'downloading'),
+        phase,
         indeterminate: false,
         ...parsedMeta,
       });
@@ -2168,6 +2197,7 @@ async function runSingleEngineAttempt(
     try {
       let maxYtRatio = 0.2;
       let ytDownloadStarted = false;
+      let lastYtPhase: JobPhase | null = null;
       listener = await MorphEnginesNative.addListener('ytdlpProgress', (ev) => {
         if (ev.processId !== procId || signal?.aborted) return;
         const rawProgress = Number(ev.progress);
@@ -2186,10 +2216,12 @@ async function runSingleEngineAttempt(
 
         const lineMeta = parseLineTelemetry(ev.line);
         let nextPhase = lineMeta.phase || inferPhaseFromLine(ev.line, 'downloading');
-        // Never bounce backwards from 'downloading' to 'resolving' ("Hazırlanıyor") on stray yt-dlp status lines
-        if (ytDownloadStarted && nextPhase === 'resolving') {
+        // Never bounce backwards from downloading/merging/finalizing to resolving/analyzing on stray status lines
+        if (ytDownloadStarted && (nextPhase === 'resolving' || nextPhase === 'analyzing')) {
           nextPhase = 'downloading';
         }
+        nextPhase = preventBackwardPhase(lastYtPhase, nextPhase);
+        lastYtPhase = nextPhase;
         const displayPct = Math.round(((ratio - 0.2) / 0.76) * 100);
         const etaLabel = ev.etaSec > 0 ? ` · ~${ev.etaSec} sn` : '';
         onProgress(ratio, `yt-dlp %${Math.max(0, Math.min(100, displayPct))}${etaLabel}`, {

@@ -1,5 +1,18 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.6] - Pre-release
+
+### Fixed
+- **Link Downloader Phase & 99% Finalization (`linkDownloader.ts`, `JobOverlay.tsx`, `MorphEnginesPlugin.java`):**
+  - Prioritized `finalizing > merging > analyzing` in both `inferPhaseFromLine` and `JobOverlay` so merge/mux steps are never mislabeled as `Analiz`.
+  - Updated native merge status lines from `"MP4/WebM izleri analiz ediliyor…"` to `"MP4/WebM video ve ses birleştiriliyor…"`.
+  - Added `preventBackwardPhase()` guard across HLS, Muxed, and `yt-dlp` listeners so stray status lines cannot bounce progress backwards to `resolving`/`analyzing` once downloading/merging has started.
+  - Added a bounded 2s wait for previous HLS checkpoint release (`activeHlsStageKeys`) on Pause→Resume, plus explicit `cancelFlag` checks and `"Ses dosyası doğrulanıyor…"` / `"Dosya doğrulanıyor…"` / `"Kaydediliyor…"` sub-step updates at 83–99%.
+  - Backup & rollback script saved under `docs/backups/2026-12-21-dl-phase-fix/`.
+- **Included from `main` since `v1.4.9-beta.5` tag (`652018e`):**
+  - `set01` (`a8065b4`): Unified `src/engine/prefsBackup.ts` validator, `dlProxyUrl`/`dlPoToken` masking, starred Trash protection, dynamic `downloadQueueStore` consumption + normalized URL dedupe, lazy `App.tsx` import.
+  - Round 11 (`8db9bd7`): Resolved `F-83`–`F-89` & `F-91` and renamed visible `'Görsel Pro'` / `'Image Pro'` label to `'Görsel Stüdyosu'` / `'Image Studio'`.
+
 ## [1.4.9-beta.5] - Pre-release
 
 ### Fixed

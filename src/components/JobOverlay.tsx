@@ -561,11 +561,11 @@ function detectStageKind(
     if (progress < 0.08) return 'prepare';
     return 'process';
   }
+  if (/birleştir|uyarlanıp birleştir|mux|remux|merge/.test(s)) {
+    return 'merge';
+  }
   if (/zaman damga|izleri analiz|analiz|çözümlen|taran|yoklan|analyz|inspect|probe|scan/.test(s)) {
     return 'analyze';
-  }
-  if (/birleştir|mux|remux|merge/.test(s)) {
-    return 'merge';
   }
   if (/dönüştür|convert|sıkıştır|compress|kodlan|encode|filtre|filter|işlen|karıştır/.test(s)) {
     return 'process';

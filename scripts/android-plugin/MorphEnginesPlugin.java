@@ -2829,7 +2829,7 @@ public class MorphEnginesPlugin extends Plugin {
                                 if (!directClipOk) {
                                     // Final safety fallback: full mux + local trim (with Android MediaMuxer fallback)
                                     File muxTarget = new File(stageDir, "mux_full" + outExt);
-                                    emitNewPipeProgress(processId, 80f, useWebmMux ? "WebM izleri analiz ediliyor…" : "MP4 izleri analiz ediliyor…");
+                                    emitNewPipeProgress(processId, 80f, useWebmMux ? "WebM video ve ses birleştiriliyor…" : "MP4 video ve ses birleştiriliyor…");
                                     muxMediaVideoAndAudioWithFfmpegFallback(appCtx, stageDir, videoPart, audioPart, muxTarget, cancelFlag, (frac, stage) -> {
                                         float pct = 80f + frac * 10f;
                                         emitNewPipeProgress(processId, pct, stage);
@@ -2841,7 +2841,7 @@ public class MorphEnginesPlugin extends Plugin {
                                     }
                                 }
                             } else {
-                                emitNewPipeProgress(processId, 76f, useWebmMux ? "WebM izleri analiz ediliyor…" : "MP4 izleri analiz ediliyor…");
+                                emitNewPipeProgress(processId, 76f, useWebmMux ? "WebM video ve ses birleştiriliyor…" : "MP4 video ve ses birleştiriliyor…");
                                 updateDownloadServiceProgressSafe(appCtx, notifTitle, 78);
                                 muxMediaVideoAndAudioWithFfmpegFallback(appCtx, stageDir, videoPart, audioPart, producedFile, cancelFlag, (frac, stage) -> {
                                     float pct = 76f + frac * 23f;
@@ -10122,7 +10122,22 @@ public class MorphEnginesPlugin extends Plugin {
             final RateLimitThrottle hlsThrottle = rateLimitKbps > 0 ? new RateLimitThrottle(rateLimitKbps) : null;
             startDownloadServiceSafe(appCtx, titleHint != null ? titleHint : "HLS Video");
             String ckptKey = Integer.toHexString(url.trim().hashCode());
-            final boolean ownedCkptKey = hlsResume && activeHlsStageKeys.add(ckptKey);
+            boolean acquiredCkpt = false;
+            if (hlsResume) {
+                long waitDeadlineMs = System.currentTimeMillis() + 2000L;
+                while (System.currentTimeMillis() < waitDeadlineMs && !cancelFlag.get()) {
+                    if (activeHlsStageKeys.add(ckptKey)) {
+                        acquiredCkpt = true;
+                        break;
+                    }
+                    try {
+                        Thread.sleep(100L);
+                    } catch (InterruptedException ignored) {
+                        break;
+                    }
+                }
+            }
+            final boolean ownedCkptKey = acquiredCkpt;
             final boolean effectiveHlsResume = hlsResume && ownedCkptKey;
             File stageDir = effectiveHlsResume
                 ? new File(appCtx.getCacheDir(), "hls-ckpt-" + ckptKey)
@@ -10297,7 +10312,7 @@ public class MorphEnginesPlugin extends Plugin {
                     downloadHlsTrackFile(audioPl, stageDir, "aseg", combinedAudio, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 58f, 22f, totalBytes, hlsTransferStartMs, videoSegCount, combinedTotalSegs, effectiveHlsResume, hlsThrottle);
                 }
 
-                emitNewPipeProgress(processId, 80f, "MP4 izleri analiz ediliyor…");
+                emitNewPipeProgress(processId, 80f, "MP4 video ve ses birleştiriliyor…");
                 final MuxProgressListener hlsMuxCb = (frac, stage) ->
                     emitNewPipeProgress(processId, 80f + frac * 19f, stage);
 
@@ -10324,6 +10339,8 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                 }
 
+                if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                emitNewPipeProgress(processId, 99f, "Kaydediliyor…");
                 String outMime = guessMimeFromFile(outFile.getName());
                 try {
                     MediaScannerConnection.scanFile(
@@ -10451,10 +10468,10 @@ public class MorphEnginesPlugin extends Plugin {
                         final MuxProgressListener streamMuxCb = (frac, stage) ->
                             emitNewPipeProgress(processId, 80f + frac * 19f, stage);
                         if (vHasVideo) {
-                            emitNewPipeProgress(processId, 80f, "MP4 izleri analiz ediliyor…");
+                            emitNewPipeProgress(processId, 80f, "MP4 video ve ses birleştiriliyor…");
                             muxMp4VideoAndAudio(videoPart, audioPart, outFile, cancelFlag, streamMuxCb);
                         } else if (mediaHasVideoTrack(audioPart) && vHasAudio) {
-                            emitNewPipeProgress(processId, 80f, "MP4 izleri analiz ediliyor…");
+                            emitNewPipeProgress(processId, 80f, "MP4 video ve ses birleştiriliyor…");
                             muxMp4VideoAndAudio(audioPart, videoPart, outFile, cancelFlag, streamMuxCb);
                         } else {
                             throw new IOException("Birleştirilecek uyumlu video/ses izi bulunamadı.");
@@ -10774,15 +10791,24 @@ public class MorphEnginesPlugin extends Plugin {
                         float pct = tot > 0 ? (68f + (dl * 14f / tot)) : 75f;
                         emitNewPipeProgress(processId, pct, "DASH Ses: " + formatBytesReadable(dl));
                     });
-                    if (integrityGuard) verifyDownloadedMediaIntegrity(audioPart);
-                    emitNewPipeProgress(processId, 84f, "MP4 izleri analiz ediliyor…");
+                    if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                    if (integrityGuard) {
+                        emitNewPipeProgress(processId, 83f, "Ses dosyası doğrulanıyor…");
+                        verifyDownloadedMediaIntegrity(audioPart);
+                    }
+                    emitNewPipeProgress(processId, 84f, "MP4 video ve ses birleştiriliyor…");
                     muxMp4VideoAndAudio(videoPart, audioPart, outFile, cancelFlag, (frac, st) ->
                         emitNewPipeProgress(processId, 84f + frac * 15f, st)
                     );
                 } else {
                     moveOrCopyFile(videoPart, outFile);
                 }
-                if (integrityGuard) verifyDownloadedMediaIntegrity(outFile);
+                if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                if (integrityGuard) {
+                    emitNewPipeProgress(processId, 99f, "Dosya doğrulanıyor…");
+                    verifyDownloadedMediaIntegrity(outFile);
+                }
+                emitNewPipeProgress(processId, 99f, "Kaydediliyor…");
 
                 String outMime = guessMimeFromFile(outFile.getName());
                 try {
