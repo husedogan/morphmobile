@@ -774,8 +774,13 @@ export async function autoCleanLibrary(
   }
 }
 
-/** UX-03: Soft-delete item into Trash Bin. */
-export async function softDeleteExportItem(id: string, now = Date.now()): Promise<boolean> {
+/** UX-03: Soft-delete item into Trash Bin (protects starred items unless allowStarred=true). */
+export async function softDeleteExportItem(
+  id: string,
+  now = Date.now(),
+  options?: {allowStarred?: boolean}
+): Promise<boolean> {
+  const starredIds = readPersistedStarredIds();
   try {
     const ok = await withDb(async (db) => {
       return await new Promise<boolean>((resolve, reject) => {
@@ -785,6 +790,9 @@ export async function softDeleteExportItem(id: string, now = Date.now()): Promis
         req.onsuccess = () => {
           const rec = req.result as StoredExportRecord | undefined;
           if (!rec) return resolve(false);
+          if (!options?.allowStarred && (rec.starred || starredIds.has(id))) {
+            return resolve(false);
+          }
           rec.deletedAt = now;
           store.put(rec);
           tx.oncomplete = () => resolve(true);
@@ -866,22 +874,31 @@ export async function listTrashedItems(): Promise<ExportItem[]> {
   return all.filter((i) => typeof i.deletedAt === 'number' && i.deletedAt > 0);
 }
 
-/** UX-03: Pure selector + purge for expired Trash Bin items (default 30 days). */
-export function selectExpiredTrashIds<T extends {id: string; deletedAt?: number}>(
+/** UX-03: Pure selector + purge for expired Trash Bin items (default 30 days). Never purges starred items. */
+export function selectExpiredTrashIds<T extends {id: string; deletedAt?: number; starred?: boolean}>(
   items: T[],
   retentionDays = 30,
-  now = Date.now()
+  now = Date.now(),
+  starredIds?: ReadonlySet<string>
 ): string[] {
   const cutoff = now - Math.max(1, Math.floor(retentionDays)) * 86_400_000;
   return items
-    .filter((it) => typeof it.deletedAt === 'number' && it.deletedAt > 0 && it.deletedAt < cutoff)
+    .filter(
+      (it) =>
+        typeof it.deletedAt === 'number' &&
+        it.deletedAt > 0 &&
+        it.deletedAt < cutoff &&
+        !it.starred &&
+        !(starredIds && starredIds.has(it.id))
+    )
     .map((it) => it.id);
 }
 
 export async function purgeExpiredTrash(retentionDays = 30, now = Date.now()): Promise<number> {
   try {
     const trashed = await listTrashedItems();
-    const expiredIds = selectExpiredTrashIds(trashed, retentionDays, now);
+    const starredIds = readPersistedStarredIds();
+    const expiredIds = selectExpiredTrashIds(trashed, retentionDays, now, starredIds);
     if (expiredIds.length === 0) return 0;
     await withDb(async (db) => {
       await new Promise<void>((resolve, reject) => {

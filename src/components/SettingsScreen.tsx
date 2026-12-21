@@ -104,6 +104,7 @@ import {
   getWheelModeForKind,
 } from '../data/models';
 import {DEFAULT_PREFS} from '../engine/libraryDb';
+import {exportSafePrefsForBackup, validateImportedPrefsPatch} from '../engine/prefsBackup';
 import {previewUiTouchSound} from './ExperimentalFxLayer';
 import {MorphTabBar} from './MorphTabBar';
 import {
@@ -454,12 +455,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const handleExportSettingsBackup = async () => {
     try {
-      const secretKeys = new Set(['serverToken', 'cobaltApiKey', 'proDlDebridApiKey', 'dlSiteHeaders']);
-      const safePrefs: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(prefs)) {
-        if (k.startsWith('dev') || k.startsWith('exp') || secretKeys.has(k)) continue;
-        safePrefs[k] = v;
-      }
+      const safePrefs = exportSafePrefsForBackup(prefs);
       const payload = {
         app: 'Morph',
         schemaVersion: 1,
@@ -497,61 +493,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         return;
       }
       if (parsed.prefs && typeof parsed.prefs === 'object' && !Array.isArray(parsed.prefs)) {
-        const secretKeys = new Set(['serverToken', 'cobaltApiKey', 'proDlDebridApiKey', 'dlSiteHeaders']);
-        const boolKeySet = new Set<string>(PREF_BOOL_KEYS as readonly string[]);
-        const allowedNonBoolKeys = new Set<string>([
-          'theme',
-          'preset',
-          'lang',
-          'screenOrientationLock',
-          'serverUrl',
-          'uiScale',
-          'cornerStyle',
-          'wheelSide',
-          'wheelIconStyle',
-          'wheelInnerStyle',
-          'wheelMenuStyle',
-          'mainWheelItems',
-          'downloadEngine',
-          'cellularLimitMb',
-          'preferredVideoQuality',
-          'concurrentFragments',
-          'cobaltUrl',
-          'wheelConfig',
-          'videoEditorSizing',
-          'timelineAudioLayoutMode',
-          'timelineWaveformStyle',
-          'jobDetailLevel',
-          'dlRateLimitKbps',
-          'ytDlpUpdateChannel',
-          'dlFilenameTemplate',
-          'dlPoToken',
-          'dlProxyUrl',
-          'defaultFilenameTemplate',
-          'libraryAutoCleanDays',
-          'trashRetentionDays',
-          'dlScheduleStart',
-          'dlScheduleEnd',
-          'defaultOcrLang',
-          'qrDefaultEcc',
-          'veDefaultBitrateMbps',
-          'veEncoderPreset',
-        ]);
-        const incoming = parsed.prefs as Record<string, unknown>;
-        const sanitized: Partial<Prefs> = {};
-        for (const [k, v] of Object.entries(incoming)) {
-          if (k.startsWith('dev') || k.startsWith('exp') || secretKeys.has(k)) continue;
-          if (boolKeySet.has(k)) {
-            if (typeof v === 'boolean') {
-              (sanitized as Record<string, unknown>)[k] = v;
-            }
-          } else if (allowedNonBoolKeys.has(k)) {
-            if (v !== undefined && typeof v !== 'function') {
-              (sanitized as Record<string, unknown>)[k] = v;
-            }
-          }
+        const sanitized = validateImportedPrefsPatch(parsed.prefs, {
+          includeAdminOnly: false,
+          defaultWheelConfig: DEFAULT_PREFS.wheelConfig,
+        });
+        if (sanitized) {
+          onChangePrefs((prev) => ({...prev, ...sanitized}));
         }
-        onChangePrefs((prev) => ({...prev, ...sanitized}));
       }
       if (Array.isArray(parsed.pipelines) && parsed.pipelines.length > 0) {
         savePipelines(parsed.pipelines as ReturnType<typeof loadPipelines>);

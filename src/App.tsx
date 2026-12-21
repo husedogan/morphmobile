@@ -95,7 +95,6 @@ import {
   saveSessionDraft,
 } from './engine/sessionDraftDb';
 import {extractSharedUrls} from './engine/shareIntentParser';
-import {addQueueItems} from './engine/downloadQueueStore';
 import {NleProjectState} from './engine/videoTimelineEngine';
 import {
   QuickToolEntry,
@@ -1478,6 +1477,7 @@ export default function App() {
       const sharedUrls = extractSharedUrls(rawShareInputs);
       if (sharedUrls.length > 0 && (!payload.files || payload.files.length === 0)) {
         if (sharedUrls.length > 1) {
+          const {addQueueItems} = await import('./engine/downloadQueueStore');
           addQueueItems(
             sharedUrls.map((u, idx) => ({
               id: `share-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
@@ -2636,16 +2636,36 @@ export default function App() {
   );
 
   const handleDeleteExport = useCallback(async (id: string) => {
+    let isStarred = false;
+    setLibrary((prev) => {
+      const found = prev.find((i) => i.id === id);
+      if (found?.starred) isStarred = true;
+      return prev;
+    });
+    if (isStarred) {
+      showToast(
+        lang === 'tr'
+          ? 'Yıldızlı öğe korunur. Çöpe taşımak için önce yıldızı kaldırın.'
+          : 'Starred item is protected. Unstar it before deleting.'
+      );
+      return;
+    }
     const trashed = await softDeleteExportItem(id);
     if (!trashed) {
-      await deleteExportItem(id);
+      // Do not permanently delete if softDelete refused (e.g. starred in storage)
+      showToast(
+        lang === 'tr'
+          ? 'Öğe çöpe taşınamadı (yıldızlı veya korumalı olabilir).'
+          : 'Could not move item to Trash (it may be starred or protected).'
+      );
+      return;
     }
     setLibrary((prev) => {
       const found = prev.find((i) => i.id === id);
       if (found?.previewUrl) URL.revokeObjectURL(found.previewUrl);
       return prev.filter((i) => i.id !== id);
     });
-  }, []);
+  }, [lang, showToast]);
 
   const handleClearLibrary = useCallback(async () => {
     await clearAllExports();
@@ -2659,20 +2679,33 @@ export default function App() {
 
   const handleDeleteExportBatch = useCallback(async (ids: string[]) => {
     if (ids.length === 0) return;
-    const idSet = new Set(ids);
+    const trashedIds = new Set<string>();
+    let skippedStarred = 0;
     await Promise.all(
       ids.map(async (id) => {
         const trashed = await softDeleteExportItem(id);
-        if (!trashed) await deleteExportItem(id);
+        if (trashed) {
+          trashedIds.add(id);
+        } else {
+          skippedStarred += 1;
+        }
       })
     );
+    if (skippedStarred > 0) {
+      showToast(
+        lang === 'tr'
+          ? `${skippedStarred} yıldızlı/korumalı öğe silinmeden bırakıldı.`
+          : `${skippedStarred} starred/protected item(s) were kept safe.`
+      );
+    }
+    if (trashedIds.size === 0) return;
     setLibrary((prev) => {
       prev.forEach((i) => {
-        if (idSet.has(i.id) && i.previewUrl) URL.revokeObjectURL(i.previewUrl);
+        if (trashedIds.has(i.id) && i.previewUrl) URL.revokeObjectURL(i.previewUrl);
       });
-      return prev.filter((i) => !idSet.has(i.id));
+      return prev.filter((i) => !trashedIds.has(i.id));
     });
-  }, []);
+  }, [lang, showToast]);
 
   const handleRenameLibraryItem = useCallback(
     async (id: string, newName: string) => {

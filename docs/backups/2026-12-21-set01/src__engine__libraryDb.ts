@@ -1,0 +1,1123 @@
+import {Directory} from '@capacitor/filesystem';
+import {
+  DEFAULT_MAIN_WHEEL_ITEMS,
+  DEFAULT_WHEEL_CONFIG,
+  ExportItem,
+  Prefs,
+  WheelConfigPrefs,
+  normalizeWheelMenuStyle,
+} from '../data/models';
+import {
+  MorphEnginesNative,
+  type NativeMorphDiskFile,
+  type NativeMorphDiskListResult,
+} from './morphEnginesBridge';
+import {isNativeApp} from './nativeBridge';
+import {openVersionedDb} from './openVersionedDb';
+
+const PREFS_KEY = 'morph_studio_prefs_v1';
+const DB_NAME = 'morph_studio_db';
+const DB_VERSION = 2;
+const STORE_EXPORTS = 'exports';
+const STORE_ITEM_META = 'item_meta';
+const STORE_ALBUMS = 'albums';
+const STORE_READER_STATE = 'reader_state';
+const AUTO_CLEAN_LAST_RUN_KEY = 'morph_last_autoclean_at_v1';
+
+type LibraryChangeListener = () => void;
+const libraryListeners = new Set<LibraryChangeListener>();
+
+export function subscribeLibraryChanges(listener: LibraryChangeListener): () => void {
+  libraryListeners.add(listener);
+  return () => {
+    libraryListeners.delete(listener);
+  };
+}
+
+function notifyLibraryChanged(): void {
+  for (const listener of libraryListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+export const DEFAULT_PREFS: Prefs = {
+  theme: 'system',
+  preset: 'crimson',
+  lang: 'tr',
+  screenOrientationLock: 'auto',
+  serverUrl: '',
+  serverToken: '',
+  showQuickWheel: true,
+  mainWheelItems: DEFAULT_MAIN_WHEEL_ITEMS,
+  wheelSide: 'right',
+  wheelIconStyle: 'wheel',
+  wheelInnerStyle: 'auto',
+  wheelMenuStyle: 'classic',
+  devCloudEasterEggEnabled: true,
+  devOledBlack: false,
+  devCustomAccent: null,
+  devCustomAccentEnd: null,
+  devCustomPaper: null,
+  devCustomSurface: null,
+  devCustomInk: null,
+  devCustomLine: null,
+  devFontFamily: 'default',
+  devGlobalFontScale: 100,
+  devLetterSpacing: 0,
+  devGlobalRadius: null,
+  devGlassBlur: null,
+  devAnimationSpeed: 1,
+  devGlobalHueRotate: 0,
+  devPerfHud: false,
+  devLayoutWireframe: false,
+  devTouchHitboxOverlay: false,
+  devPixelGrid: false,
+  devCrtScanlines: false,
+  devRtlMirror: false,
+  devColorVisionMode: 'none',
+  devCustomCss: '',
+  devJobTechnicalMode: false,
+  devHideStudioWorkspaceLabel: false,
+  devHideStudioHeroTitle: false,
+  devHideStudioHeroSubtitle: false,
+  downloadEngine: 'builtin',
+  downloadWifiOnly: false,
+  cellularLimitMb: 150,
+  preferredVideoQuality: '720p',
+  autoFallbackEngine: true,
+  concurrentFragments: 4,
+  cobaltUrl: '',
+  cobaltApiKey: '',
+  wheelConfig: DEFAULT_WHEEL_CONFIG,
+  veSmartInspectorPreview: false,
+  timelineAudioLayoutEnabled: false,
+  timelineAudioLayoutMode: 'classic',
+  timelineWaveformStyleEnabled: false,
+  timelineWaveformStyle: 'bars',
+  jobFloatingDefault: false,
+  jobDetailedMetrics: false,
+  jobDetailLevel: 'standard',
+  dlRecommendedEngineGlow: true,
+  dlRateLimitKbps: 0,
+  ytDlpUpdateChannel: 'stable',
+  dlAutoSubFolder: false,
+  dlFilenameTemplate: '%(title).80B.%(ext)s',
+  dlPoToken: '',
+  dlProxyUrl: '',
+  dlForceH264: false,
+  dlSkipDuplicates: true,
+  dlScheduleChargeWifiOnly: false,
+  dlScheduleStart: '',
+  dlScheduleEnd: '',
+  dlSiteHeaders: '',
+  defaultFilenameTemplate: '{name}_{tool}',
+  autoStripExifOnExport: false,
+  libraryAutoCleanDays: 0,
+  trashRetentionDays: 14,
+  defaultOcrLang: 'tur+eng',
+  qrDefaultEcc: 'M',
+  veDefaultBitrateMbps: 0,
+  veEncoderPreset: 'ultrafast',
+  veLoudnormEnabled: false,
+  veHardwareEncodeEnabled: false,
+  studioDiscoveryDismissed: false,
+  proShowStudioSuitesBar: false,
+  proShowPinnedRecentStrip: false,
+  proShowResultChainBar: false,
+  proShowClipboardBanner: false,
+  expSystemGuideFaq: false,
+  expLocalAiModels: false,
+  expGlobalSearch: false,
+  veUtilityDockAlign: 'right',
+  expDlSmartDetect: true,
+  expDlQualitySheet: true,
+  expDlErrorAdvisor: true,
+  expJobFloatingDefault: false,
+  expSettingsSearch: true,
+  expJobDetailedMetrics: false,
+  expJobDetailLevel: 'standard',
+  expProDownloader: false,
+  expSnifferIframeFollow: false,
+  expSnifferCustomHeaders: false,
+  expSnifferNativeFetch: false,
+  expSnifferHlsMux: false,
+  expSnifferSizeProbe: false,
+  expSnifferKeepResults: false,
+  expSnifferShowUaToggle: false,
+  expSnifferShowCurlTool: false,
+  expSnifferShowStatusBar: true,
+  expSnifferBrowserMode: 'mobile',
+};
+
+const ACCIDENTAL_8_SLICE_DEFAULT = [
+  'nav:studio',
+  'nav:library',
+  'nav:server',
+  'nav:settings',
+  'open:web',
+  'open:video_editor',
+  'pick:files',
+  'pick:photos',
+];
+
+export function loadPrefs(): Prefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw) as Partial<Prefs> & {
+      enginesDefaultV2?: boolean;
+      studioLayoutDefaultOffV1?: boolean;
+      resultChainDefaultOffV1?: boolean;
+      jobFloatingDefaultOffV1?: boolean;
+      veHardwareEncodeDefaultOffV1?: boolean;
+      dlRecommendedGlowDefaultOnV1?: boolean;
+      themeDefaultCrimsonV1?: boolean;
+    };
+    const veHardwareEncodeEnabled = parsed.veHardwareEncodeDefaultOffV1
+      ? Boolean(parsed.veHardwareEncodeEnabled)
+      : false;
+    // Tek seferlik varsayılan tema geçişi: eski varsayılan 'midnight' → 'crimson'.
+    // Başka tema seçmiş kullanıcıların seçimi korunur.
+    const presetMigrated = Boolean(parsed.themeDefaultCrimsonV1);
+    const preset =
+      !presetMigrated && (!parsed.preset || parsed.preset === 'midnight')
+        ? 'crimson'
+        : parsed.preset || 'crimson';
+    const studioMigrated = Boolean(parsed.studioLayoutDefaultOffV1);
+    const proShowStudioSuitesBar = studioMigrated ? Boolean(parsed.proShowStudioSuitesBar) : false;
+    const proShowPinnedRecentStrip = studioMigrated
+      ? Boolean(parsed.proShowPinnedRecentStrip)
+      : false;
+    const resultChainMigrated = Boolean(parsed.resultChainDefaultOffV1);
+    const proShowResultChainBar = resultChainMigrated
+      ? Boolean(parsed.proShowResultChainBar)
+      : false;
+    const veUtilityDockAlign: 'left' | 'center' | 'right' =
+      parsed.veUtilityDockAlign === 'left' ||
+      parsed.veUtilityDockAlign === 'center' ||
+      parsed.veUtilityDockAlign === 'right'
+        ? parsed.veUtilityDockAlign
+        : 'right';
+    const proShowClipboardBanner = studioMigrated ? Boolean(parsed.proShowClipboardBanner) : false;
+    const jobFloatingDefault =
+      typeof parsed.jobFloatingDefault === 'boolean'
+        ? parsed.jobFloatingDefault
+        : parsed.jobFloatingDefaultOffV1
+          ? Boolean(parsed.expJobFloatingDefault)
+          : false;
+    const jobDetailedMetrics =
+      typeof parsed.jobDetailedMetrics === 'boolean'
+        ? parsed.jobDetailedMetrics
+        : Boolean(parsed.expJobDetailedMetrics);
+    const jobDetailLevel = parsed.jobDetailLevel ?? parsed.expJobDetailLevel ?? 'standard';
+    const veSmartInspectorPreview =
+      typeof parsed.veSmartInspectorPreview === 'boolean'
+        ? parsed.veSmartInspectorPreview
+        : Boolean(parsed.expVeSmartInspectorPreview);
+    const timelineAudioLayoutEnabled =
+      typeof parsed.timelineAudioLayoutEnabled === 'boolean'
+        ? parsed.timelineAudioLayoutEnabled
+        : Boolean(parsed.expTimelineAudioLayoutEnabled);
+    const timelineAudioLayoutMode =
+      parsed.timelineAudioLayoutMode ?? parsed.expTimelineAudioLayoutMode ?? 'classic';
+    const timelineWaveformStyleEnabled =
+      typeof parsed.timelineWaveformStyleEnabled === 'boolean'
+        ? parsed.timelineWaveformStyleEnabled
+        : Boolean(parsed.expTimelineWaveformStyleEnabled);
+    const timelineWaveformStyle =
+      parsed.timelineWaveformStyle ?? parsed.expTimelineWaveformStyle ?? 'bars';
+    const dlRecommendedEngineGlow = parsed.dlRecommendedGlowDefaultOnV1
+      ? typeof parsed.dlRecommendedEngineGlow === 'boolean'
+        ? parsed.dlRecommendedEngineGlow
+        : Boolean(parsed.expDlRecommendedEngineGlow)
+      : true;
+    const expJobFloatingDefault = jobFloatingDefault;
+    const expSettingsSearch = parsed.expSettingsSearch !== false;
+    const isAccidental8 =
+      Array.isArray(parsed.mainWheelItems) &&
+      parsed.mainWheelItems.length === ACCIDENTAL_8_SLICE_DEFAULT.length &&
+      parsed.mainWheelItems.every((id, idx) => id === ACCIDENTAL_8_SLICE_DEFAULT[idx]);
+    const mainWheelItems =
+      Array.isArray(parsed.mainWheelItems) && parsed.mainWheelItems.length > 0 && !isAccidental8
+        ? parsed.mainWheelItems
+        : DEFAULT_MAIN_WHEEL_ITEMS;
+    const rawWc: Partial<WheelConfigPrefs> = parsed.wheelConfig ?? {};
+    const legacyMode = rawWc.mode ?? DEFAULT_WHEEL_CONFIG.mode;
+    const normGlobalStyle = normalizeWheelMenuStyle(parsed.wheelMenuStyle);
+    const normStyleConvert = rawWc.styleConvert ? normalizeWheelMenuStyle(rawWc.styleConvert) : null;
+    const normStyleTools = rawWc.styleTools ? normalizeWheelMenuStyle(rawWc.styleTools) : null;
+    const normStyleActions = rawWc.styleActions ? normalizeWheelMenuStyle(rawWc.styleActions) : null;
+    const normStyleMain = rawWc.styleMain ? normalizeWheelMenuStyle(rawWc.styleMain) : null;
+    const anyAuraMigrated =
+      normGlobalStyle.migratedFromAura ||
+      Boolean(normStyleConvert?.migratedFromAura) ||
+      Boolean(normStyleTools?.migratedFromAura) ||
+      Boolean(normStyleActions?.migratedFromAura) ||
+      Boolean(normStyleMain?.migratedFromAura);
+    if (anyAuraMigrated) {
+      try {
+        if (!localStorage.getItem('morph_aura_migrated_shown_v1331')) {
+          localStorage.setItem('morph_aura_migrated_pending_v1331', '1');
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+    return {
+      ...DEFAULT_PREFS,
+      ...parsed,
+      wheelMenuStyle: normGlobalStyle.style,
+      showQuickWheel: parsed.showQuickWheel !== false,
+      devCloudEasterEggEnabled: parsed.devCloudEasterEggEnabled !== false,
+      mainWheelItems,
+      proShowStudioSuitesBar,
+      proShowPinnedRecentStrip,
+      proShowResultChainBar,
+      proShowClipboardBanner,
+      veUtilityDockAlign,
+      veHardwareEncodeEnabled,
+      preset,
+      jobFloatingDefault,
+      jobDetailedMetrics,
+      jobDetailLevel,
+      veSmartInspectorPreview,
+      timelineAudioLayoutEnabled,
+      timelineAudioLayoutMode,
+      timelineWaveformStyleEnabled,
+      timelineWaveformStyle,
+      dlRecommendedEngineGlow,
+      expJobFloatingDefault,
+      expJobDetailedMetrics: jobDetailedMetrics,
+      expJobDetailLevel: jobDetailLevel,
+      expVeSmartInspectorPreview: veSmartInspectorPreview,
+      expTimelineAudioLayoutEnabled: timelineAudioLayoutEnabled,
+      expTimelineAudioLayoutMode: timelineAudioLayoutMode,
+      expTimelineWaveformStyleEnabled: timelineWaveformStyleEnabled,
+      expTimelineWaveformStyle: timelineWaveformStyle,
+      expDlRecommendedEngineGlow: dlRecommendedEngineGlow,
+      expSettingsSearch,
+      wheelConfig: {
+        ...DEFAULT_WHEEL_CONFIG,
+        ...rawWc,
+        mode: legacyMode,
+        modeConvert: rawWc.modeConvert ?? legacyMode,
+        modeTools: rawWc.modeTools ?? legacyMode,
+        modeActions: rawWc.modeActions ?? legacyMode,
+        styleConvert: normStyleConvert?.style,
+        styleTools: normStyleTools?.style,
+        styleActions: normStyleActions?.style,
+        styleMain: normStyleMain?.style,
+      },
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+export function savePrefs(prefs: Prefs): void {
+  try {
+    localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({
+        ...prefs,
+        enginesDefaultV2: true,
+        studioLayoutDefaultOffV1: true,
+        resultChainDefaultOffV1: true,
+        jobFloatingDefaultOffV1: true,
+        veHardwareEncodeDefaultOffV1: true,
+        dlRecommendedGlowDefaultOnV1: true,
+        themeDefaultCrimsonV1: true,
+      })
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function openDb(): Promise<IDBDatabase> {
+  return openVersionedDb(DB_NAME, DB_VERSION, {
+    0: (db) => {
+      if (!db.objectStoreNames.contains(STORE_EXPORTS)) {
+        db.createObjectStore(STORE_EXPORTS, {keyPath: 'id'});
+      }
+    },
+    1: (db) => {
+      if (!db.objectStoreNames.contains(STORE_ITEM_META)) {
+        db.createObjectStore(STORE_ITEM_META, {keyPath: 'id'});
+      }
+      if (!db.objectStoreNames.contains(STORE_ALBUMS)) {
+        db.createObjectStore(STORE_ALBUMS, {keyPath: 'id'});
+      }
+      if (!db.objectStoreNames.contains(STORE_READER_STATE)) {
+        db.createObjectStore(STORE_READER_STATE, {keyPath: 'key'});
+      }
+    },
+  });
+}
+
+async function withDb<T>(fn: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  const db = await openDb();
+  try {
+    return await fn(db);
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // Ignore close errors
+    }
+  }
+}
+
+const MAX_IDB_BLOB_BYTES = 100 * 1024 * 1024; // Avoid choking mobile WebView IndexedDB on multi-hour videos
+
+interface StoredExportRecord {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  createdAt: number;
+  tool: string;
+  blob: Blob;
+  nativeUri?: string;
+  nativePath?: string;
+  nativeDirectory?: string;
+  starred?: boolean;
+  deletedAt?: number;
+  tags?: string[];
+}
+
+export async function loadLibraryItems(
+  includeTrashed = false,
+  options?: {skipPreviewUrl?: boolean}
+): Promise<ExportItem[]> {
+  try {
+    return await withDb(async (db) => {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readonly');
+        const store = tx.objectStore(STORE_EXPORTS);
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const allRows = req.result as StoredExportRecord[];
+          const rows = allRows
+            .filter((r) => (includeTrashed ? true : !r.deletedAt))
+            .sort((a, b) => b.createdAt - a.createdAt)
+            .slice(0, 200);
+          resolve(
+            rows.map((r) => ({
+              ...r,
+              previewUrl:
+                !options?.skipPreviewUrl && r.mime.startsWith('image/') && r.blob.size > 0
+                  ? URL.createObjectURL(r.blob)
+                  : undefined,
+            }))
+          );
+        };
+        req.onerror = () => reject(req.error);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+  } catch {
+    return [];
+  }
+}
+
+function stableDiskId(name: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) {
+    h ^= name.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `disk-${(h >>> 0).toString(36)}-${name.length}`;
+}
+
+function isMorphDiskBackedRecord(r: StoredExportRecord): boolean {
+  const uri = (r.nativeUri || '').toLowerCase();
+  const np = (r.nativePath || '').toLowerCase();
+  if (uri.includes('/download/morph/') || np.startsWith('download/morph/')) return true;
+  // Legacy records written by MorphEnginesPlugin previously saved nativePath='Morph/...' with a file://.../Download/Morph/... URI
+  if (r.blob.size === 0 && uri.includes('/morph/') && (np.startsWith('morph/') || r.nativeDirectory === Directory.Documents)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Reconciles IndexedDB export records with actual files on disk in /sdcard/Download/Morph (Android).
+ * - Adds files found on disk that are missing from IndexedDB (fixes library showing fewer items than disk).
+ * - Updates drifted size/URI/path on matching records.
+ * - Removes stale disk-backed records whose files were deleted outside the app.
+ */
+export async function reconcileLibraryWithDisk(): Promise<ExportItem[]> {
+  if (!isNativeApp()) return loadLibraryItems();
+
+  let diskRes: NativeMorphDiskListResult;
+  try {
+    diskRes = await MorphEnginesNative.listPublicMorphFiles();
+  } catch {
+    return loadLibraryItems();
+  }
+  if (!diskRes || !Array.isArray(diskRes.files)) return loadLibraryItems();
+
+  const diskByName = new Map<string, NativeMorphDiskFile>(
+    diskRes.files.map((f) => [f.name, f] as const)
+  );
+  const diskByUri = new Map<string, NativeMorphDiskFile>(
+    diskRes.files.map((f) => [f.uri, f] as const)
+  );
+
+  let changed = false;
+  try {
+    await withDb(async (db) => {
+      const rawRows = await new Promise<StoredExportRecord[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readonly');
+        const req = tx.objectStore(STORE_EXPORTS).getAll();
+        req.onsuccess = () => resolve((req.result as StoredExportRecord[]) || []);
+        req.onerror = () => reject(req.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      }).catch(() => [] as StoredExportRecord[]);
+
+      const toPut: StoredExportRecord[] = [];
+      const toDeleteIds: string[] = [];
+      const matchedDiskNames = new Set<string>();
+
+      for (const row of rawRows) {
+        const diskMatch =
+          (row.nativeUri ? diskByUri.get(row.nativeUri) : undefined) || diskByName.get(row.name);
+        if (diskMatch) {
+          matchedDiskNames.add(diskMatch.name);
+          const expectedPath = `Download/Morph/${diskMatch.name}`;
+          const needsUpdate =
+            row.size !== diskMatch.size ||
+            row.nativeUri !== diskMatch.uri ||
+            row.nativePath !== expectedPath ||
+            row.nativeDirectory !== Directory.ExternalStorage;
+          if (needsUpdate) {
+            toPut.push({
+              ...row,
+              size: diskMatch.size,
+              mime: row.mime || diskMatch.mimeType,
+              nativeUri: diskMatch.uri,
+              nativePath: expectedPath,
+              nativeDirectory: Directory.ExternalStorage,
+            });
+          }
+        } else if (isMorphDiskBackedRecord(row) && row.blob.size === 0) {
+          toDeleteIds.push(row.id);
+        }
+      }
+
+      for (const f of diskRes.files) {
+        if (matchedDiskNames.has(f.name)) continue;
+        toPut.push({
+          id: stableDiskId(f.name),
+          name: f.name,
+          mime: f.mimeType || 'application/octet-stream',
+          size: f.size,
+          createdAt: f.lastModified > 0 ? f.lastModified : Date.now(),
+          tool: 'Download/Morph',
+          blob: new Blob([], {type: f.mimeType || 'application/octet-stream'}),
+          nativeUri: f.uri,
+          nativePath: `Download/Morph/${f.name}`,
+          nativeDirectory: Directory.ExternalStorage,
+        });
+      }
+
+      if (toPut.length === 0 && toDeleteIds.length === 0) {
+        return;
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        for (const id of toDeleteIds) store.delete(id);
+        for (const rec of toPut) store.put(rec);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+      changed = true;
+    });
+    if (changed) notifyLibraryChanged();
+  } catch {
+    // Ignore IDB write error
+  }
+
+  return loadLibraryItems();
+}
+
+export interface SaveExportItemsResult {
+  persistedIds: string[];
+  ephemeralTooLargeIds: string[];
+}
+
+export async function saveExportItems(items: ExportItem[]): Promise<SaveExportItemsResult> {
+  if (items.length === 0) {
+    return {persistedIds: [], ephemeralTooLargeIds: []};
+  }
+  const persistedIds: string[] = [];
+  const ephemeralTooLargeIds: string[] = [];
+  try {
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        for (const item of items) {
+          const isTooLargeForIdb = (item.blob?.size ?? 0) > MAX_IDB_BLOB_BYTES;
+          if (isTooLargeForIdb && !item.nativeUri && !item.nativePath) {
+            ephemeralTooLargeIds.push(item.id);
+          } else {
+            persistedIds.push(item.id);
+          }
+          const safeBlob = isTooLargeForIdb
+            ? new Blob([], {type: item.mime || 'application/octet-stream'})
+            : item.blob;
+          store.put({
+            id: item.id,
+            name: item.name,
+            mime: item.mime,
+            size: item.size,
+            createdAt: item.createdAt,
+            tool: item.tool,
+            blob: safeBlob,
+            nativeUri: item.nativeUri,
+            nativePath: item.nativePath,
+            nativeDirectory: item.nativeDirectory,
+          } satisfies StoredExportRecord);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+    notifyLibraryChanged();
+    return {persistedIds, ephemeralTooLargeIds};
+  } catch (err) {
+    const isQuota =
+      (err instanceof DOMException && err.name === 'QuotaExceededError') ||
+      (err instanceof Error &&
+        (err.name === 'QuotaExceededError' || /quota/i.test(err.message)));
+    if (isQuota) {
+      throw new Error(
+        'Depolama kotası doldu (QuotaExceededError). Kitaplıktan eski öğeleri silip tekrar deneyin.'
+      );
+    }
+    throw err instanceof Error ? err : new Error(String(err || 'IndexedDB save failed'));
+  }
+}
+
+export async function deleteExportItem(id: string): Promise<void> {
+  try {
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        tx.objectStore(STORE_EXPORTS).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('IndexedDB delete failed'));
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+    notifyLibraryChanged();
+  } catch {
+    // Ignore
+  }
+}
+
+export async function renameExportItem(id: string, newName: string): Promise<boolean> {
+  const clean = newName.trim().replace(/[\\/:*?"<>|]+/g, '_');
+  if (!clean) return false;
+  try {
+    const updated = await withDb(async (db) => {
+      return await new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        const getReq = store.get(id);
+        getReq.onsuccess = () => {
+          const rec = getReq.result as ExportItem | undefined;
+          if (!rec) {
+            resolve(false);
+            return;
+          }
+          rec.name = clean;
+          store.put(rec);
+          tx.oncomplete = () => resolve(true);
+        };
+        getReq.onerror = () => reject(getReq.error);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+    if (updated) notifyLibraryChanged();
+    return updated;
+  } catch {
+    return false;
+  }
+}
+
+export async function clearAllExports(): Promise<void> {
+  try {
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        tx.objectStore(STORE_EXPORTS).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+    notifyLibraryChanged();
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * I-01: Pure filter for libraryAutoCleanDays.
+ * - days <= 0 disables auto-clean (returns []).
+ * - Starred items (both item.starred and persisted starredIds) are NEVER cleaned.
+ * - Already trashed items are skipped.
+ */
+export function selectAutoCleanCandidates<T extends {id: string; createdAt: number; starred?: boolean; deletedAt?: number}>(
+  items: T[],
+  days: number,
+  now = Date.now(),
+  starredIds?: ReadonlySet<string>
+): T[] {
+  if (!Number.isFinite(days) || days <= 0) return [];
+  const cutoff = now - Math.floor(days) * 86_400_000;
+  return items.filter(
+    (item) =>
+      !item.deletedAt &&
+      !item.starred &&
+      !(starredIds && starredIds.has(item.id)) &&
+      Number.isFinite(item.createdAt) &&
+      item.createdAt < cutoff
+  );
+}
+
+function readPersistedStarredIds(): Set<string> {
+  try {
+    const raw = globalThis.localStorage?.getItem('morph_library_starred_v1');
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as Record<string, boolean> | string[];
+    if (Array.isArray(parsed)) return new Set(parsed.filter((x) => typeof x === 'string'));
+    if (parsed && typeof parsed === 'object') {
+      return new Set(Object.entries(parsed).filter(([, v]) => Boolean(v)).map(([k]) => k));
+    }
+  } catch {
+    // Ignore storage issues
+  }
+  return new Set();
+}
+
+/**
+ * I-01: Soft-deletes (moves to Trash) non-starred library items older than `days`.
+ * Runs at most once per 24h unless `force` is true.
+ */
+export async function autoCleanLibrary(
+  days: number,
+  options?: {now?: number; force?: boolean}
+): Promise<{cleanedIds: string[]; skippedReason?: string}> {
+  if (!Number.isFinite(days) || days <= 0) {
+    return {cleanedIds: [], skippedReason: 'disabled'};
+  }
+  const now = options?.now ?? Date.now();
+  if (!options?.force) {
+    try {
+      const last = Number(globalThis.localStorage?.getItem(AUTO_CLEAN_LAST_RUN_KEY) || '0');
+      if (Number.isFinite(last) && last > 0 && now - last < 86_400_000) {
+        return {cleanedIds: [], skippedReason: 'throttled-24h'};
+      }
+    } catch {
+      // Ignore storage issues
+    }
+  }
+
+  try {
+    const items = await loadLibraryItems(false, {skipPreviewUrl: true});
+    const starredIds = readPersistedStarredIds();
+    const candidates = selectAutoCleanCandidates(items, days, now, starredIds);
+    if (candidates.length > 0) {
+      await withDb(async (db) => {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+          const store = tx.objectStore(STORE_EXPORTS);
+          for (const c of candidates) {
+            const getReq = store.get(c.id);
+            getReq.onsuccess = () => {
+              const rec = getReq.result as StoredExportRecord | undefined;
+              if (rec && !rec.starred && !rec.deletedAt) {
+                rec.deletedAt = now;
+                store.put(rec);
+              }
+            };
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+        });
+      });
+      notifyLibraryChanged();
+    }
+    try {
+      globalThis.localStorage?.setItem(AUTO_CLEAN_LAST_RUN_KEY, String(now));
+    } catch {
+      // Ignore storage issues
+    }
+    return {cleanedIds: candidates.map((c) => c.id)};
+  } catch {
+    return {cleanedIds: [], skippedReason: 'error'};
+  }
+}
+
+/** UX-03: Soft-delete item into Trash Bin. */
+export async function softDeleteExportItem(id: string, now = Date.now()): Promise<boolean> {
+  try {
+    const ok = await withDb(async (db) => {
+      return await new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        const req = store.get(id);
+        req.onsuccess = () => {
+          const rec = req.result as StoredExportRecord | undefined;
+          if (!rec) return resolve(false);
+          rec.deletedAt = now;
+          store.put(rec);
+          tx.oncomplete = () => resolve(true);
+        };
+        req.onerror = () => reject(req.error);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+    if (ok) notifyLibraryChanged();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** UX-03: Restore a soft-deleted item from Trash Bin. */
+export async function restoreExportItem(id: string): Promise<boolean> {
+  try {
+    const ok = await withDb(async (db) => {
+      return await new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        const req = store.get(id);
+        req.onsuccess = () => {
+          const rec = req.result as StoredExportRecord | undefined;
+          if (!rec) return resolve(false);
+          delete rec.deletedAt;
+          store.put(rec);
+          tx.oncomplete = () => resolve(true);
+        };
+        req.onerror = () => reject(req.error);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+    if (ok) notifyLibraryChanged();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Feature #4: Restore all soft-deleted items from Trash Bin in one transaction. */
+export async function restoreAllTrashedItems(): Promise<number> {
+  try {
+    const restoredCount = await withDb(async (db) => {
+      return await new Promise<number>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        const req = store.getAll();
+        let count = 0;
+        req.onsuccess = () => {
+          const rows = (req.result as StoredExportRecord[]) || [];
+          for (const rec of rows) {
+            if (typeof rec.deletedAt === 'number' && rec.deletedAt > 0) {
+              delete rec.deletedAt;
+              store.put(rec);
+              count += 1;
+            }
+          }
+        };
+        req.onerror = () => reject(req.error);
+        tx.oncomplete = () => resolve(count);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+    if (restoredCount > 0) notifyLibraryChanged();
+    return restoredCount;
+  } catch {
+    return 0;
+  }
+}
+
+/** UX-03: List items currently in Trash Bin. */
+export async function listTrashedItems(): Promise<ExportItem[]> {
+  const all = await loadLibraryItems(true, {skipPreviewUrl: true});
+  return all.filter((i) => typeof i.deletedAt === 'number' && i.deletedAt > 0);
+}
+
+/** UX-03: Pure selector + purge for expired Trash Bin items (default 30 days). */
+export function selectExpiredTrashIds<T extends {id: string; deletedAt?: number}>(
+  items: T[],
+  retentionDays = 30,
+  now = Date.now()
+): string[] {
+  const cutoff = now - Math.max(1, Math.floor(retentionDays)) * 86_400_000;
+  return items
+    .filter((it) => typeof it.deletedAt === 'number' && it.deletedAt > 0 && it.deletedAt < cutoff)
+    .map((it) => it.id);
+}
+
+export async function purgeExpiredTrash(retentionDays = 30, now = Date.now()): Promise<number> {
+  try {
+    const trashed = await listTrashedItems();
+    const expiredIds = selectExpiredTrashIds(trashed, retentionDays, now);
+    if (expiredIds.length === 0) return 0;
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        for (const id of expiredIds) store.delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+    notifyLibraryChanged();
+    return expiredIds.length;
+  } catch {
+    return 0;
+  }
+}
+
+/* ---------------- UX-02: Tags & Smart Albums (DB v2) ---------------- */
+
+export interface LibraryItemMeta {
+  id: string;
+  tags: string[];
+  albumIds: string[];
+  updatedAt: number;
+}
+
+export interface SmartAlbumRule {
+  mimePrefixes?: string[];
+  tag?: string;
+  toolIncludes?: string;
+  minBytes?: number;
+  maxBytes?: number;
+  createdAfter?: number;
+}
+
+export interface SmartAlbum {
+  id: string;
+  name: string;
+  rule?: SmartAlbumRule;
+  createdAt: number;
+}
+
+export function normalizeTagList(tags: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of tags) {
+    const clean = raw.trim().replace(/\s+/g, ' ').slice(0, 32);
+    const key = clean.toLocaleLowerCase('tr-TR');
+    if (clean && !seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out.slice(0, 20);
+}
+
+export function filterItemsBySmartAlbum<T extends {mime: string; tool: string; size: number; createdAt: number; tags?: string[]}>(
+  items: T[],
+  rule?: SmartAlbumRule
+): T[] {
+  if (!rule) return items;
+  return items.filter((item) => {
+    if (rule.mimePrefixes && rule.mimePrefixes.length > 0) {
+      if (!rule.mimePrefixes.some((p) => item.mime.startsWith(p))) return false;
+    }
+    if (rule.tag) {
+      const needle = rule.tag.toLocaleLowerCase('tr-TR');
+      const hasTag = (item.tags || []).some((t) => t.toLocaleLowerCase('tr-TR') === needle);
+      if (!hasTag) return false;
+    }
+    if (rule.toolIncludes) {
+      if (!item.tool.toLocaleLowerCase('tr-TR').includes(rule.toolIncludes.toLocaleLowerCase('tr-TR'))) {
+        return false;
+      }
+    }
+    if (typeof rule.minBytes === 'number' && item.size < rule.minBytes) return false;
+    if (typeof rule.maxBytes === 'number' && item.size > rule.maxBytes) return false;
+    if (typeof rule.createdAfter === 'number' && item.createdAt < rule.createdAfter) return false;
+    return true;
+  });
+}
+
+export async function setItemTags(id: string, tags: string[]): Promise<string[]> {
+  const normalized = normalizeTagList(tags);
+  try {
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction([STORE_ITEM_META, STORE_EXPORTS], 'readwrite');
+        const metaStore = tx.objectStore(STORE_ITEM_META);
+        const getMeta = metaStore.get(id);
+        getMeta.onsuccess = () => {
+          const existing = (getMeta.result as LibraryItemMeta | undefined) || {
+            id,
+            tags: [],
+            albumIds: [],
+            updatedAt: Date.now(),
+          };
+          metaStore.put({...existing, tags: normalized, updatedAt: Date.now()});
+        };
+        const expStore = tx.objectStore(STORE_EXPORTS);
+        const getExp = expStore.get(id);
+        getExp.onsuccess = () => {
+          const rec = getExp.result as StoredExportRecord | undefined;
+          if (rec) {
+            rec.tags = normalized;
+            expStore.put(rec);
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+    notifyLibraryChanged();
+  } catch {
+    // Ignore IDB errors
+  }
+  return normalized;
+}
+
+export async function listSmartAlbums(): Promise<SmartAlbum[]> {
+  try {
+    return await withDb(async (db) => {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_ALBUMS, 'readonly');
+        const req = tx.objectStore(STORE_ALBUMS).getAll();
+        req.onsuccess = () => resolve((req.result as SmartAlbum[]).sort((a, b) => b.createdAt - a.createdAt));
+        req.onerror = () => reject(req.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function saveSmartAlbum(album: SmartAlbum): Promise<void> {
+  try {
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_ALBUMS, 'readwrite');
+        tx.objectStore(STORE_ALBUMS).put(album);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function deleteSmartAlbum(id: string): Promise<void> {
+  try {
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_ALBUMS, 'readwrite');
+        tx.objectStore(STORE_ALBUMS).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+/* ---------------- PDF-08: Last Reading Position & Bookmarks (DB v2) ---------------- */
+
+export interface PdfBookmark {
+  id: string;
+  page: number;
+  label: string;
+  createdAt: number;
+}
+
+export interface PdfReaderState {
+  key: string;
+  page: number;
+  zoom: number;
+  updatedAt: number;
+  bookmarks: PdfBookmark[];
+}
+
+export function buildReaderDocKey(name: string, size: number, lastModified = 0): string {
+  return `pdf:${name.trim().toLowerCase()}:${size}:${lastModified}`;
+}
+
+export async function getPdfReaderState(key: string): Promise<PdfReaderState | null> {
+  try {
+    return await withDb(async (db) => {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_READER_STATE, 'readonly');
+        const req = tx.objectStore(STORE_READER_STATE).get(key);
+        req.onsuccess = () => resolve((req.result as PdfReaderState | undefined) ?? null);
+        req.onerror = () => reject(req.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function savePdfReaderState(
+  key: string,
+  patch: Partial<Pick<PdfReaderState, 'page' | 'zoom' | 'bookmarks'>>
+): Promise<PdfReaderState> {
+  const existing = (await getPdfReaderState(key)) || {
+    key,
+    page: 1,
+    zoom: 1,
+    updatedAt: Date.now(),
+    bookmarks: [],
+  };
+  const next: PdfReaderState = {
+    ...existing,
+    ...patch,
+    key,
+    updatedAt: Date.now(),
+  };
+  try {
+    await withDb(async (db) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_READER_STATE, 'readwrite');
+        tx.objectStore(STORE_READER_STATE).put(next);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+  } catch {
+    // Ignore IDB errors
+  }
+  return next;
+}
+

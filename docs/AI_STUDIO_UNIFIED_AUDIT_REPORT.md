@@ -1,6 +1,6 @@
 # MorphMobile — Birleşik Geliştirme Raporu, Kod Envanteri ve Antigravity Denetim Promptu
 
-> **Hedef Sürüm:** `v1.4.9-beta.2` (sürüm bilinçli olarak artırılmadı; `npm run check:version` temiz)
+> **Tarihsel Rapor (Oluşturulduğu Sürüm: `v1.4.9-beta.2`) · Güncel Sürüm: `v1.4.9-beta.5` (`141/141` test, `npm run check:version` temiz)**
 > **Tarih:** 2026-12-20
 > **Kapsam:** Rakip fark araştırmasından (`MORPH_RAKIP_GAP_AND_DESIGN_PLAN`) itibaren konuşulan **tüm uygulanabilir maddeler** (Dalga 1 P0 düzeltmeleri, **PDF-11 Doğrudan PDF Düzenleyici + 5 PDF aracı**, İndirici Kurtarma & Çerez Kasası, Medya/Altyazı/Veri/Görüntü/Video/Ses/Ofis/Gizlilik motorları, Global Arama `Ctrl+K`, Çöp Kutusu & Yinelenen Bulucu, Formüllü Tablo Düzenleyici `OF-02` ve 20 Şablonlu Katmanlı Tasarım Stüdyosu `DS-01..07`).
 > **Yedek / Tek Komutta Geri Alma:**
@@ -230,7 +230,7 @@ MorphMobile (`husedogan/morphmobile`, v1.4.9-beta.2) deposunda AI Studio tarafı
    - `DÜZELTİLMELİ`: Mantık/kenar durum/i18n/UI bağlama eksiği var (dosya + satır + somut düzeltme önerisi yaz).
    - `RİSKLİ`: Regresyon, bellek/WASM OOM, bundle şişmesi veya güvenlik riski taşıyor (nedenini ve geri alma/iyileştirme yolunu yaz).
 3. Özellikle şu 8 kritik noktayı satır satır kontrol et:
-   - **Sürüm & Paket Kilidi:** `package.json` hâlâ `1.4.9-beta.2` mi, 0 yeni npm paketi mi, `npm run qa:gate` (101/101 test) ve `npm run build` geçiyor mu?
+   - **Sürüm & Paket Kilidi:** Güncel sürüm `v1.4.9-beta.5`, 0 yeni npm paketi, `npm run qa:gate` (**141/141** test) ve `npm run build` geçiyor mu?
    - **Fontkit Preload Kilidi:** `grep -c fontkit dist/index.html` kesin `0` mı? `pdfTextEdit.ts` içinde `@pdf-lib/fontkit` yalnızca dinamik `import()` ile mi yükleniyor?
    - **Kural #37 & Mevcut Tasarım Kilidi:** `PreviewMonitor.tsx`, `StudioBottomBar.tsx`, mevcut tema CSS tokenları ve 361px dar ekran yerleşimi bozulmuş mu?
    - **PDF-11 Doğrudan Düzenleyici (`pdfTextEdit.ts` + `PdfDirectEditModal.tsx`) & PDF-06/07:** Dokunulmayan sayfalar gerçekten %100 vektör kalıyor mu? `extractPdfEmbeddedImages` ve `PdfCanvasViewer` `eraser`/`move` araçları mevcut PDF akışlarını bozuyor mu?

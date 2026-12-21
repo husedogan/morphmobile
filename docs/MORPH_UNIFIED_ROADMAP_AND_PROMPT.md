@@ -1,6 +1,6 @@
 # Morph Mobile — Birleşik Sıfır-Bozulma Yol Haritası & Antigravity Uygulama Kitabı
 
-**Sürüm tabanı:** `v1.4.9-beta.2` (`husedogan/morphmobile`, taban commit `dd7e96d`)  
+**Sürüm tabanı:** Tarihsel plan `v1.4.9-beta.2` (`dd7e96d`) · **Güncel sürüm:** `v1.4.9-beta.5` (`141/141` test, `husedogan/morphmobile`)  
 **Tarih:** 2026-12-20  
 **Durum:** Gerçek kod tabanıyla doğrulanmış tek birleşik plan (Rakip Boşluk Araştırması + Dalga 1–4 Yol Haritası + `PDF-11` Doğrudan PDF Metin Düzenleme + `EX-01..03` + `N-01..08` + Gerçek Kod Uyuşmazlık Düzeltmeleri)
 
@@ -136,7 +136,7 @@ Bağlayıcı ana plan dosyası: docs/MORPH_UNIFIED_ROADMAP_AND_PROMPT.md
 Bu dosyayı baştan sona oku. §0 kuralları, §1 atlanacaklar/kod doğrulamaları ve §2 PR sırası bağlayıcıdır.
 
 Kritik özet kurallar (Sıfır Bozulma):
-- Sürüm numarasını ARTIRMA (1.4.9-beta.2 kalır).
+- Sürüm numarasını ARTIRMA (`1.4.9-beta.5` kalır).
 - Mevcut tasarıma, ikon/buton px boyutlarına, temalara ve ana sekmelere DOKUNMA; 361px dar ekranda taşma/kırpma yok.
 - KURAL 37 KİLİDİ: Video Editörü oynatma çubuğu (1:1 kare butonlar, dar siyah şerit, geniş süre göstergesi) dokunulmazdır.
   Yetim StudioBottomBar.tsx dosyasını Video Editörüne BAĞLAMA.

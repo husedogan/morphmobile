@@ -133,11 +133,11 @@ export function setQueueItems(
 
 export function addQueueItems(newItems: PersistentQueueItem[]): number {
   if (newItems.length === 0) return 0;
-  const existingUrls = new Set(state.items.map((q) => q.url.trim()));
+  const existingKeys = new Set(state.items.map((q) => normalizeUrlForDuplicateCheck(q.url)));
   const filtered = newItems.filter((it) => {
-    const u = it.url.trim();
-    if (!u || existingUrls.has(u)) return false;
-    existingUrls.add(u);
+    const key = normalizeUrlForDuplicateCheck(it.url);
+    if (!key || existingKeys.has(key)) return false;
+    existingKeys.add(key);
     return true;
   });
   if (filtered.length === 0) return 0;
@@ -327,10 +327,11 @@ async function detachNativeQueueProgressListeners(): Promise<void> {
   await Promise.all(handles.map((h) => h.remove().catch(() => {})));
 }
 
-function normalizeUrlForDuplicateCheck(raw: string): string {
+export function normalizeUrlForDuplicateCheck(raw: string): string {
   try {
     const u = new URL(raw.trim());
     u.hash = '';
+    const protocol = u.protocol.toLowerCase();
     const host = u.hostname.replace(/^www\./i, '').toLowerCase();
     // Normalize YouTube watch / youtu.be video IDs
     if (host === 'youtu.be') {
@@ -341,7 +342,13 @@ function normalizeUrlForDuplicateCheck(raw: string): string {
       const v = u.searchParams.get('v');
       if (v) return `yt:${v}`;
     }
-    return `${host}${u.pathname.replace(/\/+$/, '')}${u.search}`.toLowerCase();
+    const sortedParams = [...u.searchParams.entries()]
+      .sort(([ak, av], [bk, bv]) => ak.localeCompare(bk) || av.localeCompare(bv))
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join('&');
+    const path = u.pathname.replace(/\/+$/, '');
+    const query = sortedParams ? `?${sortedParams}` : '';
+    return `${protocol}//${host}${path}${query}`.toLowerCase();
   } catch {
     return raw.trim().toLowerCase();
   }
@@ -381,8 +388,8 @@ export async function startPersistentQueue(options: {
     return;
   }
 
-  const targets = state.items.filter((q) => q.selected && q.status !== 'done');
-  if (targets.length === 0) return;
+  const hasInitialTargets = state.items.some((q) => q.selected && q.status !== 'done' && q.status !== 'downloading');
+  if (!hasInitialTargets) return;
 
   const skipDupes = Boolean(options.prefs?.dlSkipDuplicates);
   const completedSet = skipDupes
@@ -408,8 +415,19 @@ export async function startPersistentQueue(options: {
 
   await attachNativeQueueProgressListeners();
 
-  let cursor = 0;
-  const workerCount = Math.max(1, Math.min(effConcurrency, targets.length));
+  // DL-01: Dynamic queue consumption — claim next eligible item from live state.items each iteration
+  // so items added via addQueueItems() while running are picked up automatically.
+  const attemptedIds = new Set<string>();
+  const workerCount = Math.max(1, effConcurrency);
+
+  const claimNextItem = (): PersistentQueueItem | null => {
+    const next = state.items.find(
+      (q) => q.selected && q.status === 'pending' && !attemptedIds.has(q.id) && !state.activeItemIds.includes(q.id)
+    );
+    if (!next) return null;
+    attemptedIds.add(next.id);
+    return next;
+  };
 
   const runWorker = async () => {
     while (!stoppedFlag) {
@@ -418,10 +436,8 @@ export async function startPersistentQueue(options: {
       }
       if (stoppedFlag) break;
 
-      const idx = cursor;
-      cursor += 1;
-      if (idx >= targets.length) break;
-      const item = targets[idx];
+      const item = claimNextItem();
+      if (!item) break;
 
       // [Roadmap 3C] Duplicate archive guard: skip already downloaded items when enabled
       if (completedSet && completedSet.has(normalizeUrlForDuplicateCheck(item.url))) {
