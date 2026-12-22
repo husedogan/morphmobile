@@ -104,6 +104,7 @@ interface LibraryScreenProps {
   showStorageSummary?: boolean;
   showFoldersBar?: boolean;
   showFolderLabels?: boolean;
+  showDeepMetadata?: boolean;
   trashRetentionDays?: number;
   onDownload: (item: ExportItem) => void;
   onShare: (item: ExportItem) => void;
@@ -323,6 +324,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   showStorageSummary = true,
   showFoldersBar = true,
   showFolderLabels = false,
+  showDeepMetadata = false,
   trashRetentionDays = 14,
   onDownload,
   onShare,
@@ -2792,6 +2794,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             lang={lang}
             items={items}
             trashRetentionDays={trashRetentionDays}
+            showDeepMetadata={showDeepMetadata}
             onChanged={() => {
               // libraryDb notifyLibraryChanged triggers App refresh automatically
             }}

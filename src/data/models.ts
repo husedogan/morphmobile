@@ -1115,6 +1115,18 @@ export interface Prefs {
   expSystemGuideFaq?: boolean;
   /** Experimental (default false): Enable Optional On-Demand Local AI Model Manager in Settings -> System (toggled in Settings -> Other) */
   expLocalAiModels?: boolean;
+  /** Experimental (default false): Show Download Checksum Verifier (SHA-256 / MD5 / SHA-512) card in Link Downloader (toggled in Settings -> Experimental -> Other) */
+  expDlChecksumVerifier?: boolean;
+  /** Experimental (default 'change'): Quality row appearance in Link Downloader when no URL is entered yet ('change' | 'minimal' | 'default_badge' | 'hide_until_link') */
+  expDlEmptyQualityStyle?: 'change' | 'minimal' | 'default_badge' | 'hide_until_link';
+  /** Experimental (default false): Show Ad/Tracker Allowlist, Blocked Counter & Ephemeral Cookie Drawer in Web IDM Sniffer */
+  expSnifferPrivacyDrawer?: boolean;
+  /** Experimental (default false): Show Dual-Language Subtitle Merger & CPS Audit in Media Converters Drawer */
+  expDualSubtitleMerger?: boolean;
+  /** Experimental (default false): Show Deep Metadata / C2PA / AI Prompt inspection tags in Library Privacy Audit */
+  expDeepMetadataInspector?: boolean;
+  /** Experimental (default false): Show Suspicious Link / QR / Double-Extension Security Shield badges in QR Studio & File Actions */
+  expSecurityShieldBadges?: boolean;
   /** Experimental (default false): Show Global Search button & Ctrl/Cmd+K overlay */
   expGlobalSearch?: boolean;
   // Pro Modules & Features Settings (Visibility, Ordering, Defaults)
@@ -1282,6 +1294,11 @@ export const PREF_BOOL_KEYS: ReadonlyArray<keyof Prefs> = [
   'expFolderLabels',
   'expSystemGuideFaq',
   'expLocalAiModels',
+  'expDlChecksumVerifier',
+  'expSnifferPrivacyDrawer',
+  'expDualSubtitleMerger',
+  'expDeepMetadataInspector',
+  'expSecurityShieldBadges',
   'expGlobalSearch',
   'proShowStudioSuitesBar',
   'proShowPinnedRecentStrip',

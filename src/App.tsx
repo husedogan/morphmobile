@@ -4448,6 +4448,7 @@ export default function App() {
             showStorageSummary={!isSimpleMode && prefs.proLibShowStorageSummary !== false}
             showFoldersBar={!isSimpleMode && prefs.proLibShowFoldersBar !== false}
             showFolderLabels={Boolean(prefs.expFolderLabels)}
+            showDeepMetadata={Boolean(prefs.expDeepMetadataInspector)}
             trashRetentionDays={prefs.trashRetentionDays ?? 14}
             onDownload={handleSaveOrDownload}
             onShare={handleShareItem}
@@ -5022,6 +5023,7 @@ export default function App() {
         onClearFiles={clearFiles}
         onSortQueue={handleSortQueue}
         onAutoNumberQueue={handleAutoNumberQueue}
+        showSecurityShield={Boolean(prefs.expSecurityShieldBadges)}
         onShowToast={showToast}
       />
       </Suspense>
@@ -5473,6 +5475,7 @@ export default function App() {
         open={qrStudioOpen}
         lang={lang}
         defaultEcc={prefs.qrDefaultEcc ?? 'M'}
+        showSecurityShield={Boolean(prefs.expSecurityShieldBadges)}
         studioImages={files.filter((f) => f.kind === 'image')}
         onClose={() => setQrStudioOpen(false)}
         onExportBlob={async (blob, name, mime, tool) => {
@@ -5732,6 +5735,7 @@ export default function App() {
             open={mediaConverterModal.open}
             lang={lang}
             initialTab={mediaConverterModal.tab}
+            showDualSubtitleMerger={Boolean(prefs.expDualSubtitleMerger)}
             onExportBlob={(blob, name) => {
               void handleProExportBlobs([{blob, name}], lang === 'tr' ? 'Medya & Veri Dönüştürücü' : 'Media & Data Converter');
             }}

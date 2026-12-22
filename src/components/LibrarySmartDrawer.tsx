@@ -47,6 +47,7 @@ export interface LibrarySmartDrawerProps {
   lang: Lang;
   items: ExportItem[];
   trashRetentionDays?: number;
+  showDeepMetadata?: boolean;
   onChanged: () => void;
   onApplySmartAlbumFilter?: (itemIds: string[] | null, albumName?: string) => void;
   onToast?: (msg: string) => void;
@@ -135,6 +136,7 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
   lang,
   items,
   trashRetentionDays = 14,
+  showDeepMetadata = false,
   onChanged,
   onApplySmartAlbumFilter,
   onToast,
@@ -854,7 +856,7 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
                       </div>
 
                       <div className="space-y-1.5">
-                        {(exifAudit.c2paCount > 0 || exifAudit.aiCount > 0) && (
+                        {showDeepMetadata && (exifAudit.c2paCount > 0 || exifAudit.aiCount > 0) && (
                           <p className="rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-3 py-1.5 text-[11px] font-bold text-indigo-900 dark:text-indigo-200">
                             {isTr
                               ? `${exifAudit.c2paCount > 0 ? `${exifAudit.c2paCount} C2PA` : ''}${exifAudit.c2paCount > 0 && exifAudit.aiCount > 0 ? ' · ' : ''}${exifAudit.aiCount > 0 ? `${exifAudit.aiCount} AI Prompt` : ''} tespit edildi.`
@@ -873,14 +875,14 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
                                   exif.camera,
                                   exif.dateTaken,
                                   exif.tagCount > 0 ? `${exif.tagCount} EXIF` : '',
-                                  deep.aiPrompts.length > 0
+                                  showDeepMetadata && deep.aiPrompts.length > 0
                                     ? isTr
                                       ? `${deep.aiPrompts.length} AI prompt`
                                       : `${deep.aiPrompts.length} AI prompt(s)`
                                     : '',
                                 ]
                                   .filter(Boolean)
-                                  .join(' · ') || deep.summary}
+                                  .join(' · ') || (showDeepMetadata ? deep.summary : 'EXIF')}
                               </p>
                             </div>
                             <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
@@ -890,22 +892,22 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
                                   GPS
                                 </span>
                               )}
-                              {deep.hasC2pa && (
+                              {showDeepMetadata && deep.hasC2pa && (
                                 <span className="rounded-lg border border-indigo-500/40 bg-indigo-500/12 px-1.5 py-0.5 text-[10px] font-extrabold text-indigo-800 dark:text-indigo-200">
                                   C2PA
                                 </span>
                               )}
-                              {deep.hasAiPrompt && (
+                              {showDeepMetadata && deep.hasAiPrompt && (
                                 <span className="rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/12 px-1.5 py-0.5 text-[10px] font-extrabold text-fuchsia-800 dark:text-fuchsia-200">
                                   AI
                                 </span>
                               )}
-                              {deep.hasXmp && (
+                              {showDeepMetadata && deep.hasXmp && (
                                 <span className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:text-sky-200">
                                   XMP
                                 </span>
                               )}
-                              {deep.hasIptc && (
+                              {showDeepMetadata && deep.hasIptc && (
                                 <span className="rounded-lg border border-teal-500/35 bg-teal-500/10 px-1.5 py-0.5 text-[10px] font-bold text-teal-800 dark:text-teal-200">
                                   IPTC
                                 </span>

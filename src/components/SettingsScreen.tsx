@@ -5150,6 +5150,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expGlobalSearch ||
                 prefs.expSystemGuideFaq ||
                 prefs.expLocalAiModels ||
+                prefs.expDlChecksumVerifier ||
+                (prefs.expDlEmptyQualityStyle && prefs.expDlEmptyQualityStyle !== 'change') ||
+                prefs.expSnifferPrivacyDrawer ||
+                prefs.expDualSubtitleMerger ||
+                prefs.expDeepMetadataInspector ||
+                prefs.expSecurityShieldBadges ||
                 prefs.expDlSmartDetect === false ||
                 prefs.expDlErrorAdvisor === false ||
                 prefs.expArmadilloReel ||
@@ -5235,6 +5241,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expGlobalSearch: false,
                       expSystemGuideFaq: false,
                       expLocalAiModels: false,
+                      expDlChecksumVerifier: false,
+                      expDlEmptyQualityStyle: 'change',
+                      expSnifferPrivacyDrawer: false,
+                      expDualSubtitleMerger: false,
+                      expDeepMetadataInspector: false,
+                      expSecurityShieldBadges: false,
                       expArmadilloReel: false,
                       expArmadilloHideOnFullPreview: true,
                       expArmadilloHideOnPlay: true,
@@ -7659,7 +7671,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-1.5">
+                        <div className="grid grid-cols-2 gap-1.5 min-[380px]:grid-cols-4">
                           {(
                             [
                               {
@@ -7675,6 +7687,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 Icon: Terminal,
                                 labelTr: 'cURL',
                                 labelEn: 'cURL',
+                              },
+                              {
+                                key: 'expSnifferPrivacyDrawer' as const,
+                                defaultOn: false,
+                                Icon: ShieldCheck,
+                                labelTr: 'Gizlilik',
+                                labelEn: 'Privacy',
                               },
                               {
                                 key: 'expSnifferShowStatusBar' as const,
@@ -8180,6 +8199,50 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 descEn:
                   'Adds the optional on-device AI model manager card inside Settings → Studio (default 0 MB / off).',
               },
+              {
+                slot: 16,
+                key: 'expDlChecksumVerifier' as const,
+                Icon: ShieldCheck,
+                titleTr: '16 · Doğrulama Hash (SHA-256 / MD5)',
+                titleEn: '16 · Checksum Verifier (SHA-256 / MD5)',
+                descTr:
+                  'Bağlantı İndirici altına indirilen dosyalar için SHA-256, MD5 ve SHA-512 bütünlük doğrulama kartı ekler (varsayılan kapalı).',
+                descEn:
+                  'Shows the SHA-256, MD5, and SHA-512 integrity verifier card in Link Downloader (off by default).',
+              },
+              {
+                slot: 17,
+                key: 'expDualSubtitleMerger' as const,
+                Icon: Layers,
+                titleTr: '17 · Çift Dilli Altyazı Birleştirici & CPS',
+                titleEn: '17 · Dual-Language Subtitle Merger & CPS',
+                descTr:
+                  'Medya Dönüştürücüleri altyazı sekmesine iki altyazıyı birleştirme (SRT/ASS), çakışma onarımı ve >20 CPS denetimi ekler.',
+                descEn:
+                  'Adds dual-language SRT/ASS merging, overlap repair, and >20 CPS timing audit to the Media Converters subtitle tab.',
+              },
+              {
+                slot: 18,
+                key: 'expDeepMetadataInspector' as const,
+                Icon: Eye,
+                titleTr: '18 · Derin Metadata / C2PA / AI İnceleyici',
+                titleEn: '18 · Deep Metadata / C2PA / AI Inspector',
+                descTr:
+                  'Kitaplık Gizlilik denetiminde EXIF/GPS yanında C2PA, AI Prompt, XMP ve IPTC teknik etiketlerini gösterir.',
+                descEn:
+                  'Displays C2PA, AI Prompt, XMP, and IPTC technical badges alongside EXIF/GPS in Library Privacy Audit.',
+              },
+              {
+                slot: 19,
+                key: 'expSecurityShieldBadges' as const,
+                Icon: ShieldCheck,
+                titleTr: '19 · QR & Dosya Güvenlik Kalkanı Rozetleri',
+                titleEn: '19 · QR & File Security Shield Badges',
+                descTr:
+                  'QR tarama ve Dosya İşlemleri ekranında şüpheli bağlantı, Punycode veya çift uzantı uyarı rozetlerini etkinleştirir.',
+                descEn:
+                  'Enables suspicious link, Punycode, and double-extension warning badges in QR Studio and File Actions.',
+              },
             ] as const;
 
             const activeOtherCount = otherFeatures.filter((item) => Boolean(prefs[item.key])).length;
@@ -8193,8 +8256,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 subtitle={
                   expOtherUnlocked
                     ? lang === 'tr'
-                      ? 'Video Düzenleyici, Sonuç, Sistem & İndirici deneme özellikleri (1–15)'
-                      : 'Video Editor, Result, System & Downloader staged features (1–15)'
+                      ? `Video Düzenleyici, Sonuç, Sistem & İndirici deneme özellikleri (1–${otherFeatures.length + 1})`
+                      : `Video Editor, Result, System & Downloader staged features (1–${otherFeatures.length + 1})`
                     : lang === 'tr'
                       ? 'Şifre korumalı deneme bölümü'
                       : 'PIN-protected test section'
@@ -8290,6 +8353,92 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         );
                       })}
                     </div>
+
+                    {(() => {
+                      const emptyQualityStyle = prefs.expDlEmptyQualityStyle ?? 'change';
+                      const emptyQualityOptions = [
+                        {
+                          id: 'change' as const,
+                          shortTr: '1 · Değiştir',
+                          shortEn: '1 · Change',
+                          descTr:
+                            'Sol: "Varsayılan kalite · 720p · MP4" · Sağ: "Değiştir >" (bağlantı gelince boyuta döner).',
+                          descEn:
+                            'Left: "Default quality · 720p · MP4" · Right: "Change >" (switches to size once link is pasted).',
+                        },
+                        {
+                          id: 'minimal' as const,
+                          shortTr: '2 · Sadece >',
+                          shortEn: '2 · Icon only',
+                          descTr:
+                            'Sol: "Varsayılan kalite · 720p · MP4" · Sağ: metinsiz sadece ">" ikonu (en sade görünüm).',
+                          descEn:
+                            'Left: "Default quality · 720p · MP4" · Right: clean ">" chevron only with zero extra text.',
+                        },
+                        {
+                          id: 'default_badge' as const,
+                          shortTr: '3 · Varsayılan',
+                          shortEn: '3 · Default',
+                          descTr:
+                            'Sol: "Kalite seçimi · 720p · MP4" · Sağ: "Varsayılan >" (kayıtlı tercihi vurgular).',
+                          descEn:
+                            'Left: "Quality selection · 720p · MP4" · Right: "Default >" (highlights saved preference).',
+                        },
+                        {
+                          id: 'hide_until_link' as const,
+                          shortTr: '4 · Gizle',
+                          shortEn: '4 · Hide',
+                          descTr:
+                            'Bağlantı yapıştırılana kadar kalite satırını tamamen gizler; geçerli link girilince açılır.',
+                          descEn:
+                            'Hides the quality row completely until a valid link is entered.',
+                        },
+                      ] as const;
+                      const activeOpt =
+                        emptyQualityOptions.find((o) => o.id === emptyQualityStyle) ?? emptyQualityOptions[0];
+                      return (
+                        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <p className="text-xs font-bold leading-snug text-[var(--ink)]">
+                              {lang === 'tr'
+                                ? '20 · Bağlantı Yokken Kalite Satırı'
+                                : '20 · Empty-Link Quality Row Style'}
+                            </p>
+                            <span className="font-mono-num shrink-0 text-[10.5px] font-bold text-[var(--accent-text)]">
+                              {lang === 'tr' ? activeOpt.shortTr : activeOpt.shortEn}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-1 sm:grid-cols-4">
+                            {emptyQualityOptions.map((opt) => {
+                              const isSelected = emptyQualityStyle === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  aria-pressed={isSelected}
+                                  onClick={() =>
+                                    onChangePrefs((p) => ({
+                                      ...p,
+                                      expDlEmptyQualityStyle: opt.id,
+                                    }))
+                                  }
+                                  className={`min-h-[38px] rounded-xl border px-2 text-center text-[11px] font-bold whitespace-nowrap transition-all active:scale-[0.98] ${
+                                    isSelected
+                                      ? 'border-[var(--accent)]/80 bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                                      : 'border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--inset)]/70 hover:text-[var(--ink)]'
+                                  }`}
+                                >
+                                  {lang === 'tr' ? opt.shortTr : opt.shortEn}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <p className="mt-2 text-[10.5px] leading-snug text-[var(--muted)]">
+                            {lang === 'tr' ? activeOpt.descTr : activeOpt.descEn}
+                          </p>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </SettingsAccordionCard>

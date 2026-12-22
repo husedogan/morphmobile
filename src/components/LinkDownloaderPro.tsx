@@ -3204,92 +3204,139 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             </div>
 
             {/* Quality & Size Selector (honest source/duration breakdown) */}
-            {format !== 'thumbnail' &&
-              format !== 'file' &&
-              (smartAnalysis?.fixedSourceQuality ? (
-                <div className="mt-2.5 flex min-h-[50px] items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-[var(--muted)]">
-                      {isTr ? 'Kaynak kalitesi' : 'Source quality'}
-                    </p>
-                    <p className="mt-0.5 whitespace-nowrap text-xs font-bold text-[var(--ink)]">
-                      {isTr
-                        ? 'Doğrudan dosya · özgün kalite'
-                        : 'Direct media · original quality'}
-                    </p>
+            {(() => {
+              const emptyQualityStyle = prefs?.expDlEmptyQualityStyle ?? 'change';
+              const isEmptyLink = !inputValidation.valid;
+              if (format === 'thumbnail' || format === 'file') return null;
+              if (isEmptyLink && emptyQualityStyle === 'hide_until_link') return null;
+
+              if (smartAnalysis?.fixedSourceQuality) {
+                return (
+                  <div className="mt-2.5 flex min-h-[50px] items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-[var(--muted)]">
+                        {isTr ? 'Kaynak kalitesi' : 'Source quality'}
+                      </p>
+                      <p className="mt-0.5 whitespace-nowrap text-xs font-bold text-[var(--ink)]">
+                        {isTr
+                          ? 'Doğrudan dosya · özgün kalite'
+                          : 'Direct media · original quality'}
+                      </p>
+                    </div>
+                    <span className="font-mono-num shrink-0 text-xs font-bold text-[var(--accent-text)]">
+                      {hasExactSize && meta?.directBytes
+                        ? formatBytes(meta.directBytes)
+                        : isTr
+                          ? 'Özgün'
+                          : 'Original'}
+                    </span>
                   </div>
-                  <span className="font-mono-num shrink-0 text-xs font-bold text-[var(--accent-text)]">
-                    {hasExactSize && meta?.directBytes
-                      ? formatBytes(meta.directBytes)
+                );
+              }
+
+              if (qualitySheetEnabled) {
+                const emptyLeftTitle =
+                  emptyQualityStyle === 'default_badge'
+                    ? isTr
+                      ? 'Kalite seçimi'
+                      : 'Quality selection'
+                    : isTr
+                      ? 'Varsayılan kalite'
+                      : 'Default quality';
+                const emptyRightLabel =
+                  emptyQualityStyle === 'minimal'
+                    ? null
+                    : emptyQualityStyle === 'default_badge'
+                      ? isTr
+                        ? 'Varsayılan'
+                        : 'Default'
                       : isTr
-                        ? 'Özgün'
-                        : 'Original'}
-                  </span>
-                </div>
-              ) : qualitySheetEnabled ? (
-                <button
-                  type="button"
-                  disabled={format === 'video' && metaLoading && !(meta?.videoFormats && meta.videoFormats.length > 0)}
-                  onClick={() => setQualitySheetOpen(true)}
-                  className="mt-2.5 flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2 text-left transition-colors hover:border-[var(--accent)]/60 active:scale-[0.99] disabled:opacity-80"
-                >
-                  {format === 'video' && metaLoading && !(meta?.videoFormats && meta.videoFormats.length > 0) ? (
-                    <>
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-medium text-[var(--muted)]">
-                          {isTr ? 'Kalite seçenekleri' : 'Quality options'}
-                        </p>
-                        <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
-                          {isTr ? 'Kaliteler taranıyor…' : 'Scanning qualities…'}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-text)]" />
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-medium text-[var(--muted)]">
-                          {hasExactSize
-                            ? isTr
-                              ? 'Dosya boyutu (sunucu)'
-                              : 'File size (server)'
-                            : hasDurationEstimate
-                              ? isTr
-                                ? 'Kalite ve tahmini boyut'
-                                : 'Quality & estimated size'
-                              : metaLoading
+                        ? 'Değiştir'
+                        : 'Change';
+
+                return (
+                  <button
+                    type="button"
+                    disabled={format === 'video' && metaLoading && !(meta?.videoFormats && meta.videoFormats.length > 0)}
+                    onClick={() => setQualitySheetOpen(true)}
+                    className="mt-2.5 flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2 text-left transition-colors hover:border-[var(--accent)]/60 active:scale-[0.99] disabled:opacity-80"
+                  >
+                    {format === 'video' && metaLoading && !(meta?.videoFormats && meta.videoFormats.length > 0) ? (
+                      <>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-medium text-[var(--muted)]">
+                            {isTr ? 'Kalite seçenekleri' : 'Quality options'}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
+                            {isTr ? 'Kaliteler taranıyor…' : 'Scanning qualities…'}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-text)]" />
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-medium text-[var(--muted)]">
+                            {isEmptyLink
+                              ? emptyLeftTitle
+                              : hasExactSize
                                 ? isTr
-                                  ? 'Kalite seçimi (süre bekleniyor)'
-                                  : 'Quality (checking duration…)'
-                                : isTr
-                                  ? 'Kalite seçimi'
-                                  : 'Quality selection'}
-                        </p>
-                        <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
-                          {selectedQualityInfo.label}
-                          <span className="ml-1.5 font-normal text-[var(--muted)]">
-                            · {selectedQualityInfo.codec}
-                          </span>
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="font-mono-num text-xs font-bold text-[var(--accent-text)]">
-                          {hasExactSize && meta?.directBytes
-                            ? formatBytes(meta.directBytes)
-                            : hasDurationEstimate && estimatedBytes > 0
-                              ? `~${formatBytes(estimatedBytes)}`
-                              : isTr
-                                ? 'Boyut belirsiz'
-                                : 'Size unknown'}
-                        </span>
-                        <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
-                      </div>
-                    </>
-                  )}
-                </button>
-              ) : (
+                                  ? 'Dosya boyutu (sunucu)'
+                                  : 'File size (server)'
+                                : hasDurationEstimate
+                                  ? isTr
+                                    ? 'Kalite ve tahmini boyut'
+                                    : 'Quality & estimated size'
+                                  : metaLoading
+                                    ? isTr
+                                      ? 'Kalite seçimi (süre bekleniyor)'
+                                      : 'Quality (checking duration…)'
+                                    : isTr
+                                      ? 'Kalite seçimi'
+                                      : 'Quality selection'}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">
+                            {selectedQualityInfo.label}
+                            <span className="ml-1.5 font-normal text-[var(--muted)]">
+                              · {selectedQualityInfo.codec}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {isEmptyLink ? (
+                            emptyRightLabel ? (
+                              <span
+                                className={`text-xs font-semibold ${
+                                  emptyQualityStyle === 'change'
+                                    ? 'text-[var(--accent-text)]'
+                                    : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {emptyRightLabel}
+                              </span>
+                            ) : null
+                          ) : (
+                            <span className="font-mono-num text-xs font-bold text-[var(--accent-text)]">
+                              {hasExactSize && meta?.directBytes
+                                ? formatBytes(meta.directBytes)
+                                : hasDurationEstimate && estimatedBytes > 0
+                                  ? `~${formatBytes(estimatedBytes)}`
+                                  : isTr
+                                    ? 'Boyut belirsiz'
+                                    : 'Size unknown'}
+                            </span>
+                          )}
+                          <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
+                        </div>
+                      </>
+                    )}
+                  </button>
+                );
+              }
+
+              return (
                 <div className="mt-2.5 grid grid-cols-2 gap-1.5">
                   {qualityChoices.map((q) => {
                     const active = quality === q.id;
@@ -3316,7 +3363,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                     );
                   })}
                 </div>
-              ))}
+              );
+            })()}
 
             {/* Primary Focal CTA — Always Visible Above the Fold */}
             <div className="mt-3.5 space-y-2">
@@ -3347,25 +3395,29 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               >
                 <Download className="h-4.5 w-4.5" />
                 <span className="break-normal">
-                  {format === 'thumbnail'
+                  {!inputValidation.valid
                     ? isTr
-                      ? 'Kapak İndir'
-                      : 'Download Cover'
-                    : format === 'file'
+                      ? 'İndir'
+                      : 'Download'
+                    : format === 'thumbnail'
                       ? isTr
-                        ? 'Dosyayı İndir'
-                        : 'Download File'
-                      : smartAnalysis?.fixedSourceQuality
+                        ? 'Kapak İndir'
+                        : 'Download Cover'
+                      : format === 'file'
                         ? isTr
-                          ? 'İndir · Kaynak Kalite'
-                          : 'Download · Source'
-                        : format === 'video' && metaLoading && !(meta?.videoFormats && meta.videoFormats.length > 0)
+                          ? 'Dosyayı İndir'
+                          : 'Download File'
+                        : smartAnalysis?.fixedSourceQuality
                           ? isTr
-                            ? 'İndir'
-                            : 'Download'
-                          : isTr
-                            ? `İndir · ${selectedQualityInfo.shortLabel}`
-                            : `Download · ${selectedQualityInfo.shortLabel}`}
+                            ? 'İndir · Kaynak Kalite'
+                            : 'Download · Source'
+                          : format === 'video' && metaLoading && !(meta?.videoFormats && meta.videoFormats.length > 0)
+                            ? isTr
+                              ? 'İndir'
+                              : 'Download'
+                            : isTr
+                              ? `İndir · ${selectedQualityInfo.shortLabel}`
+                              : `Download · ${selectedQualityInfo.shortLabel}`}
                 </span>
               </button>
 
@@ -4241,7 +4293,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
             );
           })()}
 
-          {/* D-01: Optional Collapsible Download Checksum Verifier (SHA-256 / MD5 / SHA-512) */}
+          {/* D-01: Optional Collapsible Download Checksum Verifier (SHA-256 / MD5 / SHA-512) — Experimental -> Other (Slot 16, default off) */}
+          {Boolean(prefs?.expDlChecksumVerifier) && (
           <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)]">
             <button
               type="button"
@@ -4433,6 +4486,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </div>
             )}
           </div>
+          )}
         </div>
       )}
 
@@ -5313,6 +5367,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
           customUserAgent={snifferUserAgent.trim() || undefined}
           showUaToggle={Boolean(prefs?.expSnifferShowUaToggle)}
           showCurlTool={Boolean(prefs?.expSnifferShowCurlTool)}
+          showPrivacyDrawer={Boolean(prefs?.expSnifferPrivacyDrawer)}
           showStatusBar={prefs?.expSnifferShowStatusBar !== false}
           defaultBrowserMode={prefs?.expSnifferBrowserMode || 'mobile'}
           onClose={() => setWebIdmBrowserUrl(null)}

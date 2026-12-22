@@ -324,6 +324,14 @@ export function validateImportedPrefsPatch(
     if (obj.expSnifferBrowserMode === 'mobile' || obj.expSnifferBrowserMode === 'desktop') {
       setField('expSnifferBrowserMode', obj.expSnifferBrowserMode);
     }
+    if (
+      obj.expDlEmptyQualityStyle === 'change' ||
+      obj.expDlEmptyQualityStyle === 'minimal' ||
+      obj.expDlEmptyQualityStyle === 'default_badge' ||
+      obj.expDlEmptyQualityStyle === 'hide_until_link'
+    ) {
+      setField('expDlEmptyQualityStyle', obj.expDlEmptyQualityStyle);
+    }
   }
 
   if (

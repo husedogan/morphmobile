@@ -2614,24 +2614,27 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
               </div>
 
               {availableCategories.length > 2 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {availableCategories.map((cat) => {
-                    const active = activeCategory === cat;
-                    return (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setActiveCategory(cat)}
-                        className={`min-h-[40px] shrink-0 rounded-xl border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-                          active
-                            ? 'border-[var(--accent)] bg-[var(--accent)]/18 text-[var(--ink)]'
-                            : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        {categoryLabel(cat)}
-                      </button>
-                    );
-                  })}
+                <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75 p-1">
+                  <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto">
+                    {availableCategories.map((cat) => {
+                      const active = activeCategory === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setActiveCategory(cat)}
+                          className={`inline-flex min-h-[38px] shrink-0 items-center justify-center rounded-xl border px-3 text-[11.5px] font-bold whitespace-nowrap transition-colors active:scale-[0.97] ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                              : 'border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--surface)]/55 hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {categoryLabel(cat)}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
@@ -3033,40 +3036,101 @@ const OptionPills: React.FC<{
   options: Array<{value: string; label: string; icon?: React.ReactNode}>;
   selected: string;
   onSelect: (v: string) => void;
-}> = ({options, selected, onSelect}) => {
-  const isCompactFour =
-    options.length === 4 && options.every((o) => !o.icon && o.label.length <= 5);
-  const layoutCls =
-    options.length === 2
-      ? 'grid grid-cols-2 gap-2'
-      : isCompactFour
-        ? 'grid grid-cols-2 gap-2 min-[380px]:grid-cols-4'
-        : options.length === 4
-          ? 'grid grid-cols-2 gap-2'
-          : 'flex flex-wrap gap-2';
-  const isGrid = options.length === 2 || options.length === 4;
+  layout?: 'auto' | 'grid' | 'scroll';
+}> = ({options, selected, onSelect, layout = 'auto'}) => {
+  const activeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const count = options.length;
+  const maxLabelLen = options.reduce((m, o) => Math.max(m, o.label.length), 0);
+  const totalLabelLen = options.reduce((sum, o) => sum + o.label.length, 0);
+  const hasIcons = options.some((o) => Boolean(o.icon));
+
+  const fitsEqualGrid =
+    count >= 2 &&
+    count <= 5 &&
+    ((count === 2 && maxLabelLen <= 22) ||
+      (count === 3 && maxLabelLen <= 14 && totalLabelLen <= 34) ||
+      (count === 4 && !hasIcons && maxLabelLen <= 9 && totalLabelLen <= 30) ||
+      (count === 5 && !hasIcons && maxLabelLen <= 6 && totalLabelLen <= 26));
+
+  const useGrid = layout === 'grid' || (layout === 'auto' && fitsEqualGrid);
+
+  useEffect(() => {
+    if (useGrid) return;
+    const el = activeBtnRef.current;
+    if (el && typeof el.scrollIntoView === 'function') {
+      try {
+        el.scrollIntoView({inline: 'center', block: 'nearest', behavior: 'smooth'});
+      } catch {
+        // Ignore smooth scroll unsupported environments
+      }
+    }
+  }, [selected, useGrid]);
+
+  const gridColsCls =
+    count <= 2
+      ? 'grid-cols-2'
+      : count === 3
+        ? 'grid-cols-3'
+        : count === 4
+          ? 'grid-cols-4'
+          : 'grid-cols-5';
+
+  if (useGrid) {
+    return (
+      <div
+        role="group"
+        className={`grid w-full ${gridColsCls} gap-1 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75 p-1`}
+      >
+        {options.map((opt) => {
+          const active = opt.value === selected;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelect(opt.value)}
+              className={`inline-flex min-h-[38px] w-full min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-1 text-center text-[11.5px] font-bold whitespace-nowrap transition-colors active:scale-[0.97] ${
+                active
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                  : 'border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--surface)]/55 hover:text-[var(--ink)]'
+              }`}
+            >
+              {opt.icon}
+              <span className="truncate">{opt.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
-    <div className={layoutCls}>
-      {options.map((opt) => {
-        const active = opt.value === selected;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            onClick={() => onSelect(opt.value)}
-            className={`inline-flex min-h-[42px] max-w-full break-normal items-center justify-center gap-1.5 rounded-xl border py-1.5 text-center text-xs font-semibold leading-tight transition-colors ${
-              isGrid ? 'w-full min-w-0 px-2' : 'px-3.5'
-            } ${
-              active
-                ? 'border-[var(--accent)] bg-[var(--accent)]/20 text-[var(--ink)]'
-                : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]'
-            }`}
-          >
-            {opt.icon}
-            <span>{opt.label}</span>
-          </button>
-        );
-      })}
+    <div
+      role="group"
+      className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75"
+    >
+      <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto scroll-smooth p-1 scroll-px-1">
+        {options.map((opt) => {
+          const active = opt.value === selected;
+          return (
+            <button
+              key={opt.value}
+              ref={active ? activeBtnRef : undefined}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelect(opt.value)}
+              className={`inline-flex min-h-[38px] flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-1 text-center text-[11.5px] font-bold whitespace-nowrap transition-colors active:scale-[0.97] ${
+                active
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                  : 'border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--surface)]/55 hover:text-[var(--ink)]'
+              }`}
+            >
+              {opt.icon}
+              <span>{opt.label}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 };
@@ -3418,25 +3482,133 @@ const ImageLiveEstimatePreview: React.FC<{
   );
 };
 
-function estimateVideoSizeRange(
+interface VideoSizeEstimateDetails {
+  originalLabel: string;
+  rangeLabel: string;
+  minSavedPct: number;
+  maxSavedPct: number;
+}
+
+function formatCompactByteRange(low: number, high: number): string {
+  const lowText = formatBytes(low);
+  const highText = formatBytes(high);
+  const lowParts = lowText.split(' ');
+  const highParts = highText.split(' ');
+  if (lowParts.length === 2 && highParts.length === 2 && lowParts[1] === highParts[1]) {
+    return `~${lowParts[0]} – ${highParts[0]} ${highParts[1]}`;
+  }
+  return `~${lowText} – ${highText}`;
+}
+
+function estimateVideoSizeDetails(
+  totalBytes: number,
+  crf: string,
+  resolution?: string,
+  isGifSource?: boolean
+): VideoSizeEstimateDetails | null {
+  if (!totalBytes || totalBytes <= 0) return null;
+  let low: number;
+  let high: number;
+  if (isGifSource) {
+    low = Math.max(1024, Math.round(totalBytes * 0.15));
+    high = Math.max(low + 1024, Math.round(totalBytes * 0.42));
+  } else {
+    const crfNum = Number(crf) || 26;
+    const [qLow, qHigh] = crfNum <= 21 ? [0.72, 0.95] : crfNum <= 28 ? [0.45, 0.66] : [0.22, 0.38];
+    const resFactor = resolution === '720' ? 0.68 : resolution === '480' ? 0.42 : 1;
+    low = Math.max(1024, Math.round(totalBytes * qLow * resFactor));
+    high = Math.max(low + 1024, Math.round(totalBytes * qHigh * resFactor));
+  }
+  const minSavedPct = Math.max(5, Math.min(95, Math.round((1 - high / totalBytes) * 100)));
+  const maxSavedPct = Math.max(minSavedPct, Math.min(95, Math.round((1 - low / totalBytes) * 100)));
+  return {
+    originalLabel: formatBytes(totalBytes),
+    rangeLabel: formatCompactByteRange(low, high),
+    minSavedPct,
+    maxSavedPct,
+  };
+}
+
+export function estimateVideoSizeRange(
   totalBytes: number,
   crf: string,
   resolution?: string,
   isGifSource?: boolean
 ): string | null {
-  if (!totalBytes || totalBytes <= 0) return null;
-  if (isGifSource) {
-    const low = Math.max(1024, Math.round(totalBytes * 0.15));
-    const high = Math.max(low + 1024, Math.round(totalBytes * 0.42));
-    return `${formatBytes(totalBytes)} → ~${formatBytes(low)} – ${formatBytes(high)}`;
-  }
-  const crfNum = Number(crf) || 26;
-  const [qLow, qHigh] = crfNum <= 21 ? [0.72, 0.95] : crfNum <= 28 ? [0.45, 0.66] : [0.22, 0.38];
-  const resFactor = resolution === '720' ? 0.68 : resolution === '480' ? 0.42 : 1;
-  const low = Math.max(1024, Math.round(totalBytes * qLow * resFactor));
-  const high = Math.max(low + 1024, Math.round(totalBytes * qHigh * resFactor));
-  return `${formatBytes(totalBytes)} → ~${formatBytes(low)} – ${formatBytes(high)}`;
+  const d = estimateVideoSizeDetails(totalBytes, crf, resolution, isGifSource);
+  return d ? `${d.originalLabel} → ${d.rangeLabel}` : null;
 }
+
+const VideoOutputEstimateCard: React.FC<{
+  specLabel: string;
+  details: VideoSizeEstimateDetails | null;
+  targetMb?: number | null;
+  lang: Lang;
+}> = ({specLabel, details, targetMb, lang}) => {
+  const isTr = lang === 'tr';
+  const hasTarget = typeof targetMb === 'number' && Number.isFinite(targetMb) && targetMb > 0;
+  const badgeText = hasTarget
+    ? `≤ ${targetMb} MB`
+    : details
+      ? isTr
+        ? `-%${details.minSavedPct}–${details.maxSavedPct}`
+        : `-${details.minSavedPct}–${details.maxSavedPct}%`
+      : null;
+
+  return (
+    <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 text-xs">
+      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--line)]/60">
+        <span className="truncate text-[11px] font-semibold text-[var(--muted)]">
+          {specLabel}
+        </span>
+        {badgeText && (
+          <span className="font-mono-num shrink-0 rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[var(--accent-text)]">
+            {badgeText}
+          </span>
+        )}
+      </div>
+
+      {(details || hasTarget) && (
+        <div className="grid grid-cols-2 divide-x divide-[var(--line)]/60 pt-2.5">
+          <div className="min-w-0 pr-3">
+            <p className="text-[11px] font-medium text-[var(--muted)]">
+              {isTr ? 'Mevcut boyut' : 'Current size'}
+            </p>
+            <p className="font-mono-num mt-0.5 truncate text-[14px] font-extrabold tabular-nums text-[var(--ink)]">
+              {details ? details.originalLabel : '—'}
+            </p>
+          </div>
+          <div className="min-w-0 pl-3">
+            <p className="text-[11px] font-medium text-[var(--muted)]">
+              {hasTarget
+                ? isTr
+                  ? 'Hedef sınır'
+                  : 'Target limit'
+                : isTr
+                  ? 'Tahmini çıktı'
+                  : 'Est. output'}
+            </p>
+            <p className="font-mono-num mt-0.5 truncate text-[14px] font-extrabold tabular-nums text-[var(--accent-text)]">
+              {hasTarget ? `≤ ${targetMb} MB` : details?.rangeLabel}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {(details || hasTarget) && (
+        <p className="mt-2.5 border-t border-[var(--line)]/40 pt-2 text-[11px] leading-relaxed text-[var(--muted)]">
+          {hasTarget
+            ? isTr
+              ? `Bitrate, videoyu ${targetMb} MB sınırına sığacak şekilde otomatik ayarlar.`
+              : `Auto bitrate scales output to fit within the ${targetMb} MB limit.`
+            : isTr
+              ? 'Aralık, videodaki sahne hareketi ve detay yoğunluğuna göre değişir.'
+              : 'Range varies depending on scene motion and visual detail.'}
+        </p>
+      )}
+    </div>
+  );
+};
 
 function audioFormatSummary(fmt: string, lang: Lang): string {
   const f = fmt.toLowerCase();
@@ -3504,8 +3676,8 @@ const ConvertConfig: React.FC<{
     firstKind === 'audio' ||
     (firstKind === 'video' && ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'].includes(fmtLower));
   const totalInputBytes = useMemo(() => files.reduce((acc, f) => acc + (f.size || 0), 0), [files]);
-  const videoEstimate = useMemo(
-    () => (isVideoTranscode ? estimateVideoSizeRange(totalInputBytes, videoCrf, undefined, isGifSource) : null),
+  const videoEstimateDetails = useMemo(
+    () => (isVideoTranscode ? estimateVideoSizeDetails(totalInputBytes, videoCrf, undefined, isGifSource) : null),
     [isVideoTranscode, totalInputBytes, videoCrf, isGifSource]
   );
   const formatChoices = useMemo(() => {
@@ -3532,12 +3704,18 @@ const ConvertConfig: React.FC<{
     >
       {onChangeFormat && formatChoices.length > 1 && (
         <div>
-          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
-            {lang === 'tr' ? 'Hedef Format' : 'Target Format'}
-          </p>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-[var(--muted)]">
+              {lang === 'tr' ? 'Hedef Format' : 'Target Format'}
+            </p>
+            <span className="font-mono-num shrink-0 text-[11px] font-bold text-[var(--accent-text)]">
+              {format.toUpperCase()}
+            </span>
+          </div>
           <OptionPills
             selected={format}
             onSelect={onChangeFormat}
+            layout={formatChoices.length > 4 ? 'scroll' : 'auto'}
             options={formatChoices.map((fmt) => ({value: fmt, label: fmt.toUpperCase()}))}
           />
         </div>
@@ -3605,12 +3783,18 @@ const ConvertConfig: React.FC<{
       )}
 
       {isVideoTranscode && (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <div>
-            <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('Quality', lang)}</p>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[var(--muted)]">{t('Quality', lang)}</p>
+              <span className="font-mono-num shrink-0 text-[11px] font-semibold text-[var(--ink)]">
+                CRF {videoCrf}
+              </span>
+            </div>
             <OptionPills
               selected={videoCrf}
               onSelect={setVideoCrf}
+              layout="grid"
               options={[
                 {value: '20', label: t('High', lang)},
                 {value: '24', label: t('Balanced', lang)},
@@ -3618,17 +3802,11 @@ const ConvertConfig: React.FC<{
               ]}
             />
           </div>
-          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
-            <span className="font-semibold text-[var(--ink)]">
-              {fmtLower === 'webm' ? 'VP8 WebM' : `H.264 ${format.toUpperCase()}`} · CRF {videoCrf}
-            </span>
-            {isGifSource && (
-              <span> · {lang === 'tr' ? 'GIF → Video (sessiz)' : 'GIF → Video (muted)'}</span>
-            )}
-            {videoEstimate && (
-              <span className="font-mono-num text-[var(--accent-text)]"> · {videoEstimate}</span>
-            )}
-          </div>
+          <VideoOutputEstimateCard
+            specLabel={`${fmtLower === 'webm' ? 'VP8 WebM' : `H.264 ${format.toUpperCase()}`} · CRF ${videoCrf}${isGifSource ? (lang === 'tr' ? ' · Sessiz' : ' · Muted') : ''}`}
+            details={videoEstimateDetails}
+            lang={lang}
+          />
         </div>
       )}
 
@@ -8445,6 +8623,7 @@ const ServerToolConfig: React.FC<{
   const [quality, setQuality] = useState('26');
   const [resolution, setResolution] = useState('');
   const [targetMb, setTargetMb] = useState('');
+  const [customTargetMbOpen, setCustomTargetMbOpen] = useState(false);
   const [start, setStart] = useState('0');
   const [end, setEnd] = useState('');
   const [speed, setSpeed] = useState('1.5');
@@ -8579,12 +8758,23 @@ const ServerToolConfig: React.FC<{
       )}
       {tool.fields.includes('quality') && (
         <div>
-          {showToolLabels && (
-            <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('Quality', lang)}</p>
+          {(showToolLabels || tool.id === 'video_compress') && (
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[var(--muted)]">{t('Quality', lang)}</p>
+              <span className="font-mono-num shrink-0 text-[11px] font-semibold text-[var(--ink)]">
+                CRF {quality} ·{' '}
+                {quality === '20'
+                  ? t('High', lang)
+                  : quality === '34'
+                    ? t('Small', lang)
+                    : t('Balanced', lang)}
+              </span>
+            </div>
           )}
           <OptionPills
             selected={quality}
             onSelect={setQuality}
+            layout="grid"
             options={[
               {value: '20', label: t('High', lang)},
               {value: '26', label: t('Balanced', lang)},
@@ -8593,85 +8783,124 @@ const ServerToolConfig: React.FC<{
           />
         </div>
       )}
-      {tool.id === 'video_compress' && (
-        <div className="space-y-2.5">
-          <div>
-            <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
-              {lang === 'tr' ? 'Hedef Boyut (MB)' : 'Target Size (MB)'}
-            </p>
-            <OptionPills
-              selected={['', '10', '16', '25'].includes(targetMb) ? targetMb : ''}
-              onSelect={setTargetMb}
-              options={[
-                {value: '', label: lang === 'tr' ? 'Kapalı' : 'Off'},
-                {value: '10', label: '10 MB (Discord)'},
-                {value: '16', label: '16 MB (WhatsApp)'},
-                {value: '25', label: '25 MB'},
-              ]}
-            />
-            <div className="mt-2 flex items-center gap-2">
-              <input
-                type="number"
-                min={1}
-                max={500}
-                step={1}
-                value={targetMb}
-                onChange={(e) => setTargetMb(e.target.value)}
-                placeholder={lang === 'tr' ? 'Özel MB (örn. 15)' : 'Custom MB (e.g. 15)'}
-                className="min-h-[40px] flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+      {tool.id === 'video_compress' && (() => {
+        const isPresetMb = ['', '10', '16', '25'].includes(targetMb);
+        const showCustomInput = customTargetMbOpen || (!isPresetMb && targetMb.trim() !== '');
+        const activeTargetSlot = showCustomInput ? 'custom' : targetMb;
+        const parsedTargetMb = Number(targetMb);
+        const hasTargetMb = Number.isFinite(parsedTargetMb) && parsedTargetMb > 0;
+        const targetReadout = !hasTargetMb
+          ? showCustomInput
+            ? lang === 'tr'
+              ? 'Özel MB'
+              : 'Custom MB'
+            : lang === 'tr'
+              ? 'Kapalı'
+              : 'Off'
+          : targetMb === '10'
+            ? 'Discord · ≤10 MB'
+            : targetMb === '16'
+              ? 'WhatsApp · ≤16 MB'
+              : `≤${parsedTargetMb} MB`;
+        const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+        const estDetails = estimateVideoSizeDetails(totalBytes, quality, resolution);
+        const resLabel = resolution ? `${resolution}p` : lang === 'tr' ? 'Orijinal' : 'Original';
+
+        return (
+          <div className="space-y-3">
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[var(--muted)]">
+                  {lang === 'tr' ? 'Hedef Boyut (MB)' : 'Target Size (MB)'}
+                </p>
+                <span className="font-mono-num shrink-0 text-[11px] font-semibold text-[var(--ink)]">
+                  {targetReadout}
+                </span>
+              </div>
+              <OptionPills
+                selected={activeTargetSlot}
+                onSelect={(v) => {
+                  if (v === 'custom') {
+                    setCustomTargetMbOpen(true);
+                    if (isPresetMb) setTargetMb('');
+                  } else {
+                    setCustomTargetMbOpen(false);
+                    setTargetMb(v);
+                  }
+                }}
+                layout="grid"
+                options={[
+                  {value: '', label: lang === 'tr' ? 'Kapalı' : 'Off'},
+                  {value: '10', label: '10 MB'},
+                  {value: '16', label: '16 MB'},
+                  {value: '25', label: '25 MB'},
+                  {value: 'custom', label: lang === 'tr' ? 'Özel' : 'Custom'},
+                ]}
               />
-              {targetMb && (
-                <button
-                  type="button"
-                  onClick={() => setTargetMb('')}
-                  className="min-h-[40px] rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--muted)] hover:text-[var(--ink)]"
-                >
-                  {lang === 'tr' ? 'Temizle' : 'Clear'}
-                </button>
+              {showCustomInput && (
+                <div className="mt-2 flex items-center gap-2">
+                  <div className="flex min-h-[40px] flex-1 items-center gap-2 rounded-xl border border-[var(--accent)]/60 bg-[var(--inset)] px-3">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={500}
+                      step={1}
+                      value={targetMb}
+                      onChange={(e) => setTargetMb(e.target.value)}
+                      placeholder={lang === 'tr' ? 'Özel boyut (örn. 15)' : 'Custom size (e.g. 15)'}
+                      className="font-mono-num min-w-0 flex-1 bg-transparent text-xs font-semibold text-[var(--ink)] outline-none placeholder:font-normal placeholder:text-[var(--muted)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                    />
+                    <span className="font-mono-num shrink-0 text-[11px] font-bold text-[var(--muted)]">MB</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTargetMb('');
+                      setCustomTargetMbOpen(false);
+                    }}
+                    className="min-h-[40px] shrink-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    {lang === 'tr' ? 'Kapat' : 'Close'}
+                  </button>
+                </div>
               )}
             </div>
-          </div>
-          <div>
-            <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
-              {lang === 'tr' ? 'Çözünürlük' : 'Resolution'}
-            </p>
-            <OptionPills
-              selected={resolution}
-              onSelect={setResolution}
-              options={[
-                {value: '', label: lang === 'tr' ? 'Orijinal' : 'Original'},
-                {value: '720', label: '720p'},
-                {value: '480', label: '480p'},
-              ]}
+
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[var(--muted)]">
+                  {lang === 'tr' ? 'Çözünürlük' : 'Resolution'}
+                </p>
+                <span className="font-mono-num shrink-0 text-[11px] font-semibold text-[var(--ink)]">
+                  {resLabel}
+                </span>
+              </div>
+              <OptionPills
+                selected={resolution}
+                onSelect={setResolution}
+                layout="grid"
+                options={[
+                  {value: '', label: lang === 'tr' ? 'Orijinal' : 'Original'},
+                  {value: '720', label: '720p'},
+                  {value: '480', label: '480p'},
+                ]}
+              />
+            </div>
+
+            <VideoOutputEstimateCard
+              specLabel={
+                hasTargetMb
+                  ? `H.264 MP4 · ${resLabel}`
+                  : `H.264 MP4 · CRF ${quality} · ${resLabel}`
+              }
+              details={estDetails}
+              targetMb={hasTargetMb ? parsedTargetMb : null}
+              lang={lang}
             />
           </div>
-          {(() => {
-            const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
-            const parsedTargetMb = Number(targetMb);
-            const hasTargetMb = Number.isFinite(parsedTargetMb) && parsedTargetMb > 0;
-            const est = estimateVideoSizeRange(totalBytes, quality, resolution);
-            const resLabel = resolution ? `${resolution}p` : lang === 'tr' ? 'Orijinal' : 'Original';
-            return (
-              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
-                {hasTargetMb ? (
-                  <span className="font-semibold text-[var(--ink)]">
-                    {lang === 'tr'
-                      ? `Hedef ≤ ${parsedTargetMb} MB · Akıllı Bitrate · H.264 MP4 · ${resLabel}`
-                      : `Target ≤ ${parsedTargetMb} MB · Auto Bitrate · H.264 MP4 · ${resLabel}`}
-                  </span>
-                ) : (
-                  <>
-                    <span className="font-semibold text-[var(--ink)]">
-                      CRF {quality} · H.264 MP4 · {resLabel}
-                    </span>
-                    {est && <span className="font-mono-num text-[var(--accent-text)]"> · {est}</span>}
-                  </>
-                )}
-              </div>
-            );
-          })()}
-        </div>
-      )}
+        );
+      })()}
       {tool.id === 'video_storyboard' && (
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
           {lang === 'tr'
@@ -8715,7 +8944,7 @@ const ServerToolConfig: React.FC<{
             );
           }
           const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
-          const est = estimateVideoSizeRange(totalBytes, quality);
+          const estDetails = estimateVideoSizeDetails(totalBytes, quality);
           const codecLabel =
             fmtLower === 'webm'
               ? 'VP8 WebM'
@@ -8723,12 +8952,11 @@ const ServerToolConfig: React.FC<{
                 ? 'MPEG-4 AVI'
                 : `H.264 ${format.toUpperCase()}`;
           return (
-            <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
-              <span className="font-semibold text-[var(--ink)]">
-                {codecLabel} · CRF {quality}
-              </span>
-              {est && <span className="font-mono-num text-[var(--accent-text)]"> · {est}</span>}
-            </div>
+            <VideoOutputEstimateCard
+              specLabel={`${codecLabel} · CRF ${quality}`}
+              details={estDetails}
+              lang={lang}
+            />
           );
         })()}
       {(tool.id === 'audio_convert' || tool.id === 'video_extract_audio') && (

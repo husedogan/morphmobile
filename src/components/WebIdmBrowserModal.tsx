@@ -49,6 +49,7 @@ interface WebIdmBrowserModalProps {
   customUserAgent?: string;
   showUaToggle?: boolean;
   showCurlTool?: boolean;
+  showPrivacyDrawer?: boolean;
   showStatusBar?: boolean;
   defaultBrowserMode?: 'mobile' | 'desktop';
   onClose: () => void;
@@ -244,6 +245,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
   customUserAgent,
   showUaToggle = false,
   showCurlTool = false,
+  showPrivacyDrawer = false,
   showStatusBar = true,
   defaultBrowserMode = 'mobile',
   onClose,
@@ -928,7 +930,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
       </div>
 
       {/* [D-10] Compact Ad/Tracker Allowlist & Ephemeral Cookie Privacy Drawer */}
-      {shieldPanelOpen && (
+      {showPrivacyDrawer && shieldPanelOpen && (
         <div className="border-b border-[var(--line)] bg-[var(--surface)] p-3.5 shadow-xl">
           <div className="mx-auto max-w-2xl space-y-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -1559,6 +1561,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                         </div>
 
                         {/* [D-04] Collapsible Stream HTTP Inspector & Sanitized cURL Export */}
+                        {showCurlTool && (
                         <div className="mt-2 border-t border-[var(--line)]/60 pt-2">
                           <button
                             type="button"
@@ -1653,6 +1656,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                             </div>
                           )}
                         </div>
+                        )}
                       </div>
                     );
                   })
@@ -1690,6 +1694,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-2 text-[11px] font-bold text-[var(--muted)]">
+            {showPrivacyDrawer && (
             <button
               type="button"
               onClick={() => setShieldPanelOpen((v) => !v)}
@@ -1707,6 +1712,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                 {ephemeralMode ? (isTr ? ' · Geçici' : ' · Ephemeral') : ''}
               </span>
             </button>
+            )}
             <div className="flex shrink-0 items-center gap-1">
               {uaMode === 'desktop' ? (
                 <Monitor className="h-3.5 w-3.5" />

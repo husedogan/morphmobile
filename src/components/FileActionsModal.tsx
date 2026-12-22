@@ -149,6 +149,7 @@ interface FileActionsModalProps {
   onRemoveDuplicates?: () => void;
   onSortByType?: () => void;
   onReplaceFiles?: (nextFiles: PickedFile[]) => void;
+  showSecurityShield?: boolean;
 }
 
 export const FileActionsModal: React.FC<FileActionsModalProps> = ({
@@ -169,6 +170,7 @@ export const FileActionsModal: React.FC<FileActionsModalProps> = ({
   onRemoveDuplicates,
   onSortByType,
   onReplaceFiles,
+  showSecurityShield = false,
 }) => {
   const isTr = lang === 'tr';
   const [inspectIdx, setInspectIdx] = useState(0);
@@ -651,7 +653,7 @@ export const FileActionsModal: React.FC<FileActionsModalProps> = ({
             )}
 
             <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4">
-              {extensionAudit && !extensionAudit.safe && (
+              {showSecurityShield && extensionAudit && !extensionAudit.safe && (
                 <div
                   role="alert"
                   className={`mb-3 flex items-start gap-2 rounded-xl border px-3 py-2 text-[11px] leading-snug ${

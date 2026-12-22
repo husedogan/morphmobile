@@ -47,6 +47,7 @@ export interface MediaConvertersDrawerProps {
   open: boolean;
   lang: Lang;
   initialTab?: ConverterTab;
+  showDualSubtitleMerger?: boolean;
   onExportBlob?: (blob: Blob, name: string, mime: string) => void;
   onToast?: (msg: string) => void;
   onClose: () => void;
@@ -58,6 +59,7 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
   open,
   lang,
   initialTab = 'subtitles',
+  showDualSubtitleMerger = false,
   onExportBlob,
   onToast,
   onClose,
@@ -492,6 +494,7 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
                 </div>
               )}
 
+              {showDualSubtitleMerger && (
               <div className="space-y-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-bold text-[var(--ink)]">
@@ -618,6 +621,7 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
                   </button>
                 )}
               </div>
+              )}
             </>
           )}
 
@@ -847,7 +851,7 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
 
               <div className="space-y-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
                 <p className="text-xs font-bold text-[var(--ink)]">
-                  {isTr ? 'M-09 · Animasyonlu WebP & 4×4 Storyboard' : 'M-09 · Animated WebP & 4×4 Storyboard'}
+                  {isTr ? 'Animasyonlu WebP & 4×4 Storyboard' : 'Animated WebP & 4×4 Storyboard'}
                 </p>
                 <p className="text-[11px] text-[var(--muted)]">
                   {isTr
@@ -878,7 +882,7 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
 
               <div className="space-y-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
                 <p className="text-xs font-bold text-[var(--ink)]">
-                  {isTr ? 'M-11 · WhatsApp / Mobil Uyumluluk Onar' : 'M-11 · WhatsApp / Mobile Compat Fix'}
+                  {isTr ? 'WhatsApp / Mobil Uyumluluk Onar' : 'WhatsApp / Mobile Compat Fix'}
                 </p>
                 <p className="text-[11px] text-[var(--muted)]">
                   {isTr

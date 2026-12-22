@@ -53,6 +53,7 @@ interface QrStudioModalProps {
   // [Roadmap Stage 1 #13 & Stage 3C] Optional export bridge & default ECC preference
   onExportBlob?: (blob: Blob, name: string, mime: string, tool: string) => void | Promise<void>;
   defaultEcc?: QrEccLevel;
+  showSecurityShield?: boolean;
 }
 
 type QrTab = 'generate' | 'scan';
@@ -323,6 +324,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
   onShowToast,
   onExportBlob,
   defaultEcc,
+  showSecurityShield = false,
 }) => {
   const isTr = lang === 'tr';
   const [tab, setTab] = useState<QrTab>('generate');
@@ -1546,7 +1548,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
               {parsedScan && (
                 <div className="space-y-3 rounded-2xl border border-[var(--accent)]/40 bg-[var(--inset)] p-4">
                   {/* [U-02] Security Shield Warning Badge */}
-                  {scanSecurityAudit && !scanSecurityAudit.safe && (
+                  {showSecurityShield && scanSecurityAudit && !scanSecurityAudit.safe && (
                     <div
                       role="alert"
                       className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-[11px] leading-snug ${
