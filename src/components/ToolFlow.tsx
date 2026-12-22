@@ -1807,6 +1807,25 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                           blob: res.blob,
                           mime: mimeForExt(res.ext),
                         });
+                      } else if (fmt === 'mp4' || fmt === 'webm') {
+                        const ffRes = await runLocalFfmpegTool(
+                          'video_convert',
+                          [f],
+                          {format: fmt, quality: '24'},
+                          (r) =>
+                            setCustomBusy({
+                              label: `${i + 1}/${files.length} · ${f.name} → ${fmt.toUpperCase()}`,
+                              pct: Math.min(98, basePct + Math.round(r * (90 / files.length))),
+                            })
+                        );
+                        for (const out of ffRes) {
+                          const outExt = out.name.split('.').pop() || fmt;
+                          outputs.push({
+                            name: applyFilenameTemplate(f.baseName, 'convert', outExt, prefs?.defaultFilenameTemplate),
+                            blob: out.blob,
+                            mime: out.blob.type || mimeForExt(outExt),
+                          });
+                        }
                       } else if (fmt === 'pdf') {
                         const pdfDoc = await PDFDocument.create();
                         const jpgBlob = await convertImageBlob(f.file, 'jpg', quality, maxDim > 0 ? maxDim : undefined);
@@ -1998,6 +2017,17 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
         onOpenDocumentPreview={onOpenDocumentPreview}
         onExport={(opts) => {
           const kind = files[0]?.kind;
+          if (kind === 'image' && (convertFormat === 'mp4' || convertFormat === 'webm')) {
+            const vidTool = SERVER_TOOLS.find((s) => s.id === 'video_convert');
+            if (vidTool) {
+              const srvOpts: Record<string, string> = {format: convertFormat};
+              if (opts.kind === 'convert' && opts.quality) {
+                srvOpts.quality = String(opts.quality);
+              }
+              onRunServer(vidTool, srvOpts);
+            }
+            return;
+          }
           // [Roadmap 2 #18 & 3A] Handle AVIF output conversion & custom filename templates cleanly
           if (
             kind === 'image' &&
@@ -3366,6 +3396,49 @@ const ImageLiveEstimatePreview: React.FC<{
   );
 };
 
+function estimateVideoSizeRange(
+  totalBytes: number,
+  crf: string,
+  resolution?: string,
+  isGifSource?: boolean
+): string | null {
+  if (!totalBytes || totalBytes <= 0) return null;
+  if (isGifSource) {
+    const low = Math.max(1024, Math.round(totalBytes * 0.15));
+    const high = Math.max(low + 1024, Math.round(totalBytes * 0.42));
+    return `${formatBytes(totalBytes)} → ~${formatBytes(low)} – ${formatBytes(high)}`;
+  }
+  const crfNum = Number(crf) || 26;
+  const [qLow, qHigh] = crfNum <= 21 ? [0.72, 0.95] : crfNum <= 28 ? [0.45, 0.66] : [0.22, 0.38];
+  const resFactor = resolution === '720' ? 0.68 : resolution === '480' ? 0.42 : 1;
+  const low = Math.max(1024, Math.round(totalBytes * qLow * resFactor));
+  const high = Math.max(low + 1024, Math.round(totalBytes * qHigh * resFactor));
+  return `${formatBytes(totalBytes)} → ~${formatBytes(low)} – ${formatBytes(high)}`;
+}
+
+function audioFormatSummary(fmt: string, lang: Lang): string {
+  const f = fmt.toLowerCase();
+  const isTr = lang === 'tr';
+  if (f === 'mp3') return 'MP3 · 192 kbps (LAME)';
+  if (f === 'm4a' || f === 'aac') return 'AAC · 192 kbps';
+  if (f === 'ogg') return 'Vorbis · ~192 kbps';
+  if (f === 'opus') return 'Opus · 128 kbps';
+  if (f === 'wav') {
+    return isTr
+      ? 'WAV · Kayıpsız PCM (dosya boyutu belirgin artabilir)'
+      : 'WAV · Lossless PCM (output file can be much larger)';
+  }
+  if (f === 'flac') {
+    return isTr
+      ? 'FLAC · Kayıpsız sıkıştırma (MP3’ten daha büyük)'
+      : 'FLAC · Lossless compression (larger than MP3)';
+  }
+  if (f === 'mp4') {
+    return isTr ? 'H.264 MP4 · AAC ses (video kapsayıcı)' : 'H.264 MP4 · AAC audio (video container)';
+  }
+  return `${f.toUpperCase()} · ${isTr ? 'Yerel FFmpeg ses kodlama' : 'Local FFmpeg audio encoding'}`;
+}
+
 const ConvertConfig: React.FC<{
   files: PickedFile[];
   format: string;
@@ -3393,12 +3466,26 @@ const ConvertConfig: React.FC<{
   const [videoCrf, setVideoCrf] = useState('24');
   const [maxDim, setMaxDim] = useState('0');
   const firstKind = files[0]?.kind;
+  const fmtLower = format.toLowerCase();
+  const isGifSource =
+    firstKind === 'image' &&
+    files.every((f) => f.ext.toLowerCase() === 'gif' || (f.mime || '').toLowerCase() === 'image/gif');
   const isRasterConvert =
-    (firstKind === 'image' && !['pdf', 'ico', 'svg'].includes(format)) ||
-    (firstKind === 'pdf' && ['jpg', 'png', 'webp'].includes(format));
-  const lossy = isRasterConvert && (format === 'jpg' || format === 'webp' || format === 'avif');
+    (firstKind === 'image' && !['pdf', 'ico', 'svg', 'mp4', 'webm'].includes(fmtLower)) ||
+    (firstKind === 'pdf' && ['jpg', 'png', 'webp'].includes(fmtLower));
+  const lossy = isRasterConvert && (fmtLower === 'jpg' || fmtLower === 'webp' || fmtLower === 'avif');
   const isVideoTranscode =
-    firstKind === 'video' && ['mp4', 'mov', 'webm', 'mkv'].includes(format.toLowerCase());
+    (firstKind === 'video' && ['mp4', 'mov', 'webm', 'mkv'].includes(fmtLower)) ||
+    (isGifSource && ['mp4', 'webm'].includes(fmtLower));
+  const isVideoToGif = firstKind === 'video' && fmtLower === 'gif';
+  const isAudioTarget =
+    firstKind === 'audio' ||
+    (firstKind === 'video' && ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'].includes(fmtLower));
+  const totalInputBytes = useMemo(() => files.reduce((acc, f) => acc + (f.size || 0), 0), [files]);
+  const videoEstimate = useMemo(
+    () => (isVideoTranscode ? estimateVideoSizeRange(totalInputBytes, videoCrf, undefined, isGifSource) : null),
+    [isVideoTranscode, totalInputBytes, videoCrf, isGifSource]
+  );
   const formatChoices = useMemo(() => {
     const list = availableFormats.length > 0 ? [...availableFormats] : [format];
     if (!list.includes(format)) list.unshift(format);
@@ -3496,17 +3583,44 @@ const ConvertConfig: React.FC<{
       )}
 
       {isVideoTranscode && (
-        <div>
-          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('Quality', lang)}</p>
-          <OptionPills
-            selected={videoCrf}
-            onSelect={setVideoCrf}
-            options={[
-              {value: '20', label: t('High', lang)},
-              {value: '24', label: t('Balanced', lang)},
-              {value: '32', label: t('Small', lang)},
-            ]}
-          />
+        <div className="space-y-2.5">
+          <div>
+            <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('Quality', lang)}</p>
+            <OptionPills
+              selected={videoCrf}
+              onSelect={setVideoCrf}
+              options={[
+                {value: '20', label: t('High', lang)},
+                {value: '24', label: t('Balanced', lang)},
+                {value: '32', label: t('Small', lang)},
+              ]}
+            />
+          </div>
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+            <span className="font-semibold text-[var(--ink)]">
+              {fmtLower === 'webm' ? 'VP8 WebM' : `H.264 ${format.toUpperCase()}`} · CRF {videoCrf}
+            </span>
+            {isGifSource && (
+              <span> · {lang === 'tr' ? 'GIF → Video (sessiz)' : 'GIF → Video (muted)'}</span>
+            )}
+            {videoEstimate && (
+              <span className="font-mono-num text-[var(--accent-text)]"> · {videoEstimate}</span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {isVideoToGif && (
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+          {lang === 'tr'
+            ? 'İlk 5 sn · 10 FPS · maks. 400 px genişlik (dosya şişmesini önlemek için sınırlanır).'
+            : 'First 5 s · 10 FPS · max 400 px width (capped to avoid oversized GIFs).'}
+        </div>
+      )}
+
+      {isAudioTarget && (
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+          {audioFormatSummary(format, lang)}
         </div>
       )}
 
@@ -3738,6 +3852,34 @@ const LocalToolConfig: React.FC<{
 
   // Edit
   const [rotate, setRotate] = useState('0');
+  const [editSrcDims, setEditSrcDims] = useState<{w: number; h: number} | null>(null);
+
+  useEffect(() => {
+    if (toolId !== 'EDIT' || !files[0]) return;
+    let active = true;
+    const f = files[0].file;
+    createImageBitmap(f)
+      .then((bmp) => {
+        if (active) setEditSrcDims({w: bmp.width, h: bmp.height});
+        bmp.close();
+      })
+      .catch(() => {
+        if (files[0]?.previewUrl) {
+          const img = new Image();
+          img.onload = () => {
+            if (active && img.naturalWidth > 0 && img.naturalHeight > 0) {
+              setEditSrcDims({w: img.naturalWidth, h: img.naturalHeight});
+            }
+          };
+          img.src = files[0].previewUrl;
+        } else if (active) {
+          setEditSrcDims(null);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [toolId, files]);
   const [flipH, setFlipH] = useState(false);
   const [flipV, setFlipV] = useState(false);
   const [scale, setScale] = useState('100');
@@ -4305,8 +4447,10 @@ const LocalToolConfig: React.FC<{
         }
       >
         {firstIsPdf ? (
-          <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-sm text-[var(--muted)]">
-            {t('ToolPdfOptimizeDesc', lang)}
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+            {lang === 'tr'
+              ? `Üstveri temizliği ve nesne akışı optimizasyonu uygular · Mevcut: ${formatBytes(files.reduce((a, f) => a + (f.size || 0), 0))}`
+              : `Applies metadata cleanup & object-stream optimization · Current: ${formatBytes(files.reduce((a, f) => a + (f.size || 0), 0))}`}
           </div>
         ) : (
           <>
@@ -4773,6 +4917,15 @@ const LocalToolConfig: React.FC<{
   }
 
   if (toolId === 'EDIT') {
+    const rotDeg = (((Number(rotate) || 0) % 360) + 360) % 360;
+    const swapped = rotDeg === 90 || rotDeg === 270;
+    const scalePct = Number(scale) || 100;
+    const editOutW = editSrcDims
+      ? Math.max(1, Math.round((swapped ? editSrcDims.h : editSrcDims.w) * (scalePct / 100)))
+      : null;
+    const editOutH = editSrcDims
+      ? Math.max(1, Math.round((swapped ? editSrcDims.w : editSrcDims.h) * (scalePct / 100)))
+      : null;
     return (
       <ConfigShell
         title={t('ToolEdit', lang)}
@@ -4798,6 +4951,18 @@ const LocalToolConfig: React.FC<{
           )}
           <canvas ref={previewCanvasRef} className="mx-auto max-h-60 max-w-full rounded-lg object-contain" />
         </div>
+        {editSrcDims && editOutW && editOutH && (
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+            {lang === 'tr' ? 'Çıktı boyutu: ' : 'Output size: '}
+            <span className="font-mono-num font-bold text-[var(--ink)]">
+              {editOutW}×{editOutH} px
+            </span>
+            <span className="font-mono-num">
+              {' '}
+              ({lang === 'tr' ? 'orijinal' : 'original'} {editSrcDims.w}×{editSrcDims.h} px · {scalePct}%)
+            </span>
+          </div>
+        )}
         <div>
           <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('Rotation', lang)}</p>
           <OptionPills
@@ -5403,6 +5568,18 @@ const LocalToolConfig: React.FC<{
               {value: '1080', label: '1080 px'},
             ]}
           />
+        </div>
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+          <span className="font-mono-num font-semibold text-[var(--ink)]">
+            {files.length} {lang === 'tr' ? 'kare' : 'frames'} · ~
+            {(files.length / Math.max(1, Number(gifFps) || 4)).toFixed(1)} {lang === 'tr' ? 'sn' : 's'} · {gifMaxDim} px
+          </span>
+          {gifMaxDim === '1080' && (
+            <span>
+              {' '}
+              · {lang === 'tr' ? '1080 px büyük boyutlu GIF üretebilir.' : '1080 px may produce large GIF files.'}
+            </span>
+          )}
         </div>
         <div className="divide-y divide-[var(--line)] rounded-2xl border border-[var(--line)] bg-[var(--surface)]">
           {files.map((f, i) => (
@@ -6322,7 +6499,15 @@ const LocalToolConfig: React.FC<{
             ]}
           />
         </div>
-        <SliderField label={t('Quality', lang)} value={quality} min={50} max={100} onChange={setQuality} />
+        {format !== 'png' ? (
+          <SliderField label={t('Quality', lang)} value={quality} min={50} max={100} onChange={setQuality} />
+        ) : (
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+            {lang === 'tr'
+              ? 'PNG kayıpsızdır; kalite ayarı uygulanmaz.'
+              : 'PNG is lossless; quality setting is not needed.'}
+          </div>
+        )}
         <div>
           <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('MaxDimension', lang)}</p>
           <OptionPills
@@ -6330,9 +6515,9 @@ const LocalToolConfig: React.FC<{
             onSelect={setMaxDim}
             options={[
               {value: '0', label: t('Original', lang)},
-              {value: '2048', label: '2048'},
-              {value: '1600', label: '1600'},
-              {value: '1080', label: '1080'},
+              {value: '2048', label: '2048 px'},
+              {value: '1600', label: '1600 px'},
+              {value: '1080', label: '1080 px'},
             ]}
           />
         </div>
@@ -7977,11 +8162,17 @@ const LocalToolConfig: React.FC<{
       {toolId === 'PDF_GRAYSCALE' && files[0] && (
         <PdfQuickPagePreview file={files[0].file} lang={lang} grayscale />
       )}
-      {def && showToolLabels && (
-        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4 text-xs text-[var(--muted)]">
+      {toolId === 'PDF_OPTIMIZE' ? (
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+          {lang === 'tr'
+            ? `Üstveri temizliği ve nesne akışı optimizasyonu uygular · Mevcut: ${formatBytes(files.reduce((a, f) => a + (f.size || 0), 0))}`
+            : `Applies metadata cleanup & object-stream optimization · Current: ${formatBytes(files.reduce((a, f) => a + (f.size || 0), 0))}`}
+        </div>
+      ) : def ? (
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
           {t(def.descKey, lang)}
         </div>
-      )}
+      ) : null}
       <div className="divide-y divide-[var(--line)] rounded-2xl border border-[var(--line)] bg-[var(--surface)]">
         {files.map((f, i) => (
           <div key={f.id} className="flex items-center gap-3 px-4 py-2.5">
@@ -8019,6 +8210,7 @@ const ServerToolConfig: React.FC<{
 }) => {
   const [format, setFormat] = useState(tool.formats[0] ?? '');
   const [quality, setQuality] = useState('26');
+  const [resolution, setResolution] = useState('');
   const [start, setStart] = useState('0');
   const [end, setEnd] = useState('');
   const [speed, setSpeed] = useState('1.5');
@@ -8064,6 +8256,7 @@ const ServerToolConfig: React.FC<{
         const opts: Record<string, string> = {};
         if (tool.fields.includes('format')) opts.format = format;
         if (tool.fields.includes('quality')) opts.quality = quality;
+        if (tool.id === 'video_compress' && resolution) opts.resolution = resolution;
         if (tool.fields.includes('time')) {
           opts.start = start;
           opts.end = end;
@@ -8158,6 +8351,99 @@ const ServerToolConfig: React.FC<{
               {value: '34', label: t('Small', lang)},
             ]}
           />
+        </div>
+      )}
+      {tool.id === 'video_compress' && (
+        <div className="space-y-2.5">
+          <div>
+            <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+              {lang === 'tr' ? 'Çözünürlük' : 'Resolution'}
+            </p>
+            <OptionPills
+              selected={resolution}
+              onSelect={setResolution}
+              options={[
+                {value: '', label: lang === 'tr' ? 'Orijinal' : 'Original'},
+                {value: '720', label: '720p'},
+                {value: '480', label: '480p'},
+              ]}
+            />
+          </div>
+          {(() => {
+            const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+            const est = estimateVideoSizeRange(totalBytes, quality, resolution);
+            const resLabel = resolution ? `${resolution}p` : lang === 'tr' ? 'Orijinal' : 'Original';
+            return (
+              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+                <span className="font-semibold text-[var(--ink)]">
+                  CRF {quality} · H.264 MP4 · {resLabel}
+                </span>
+                {est && <span className="font-mono-num text-[var(--accent-text)]"> · {est}</span>}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+      {tool.id === 'video_convert' &&
+        (() => {
+          const fmtLower = format.toLowerCase();
+          if (fmtLower === 'gif') {
+            return (
+              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+                {lang === 'tr'
+                  ? 'İlk 5 sn · 10 FPS · maks. 400 px genişlik (dosya şişmesini önlemek için sınırlanır).'
+                  : 'First 5 s · 10 FPS · max 400 px width (capped to avoid oversized GIFs).'}
+              </div>
+            );
+          }
+          if (['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'].includes(fmtLower)) {
+            return (
+              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+                {audioFormatSummary(fmtLower, lang)}
+              </div>
+            );
+          }
+          const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+          const est = estimateVideoSizeRange(totalBytes, quality);
+          const codecLabel =
+            fmtLower === 'webm'
+              ? 'VP8 WebM'
+              : fmtLower === 'avi'
+                ? 'MPEG-4 AVI'
+                : `H.264 ${format.toUpperCase()}`;
+          return (
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+              <span className="font-semibold text-[var(--ink)]">
+                {codecLabel} · CRF {quality}
+              </span>
+              {est && <span className="font-mono-num text-[var(--accent-text)]"> · {est}</span>}
+            </div>
+          );
+        })()}
+      {(tool.id === 'audio_convert' || tool.id === 'video_extract_audio') && (
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+          {audioFormatSummary(format, lang)}
+        </div>
+      )}
+      {tool.id === 'audio_normalize' && (
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+          {lang === 'tr'
+            ? 'Hedef ses düzeyi: -14 LUFS · -1.5 dBTP (EBU R128 akış standardı).'
+            : 'Target loudness: -14 LUFS · -1.5 dBTP (EBU R128 streaming standard).'}
+        </div>
+      )}
+      {tool.id === 'video_reverse' && (
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+          {lang === 'tr'
+            ? 'İlk 20 sn ile sınırlıdır; video (ve varsa ses) geriye sarılır.'
+            : 'Capped at first 20 s; reverses video (and audio if present).'}
+        </div>
+      )}
+      {tool.id === 'video_boomerang' && (
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+          {lang === 'tr'
+            ? 'İlk 8 sn ile sınırlıdır · sessiz (ileri + geri döngü MP4).'
+            : 'Capped at first 8 s · muted (forward + reverse loop MP4).'}
         </div>
       )}
       {tool.fields.includes('time') &&
@@ -8259,6 +8545,19 @@ const ServerToolConfig: React.FC<{
               {value: 'nightcore', label: 'Nightcore'},
             ]}
           />
+          <div className="mt-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+            {audioSpeedMode === 'slowed'
+              ? lang === 'tr'
+                ? 'Slowed (0.86×): hem tempo hem ses perdesi düşer.'
+                : 'Slowed (0.86×): lowers both tempo and pitch.'
+              : audioSpeedMode === 'nightcore'
+                ? lang === 'tr'
+                  ? 'Nightcore (1.22×): hem tempo hem ses perdesi yükselir.'
+                  : 'Nightcore (1.22×): raises both tempo and pitch.'
+                : lang === 'tr'
+                  ? `Yalnızca tempo değişir (${audioSpeedMode}×); ses perdesi korunur.`
+                  : `Changes tempo only (${audioSpeedMode}×); pitch is preserved.`}
+          </div>
         </div>
       )}
       {tool.fields.includes('fadeSec') && (
@@ -8279,14 +8578,25 @@ const ServerToolConfig: React.FC<{
         </div>
       )}
       {tool.fields.includes('channels') && (
-        <OptionPills
-          selected={channels}
-          onSelect={setChannels}
-          options={[
-            {value: 'mono', label: 'Mono', icon: <Headphones className="h-3.5 w-3.5" />},
-            {value: 'stereo', label: 'Stereo', icon: <Headphones className="h-3.5 w-3.5" />},
-          ]}
-        />
+        <div className="space-y-2.5">
+          <OptionPills
+            selected={channels}
+            onSelect={setChannels}
+            options={[
+              {value: 'mono', label: 'Mono', icon: <Headphones className="h-3.5 w-3.5" />},
+              {value: 'stereo', label: 'Stereo', icon: <Headphones className="h-3.5 w-3.5" />},
+            ]}
+          />
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+            {channels === 'mono'
+              ? lang === 'tr'
+                ? 'Mono (1 kanal): sol ve sağ kanallar tek kanalda birleştirilir.'
+                : 'Mono (1 ch): mixes left and right channels into one.'
+              : lang === 'tr'
+                ? 'Stereo (2 kanal): çift kanallı (L/R) çıktı üretilir.'
+                : 'Stereo (2 ch): outputs dual-channel (L/R) audio.'}
+          </div>
+        </div>
       )}
       {tool.fields.includes('aspect') && (
         <OptionPills
@@ -8301,14 +8611,27 @@ const ServerToolConfig: React.FC<{
         />
       )}
       {tool.fields.includes('interval') && (
-        <input
-          type="number"
-          min={1}
-          value={interval}
-          onChange={(e) => setInterval(e.target.value)}
-          placeholder={t('Interval', lang)}
-          className="min-h-[46px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-        />
+        <div className="space-y-2.5">
+          <input
+            type="number"
+            min={1}
+            value={interval}
+            onChange={(e) => setInterval(e.target.value)}
+            placeholder={t('Interval', lang)}
+            className="min-h-[46px] w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-4 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+          />
+          {(() => {
+            const sec = Math.max(1, Number(interval) || 5);
+            const perMin = Math.max(1, Math.round(60 / sec));
+            return (
+              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+                {lang === 'tr'
+                  ? `Aralık: her ${sec} saniyede 1 PNG kare (1 dk video ≈ ${perMin} kare).`
+                  : `Interval: 1 PNG frame every ${sec} s (~${perMin} frames per minute of video).`}
+              </div>
+            );
+          })()}
+        </div>
       )}
       {files.length > 1 && !usesVisualJoiner && (
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4">

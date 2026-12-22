@@ -2453,7 +2453,15 @@ export function convertTargetsForSelection(files: PickedFile[]): string[] {
   if (files.length === 0) return [];
   const kinds = Array.from(new Set(files.map((f) => f.kind)));
   if (kinds.length !== 1) return [];
-  if (kinds[0] === 'image') return ['jpg', 'png', 'webp', 'avif', 'gif', 'ico', 'bmp', 'svg', 'pdf'];
+  if (kinds[0] === 'image') {
+    const allGif = files.every(
+      (f) => f.ext.toLowerCase() === 'gif' || (f.mime || '').toLowerCase() === 'image/gif'
+    );
+    if (allGif) {
+      return ['mp4', 'webm', 'jpg', 'png', 'webp', 'avif', 'gif', 'ico', 'bmp', 'svg', 'pdf'];
+    }
+    return ['jpg', 'png', 'webp', 'avif', 'gif', 'ico', 'bmp', 'svg', 'pdf'];
+  }
   if (kinds[0] === 'pdf') return ['jpg', 'png', 'webp', 'docx', 'txt', 'html'];
   if (kinds[0] === 'video') return ['mp4', 'webm', 'mov', 'mkv', 'avi', 'gif', 'mp3', 'm4a', 'wav'];
   if (kinds[0] === 'audio') return ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'opus', 'mp4'];
@@ -2706,7 +2714,7 @@ export function smartConvertTargetsForSelection(files: PickedFile[]): string[] {
   let preferred: string[] = [];
 
   if (kind === 'image') {
-    if (files.length > 1) {
+    if (files.length > 1 && onlyExt !== 'gif') {
       preferred = ['pdf', 'gif', 'webp', 'jpg', 'png', 'ico', 'svg', 'bmp'];
     } else if (onlyExt === 'png' || onlyExt === 'svg') {
       preferred = ['webp', 'jpg', 'pdf', 'ico', 'gif', 'svg', 'png', 'bmp'];
@@ -2714,6 +2722,8 @@ export function smartConvertTargetsForSelection(files: PickedFile[]): string[] {
       preferred = ['webp', 'png', 'pdf', 'ico', 'gif', 'svg', 'jpg', 'bmp'];
     } else if (onlyExt === 'webp') {
       preferred = ['png', 'jpg', 'pdf', 'gif', 'ico', 'svg', 'webp', 'bmp'];
+    } else if (onlyExt === 'gif') {
+      preferred = ['mp4', 'webm', 'webp', 'png', 'jpg', 'pdf'];
     } else {
       preferred = ['jpg', 'png', 'webp', 'pdf', 'gif', 'ico', 'svg', 'bmp'];
     }

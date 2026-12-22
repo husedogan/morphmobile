@@ -1,5 +1,21 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.11] - Pre-release
+
+### Added
+- **GIF → MP4 & WEBM Conversion (`models.ts`, `ToolFlow.tsx`, `ffmpegOps.ts`):** Selecting `.gif` files now surfaces `MP4` (first in smart wheel) and `WEBM` targets, routing through local FFmpeg `video_convert` with `-an`, `yuv420p`, and even-dimension scaling.
+- **Video Compress Resolution + Size Estimate & 11 Tool Info Strips (`ToolFlow.tsx`):**
+  - Added Resolution selector (`Orijinal / 720p / 480p`) plus CRF/codec/estimated output size card to `Video Sıkıştır`.
+  - Added concise TR/EN info & constraint/estimate cards across 11 under-explained tool screens (Video Convert, Video→GIF 5s/10fps/400px cap, Audio Convert/Extract bitrates & lossless size warning, Video Snapshots, Audio Speed/Channels/Normalize `-14 LUFS`, Video Reverse/Boomerang caps, PDF Compress/Optimize, GIF Make duration, PDF→Images PNG quality hide + `px` units, Image Edit output `W×H`, and one-tap tools).
+- **Duplicate Download Warning & Recommended Engine Header Tag (`LinkDownloaderPro.tsx`):**
+  - Shows a compact "Bu bağlantı daha önce indirildi" notice for previously completed URLs and an inline `Yine de İndir / İptal` confirmation (zero `window.confirm`).
+  - Displays `· Önerilen` / `(Önerilen: ...)` in the engine header row without altering the 4 engine buttons.
+
+### Fixed
+- **Calm Finalize Transition (`JobOverlay.tsx`):** Eliminated the 1-second 98% sub-stage bar pop-in and jumpy percentage during `Sonlandır`, replacing it with a smooth `Kaydediliyor…` / `Saving…` indicator and 300ms color transitions.
+- **Ghost Partial Downloads (`MorphEnginesPlugin.java`, `linkDownloader.ts`):** Fatal/0-byte `builtin` download failures now delete their `.morphpart` + `.json` files immediately, `listPartialDownloads` hides 0-byte sparse pre-allocations, and successful fallback downloads clean up stale `builtin` partials for the same URL.
+- **Clean `(2)` / `(3)` Filename Deduplication (`MorphEnginesPlugin.java`, `linkDownloader.ts`):** Replaced single-pass timestamp collisions and silent `Filesystem.downloadFile` / `.mp3` overwrites with bounded `(2)`, `(3)` unique naming.
+
 ## [1.4.9-beta.10] - Pre-release
 
 ### Changed

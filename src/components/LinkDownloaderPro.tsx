@@ -243,6 +243,51 @@ function formatTrimOptionSec(sec: number): string {
   return base;
 }
 
+function normalizeUrlForDuplicateCheck(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    parsed.hash = '';
+    const protocol = parsed.protocol.toLowerCase();
+    const host = parsed.host.toLowerCase();
+    let pathname = parsed.pathname;
+    if (pathname.length > 1 && pathname.endsWith('/')) {
+      pathname = pathname.replace(/\/+$/, '');
+    } else if (pathname === '/') {
+      pathname = '';
+    }
+    return `${protocol}//${host}${pathname}${parsed.search}`;
+  } catch {
+    return trimmed
+      .replace(/#.*$/, '')
+      .replace(/\/+$/, '')
+      .toLowerCase();
+  }
+}
+
+function formatShortHistoryDate(ts: number, isTr: boolean): string {
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  try {
+    return new Date(ts).toLocaleDateString(isTr ? 'tr-TR' : 'en-US', {
+      day: '2-digit',
+      month: 'short',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function formatEngineDisplayName(id: DownloadEngineId): string {
+  return id === 'builtin'
+    ? 'Morph'
+    : id === 'newpipe'
+      ? 'NewPipe'
+      : id === 'ytdlp_native'
+        ? 'yt-dlp'
+        : 'Cobalt';
+}
+
 const SmartPlatformIcon: React.FC<{platformId: SmartPlatformId; className?: string}> = ({
   platformId,
   className = 'h-5 w-5',
@@ -788,6 +833,35 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     () => (smartDetectEnabled ? analyzeSmartLink(url) : null),
     [url, smartDetectEnabled]
   );
+
+  // Duplicate URL check against completed download history (normalized: strip hash, lowercase host, normalize trailing slash)
+  const duplicateHistoryEntry = useMemo<DownloadHistoryEntry | null>(() => {
+    const target = normalizeUrlForDuplicateCheck(
+      inputValidation.normalizedUrl || smartAnalysis?.normalizedUrl || url
+    );
+    if (!target) return null;
+    const entries = loadDownloadHistory();
+    return (
+      entries.find(
+        (entry) =>
+          entry.status === 'completed' &&
+          normalizeUrlForDuplicateCheck(entry.url) === target
+      ) ?? null
+    );
+  }, [url, history, inputValidation.normalizedUrl, smartAnalysis?.normalizedUrl]);
+
+  const [duplicateConfirmPending, setDuplicateConfirmPending] = useState<{
+    postAction?: 'none' | 'video_editor' | 'audio_studio';
+    format?: 'video' | 'audio' | 'thumbnail' | 'file';
+    quality?: string;
+    engine?: DownloadEngineId;
+  } | null>(null);
+  const [duplicateConfirmedUrl, setDuplicateConfirmedUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDuplicateConfirmPending(null);
+    setDuplicateConfirmedUrl(null);
+  }, [url]);
   const recommendedEngineGlowOn =
     typeof prefs?.dlRecommendedEngineGlow === 'boolean'
       ? prefs.dlRecommendedEngineGlow
@@ -1087,7 +1161,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     overridePostAction?: 'none' | 'video_editor' | 'audio_studio',
     overrideFormat?: 'video' | 'audio' | 'thumbnail' | 'file',
     overrideQuality?: string,
-    overrideEngine?: DownloadEngineId
+    overrideEngine?: DownloadEngineId,
+    bypassDuplicateConfirm = false
   ) => {
     if (!inputValidation.valid) return;
     const fmtCheck = overrideFormat ?? format;
@@ -1096,6 +1171,22 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     }
     const clean = (inputValidation.normalizedUrl || smartAnalysis?.normalizedUrl || url).trim();
     if (!clean) return;
+
+    const normalizedForDup = normalizeUrlForDuplicateCheck(clean);
+    if (
+      !bypassDuplicateConfirm &&
+      duplicateHistoryEntry &&
+      duplicateConfirmedUrl !== normalizedForDup
+    ) {
+      setDuplicateConfirmPending({
+        postAction: overridePostAction,
+        format: overrideFormat,
+        quality: overrideQuality,
+        engine: overrideEngine,
+      });
+      return;
+    }
+    setDuplicateConfirmPending(null);
 
     const executeDirectSingle = () => {
       let committedStart: string | undefined;
@@ -2847,6 +2938,25 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
 
             {/* Primary Focal CTA — Always Visible Above the Fold */}
             <div className="mt-3.5 space-y-2">
+              {duplicateHistoryEntry && (
+                <div className="flex items-center gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/12 dark:text-amber-200">
+                  <History className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <span className="font-bold">
+                      {isTr ? 'Bu bağlantı daha önce indirildi' : 'This link was already downloaded'}
+                    </span>
+                    {(duplicateHistoryEntry.title || duplicateHistoryEntry.createdAt) && (
+                      <p className="mt-0.5 truncate text-[10.5px] opacity-85">
+                        {duplicateHistoryEntry.title}
+                        {duplicateHistoryEntry.createdAt
+                          ? ` · ${formatShortHistoryDate(duplicateHistoryEntry.createdAt, isTr)}`
+                          : ''}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <button
                 type="button"
                 disabled={!inputValidation.valid || (showTrimTool && trimEnabled && format !== 'thumbnail' && format !== 'file' && trimAnalysis.invalid)}
@@ -2876,6 +2986,50 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                             : `Download · ${selectedQualityInfo.shortLabel}`}
                 </span>
               </button>
+
+              {duplicateConfirmPending && duplicateHistoryEntry && (
+                <div
+                  role="alert"
+                  className="space-y-2 rounded-2xl border border-amber-500/45 bg-[var(--inset)] p-3 text-xs text-[var(--ink)]"
+                >
+                  <p className="break-normal font-semibold leading-snug">
+                    {isTr
+                      ? 'Bu dosya zaten indirildi. Yeni kopya (2) olarak indirilsin mi?'
+                      : 'This file was already downloaded. Download again as a new copy (2)?'}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pending = duplicateConfirmPending;
+                        const normalizedForDup = normalizeUrlForDuplicateCheck(
+                          inputValidation.normalizedUrl || smartAnalysis?.normalizedUrl || url
+                        );
+                        setDuplicateConfirmedUrl(normalizedForDup);
+                        setDuplicateConfirmPending(null);
+                        triggerSingleDownload(
+                          pending.postAction ?? 'none',
+                          pending.format,
+                          pending.quality,
+                          pending.engine,
+                          true
+                        );
+                      }}
+                      className="morph-accent-btn flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold"
+                    >
+                      <Download className="h-3.5 w-3.5 shrink-0" />
+                      <span>{isTr ? 'Yine de İndir' : 'Download Anyway'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDuplicateConfirmPending(null)}
+                      className="flex min-h-[42px] items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--muted)] transition-colors hover:border-[var(--accent)]/50 hover:text-[var(--ink)]"
+                    >
+                      {isTr ? 'İptal' : 'Cancel'}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {showStudioHandoff && (
                 <div className="grid grid-cols-1 gap-2 min-[340px]:grid-cols-2">
@@ -3093,14 +3247,20 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                           <span className="text-[11px] font-bold text-[var(--muted)]">
                             {isTr ? 'İndirme motoru' : 'Download engine'}
                           </span>
-                          <span className="font-mono-num text-[11px] font-semibold text-[var(--ink)]">
-                            {activeEngine === 'builtin'
-                              ? 'Morph'
-                              : activeEngine === 'newpipe'
-                                ? 'NewPipe'
-                                : activeEngine === 'ytdlp_native'
-                                  ? 'yt-dlp'
-                                  : 'Cobalt'}
+                          <span className="font-mono-num min-w-0 truncate text-right text-[11px] font-semibold text-[var(--ink)]">
+                            {formatEngineDisplayName(activeEngine)}
+                            {suggestedEngineId && activeEngine === suggestedEngineId && (
+                              <span className="ml-1 font-bold text-[var(--accent-text)]">
+                                {isTr ? '· Önerilen' : '· Recommended'}
+                              </span>
+                            )}
+                            {suggestedEngineId && activeEngine !== suggestedEngineId && (
+                              <span className="ml-1 font-medium text-[var(--muted)]">
+                                {isTr
+                                  ? `(Önerilen: ${formatEngineDisplayName(suggestedEngineId)})`
+                                  : `(Rec: ${formatEngineDisplayName(suggestedEngineId)})`}
+                              </span>
+                            )}
                           </span>
                         </div>
                         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">

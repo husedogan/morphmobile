@@ -9760,6 +9760,7 @@ async function runLocalFfmpegToolInternal(
       case 'video_convert': {
         const targetFmt = (options.format || 'mp4').toLowerCase();
         const crf = options.quality || '24';
+        const isGifInput = curExt === 'gif';
         outName = `${curFile.baseName}.${targetFmt}`;
         if (targetFmt === 'gif') {
           // E·Y12: Cap default Video->GIF to first 5s, 10fps, 400px width (configurable via options) to avoid 40MB bloat
@@ -9781,24 +9782,42 @@ async function runLocalFfmpegToolInternal(
         } else if (['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'].includes(targetFmt)) {
           args = buildAudioEncodeArgs(curInName, targetFmt, outName);
         } else if (targetFmt === 'webm') {
-          args = [
-            '-i',
-            curInName,
-            '-map',
-            '0:v:0',
-            '-map',
-            '0:a:0?',
-            '-c:v',
-            'libvpx',
-            '-b:v',
-            '1M',
-            '-crf',
-            crf,
-            '-c:a',
-            'libvorbis',
-            '-y',
-            outName,
-          ];
+          args = isGifInput
+            ? [
+                '-i',
+                curInName,
+                '-vf',
+                'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+                '-pix_fmt',
+                'yuv420p',
+                '-c:v',
+                'libvpx',
+                '-b:v',
+                '1M',
+                '-crf',
+                crf,
+                '-an',
+                '-y',
+                outName,
+              ]
+            : [
+                '-i',
+                curInName,
+                '-map',
+                '0:v:0',
+                '-map',
+                '0:a:0?',
+                '-c:v',
+                'libvpx',
+                '-b:v',
+                '1M',
+                '-crf',
+                crf,
+                '-c:a',
+                'libvorbis',
+                '-y',
+                outName,
+              ];
         } else if (targetFmt === 'avi') {
           args = [
             '-i',
@@ -9824,8 +9843,7 @@ async function runLocalFfmpegToolInternal(
             curInName,
             '-map',
             '0:v:0',
-            '-map',
-            '0:a:0?',
+            ...(isGifInput ? [] : ['-map', '0:a:0?']),
             '-vf',
             'scale=trunc(iw/2)*2:trunc(ih/2)*2',
             '-pix_fmt',
@@ -9836,8 +9854,7 @@ async function runLocalFfmpegToolInternal(
             'ultrafast',
             '-crf',
             crf,
-            '-c:a',
-            'aac',
+            ...(isGifInput ? ['-an'] : ['-c:a', 'aac']),
             ...(targetFmt === 'mov' || targetFmt === 'mp4' ? ['-movflags', '+faststart'] : []),
             '-y',
             outName,

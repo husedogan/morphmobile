@@ -841,6 +841,44 @@ export function resolvePreferredFileName(
   return `${stem}.${targetExt}`;
 }
 
+async function resolveUniqueNativePath(
+  directory: Directory,
+  prefix: string,
+  filename: string,
+  maxAttempts = 99
+): Promise<{path: string; filename: string}> {
+  const safeName = sanitizeNativeFilename(filename);
+  const dotIdx = safeName.lastIndexOf('.');
+  const stem = dotIdx > 0 ? safeName.slice(0, dotIdx) : safeName;
+  const ext = dotIdx > 0 ? safeName.slice(dotIdx) : '';
+  const joinPath = (name: string) => (prefix ? `${prefix}/${name}` : name);
+
+  const fileExists = async (candidatePath: string): Promise<boolean> => {
+    try {
+      await Filesystem.stat({path: candidatePath, directory});
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const initialPath = joinPath(safeName);
+  if (!(await fileExists(initialPath))) {
+    return {path: initialPath, filename: safeName};
+  }
+
+  for (let n = 2; n <= maxAttempts; n++) {
+    const nextName = `${stem} (${n})${ext}`;
+    const nextPath = joinPath(nextName);
+    if (!(await fileExists(nextPath))) {
+      return {path: nextPath, filename: nextName};
+    }
+  }
+
+  const fallbackName = `${stem}-${Date.now().toString(36).slice(-5)}${ext}`;
+  return {path: joinPath(fallbackName), filename: fallbackName};
+}
+
 async function streamNativeUrlToDisk(
   targetUrl: string,
   destFilename: string,
@@ -856,10 +894,10 @@ async function streamNativeUrlToDisk(
   const dotIdx = safeName.lastIndexOf('.');
   const nameStem = dotIdx > 0 ? safeName.slice(0, dotIdx) : safeName;
   const nameExt = dotIdx > 0 ? safeName.slice(dotIdx) : '';
+  const uniqueExternal = await resolveUniqueNativePath(Directory.ExternalStorage, 'Download/Morph', safeName);
   const uniqueFallbackName = `${nameStem}-${Date.now().toString(36).slice(-4)}${nameExt}`;
   const targetCandidates: Array<{dir: Directory; path: string}> = [
-    {dir: Directory.ExternalStorage, path: `Download/Morph/${safeName}`},
-    {dir: Directory.ExternalStorage, path: `Download/Morph/${nameStem} (2)${nameExt}`},
+    {dir: Directory.ExternalStorage, path: uniqueExternal.path},
     {dir: Directory.ExternalStorage, path: `Download/Morph/${uniqueFallbackName}`},
     {dir: Directory.Documents, path: `Morph/${safeName}`},
     {dir: Directory.External, path: `Morph/${safeName}`},
@@ -1020,7 +1058,7 @@ export async function extractAudioFromNativeDiskFile(opts: {
   targetDirectory: Directory;
   onProgress?: (ratio: number) => void;
   signal?: AbortSignal;
-}): Promise<{size: number; uri: string} | null> {
+}): Promise<{size: number; uri: string; path?: string; filename?: string} | null> {
   if (!isNativeApp() || typeof MorphEnginesNative?.ffmpegRun !== 'function') {
     return null;
   }
@@ -1083,18 +1121,23 @@ export async function extractAudioFromNativeDiskFile(opts: {
       }).catch(() => {});
     }
 
-    await Filesystem.deleteFile({path: opts.targetPath, directory: opts.targetDirectory}).catch(() => {});
+    const lastSlash = opts.targetPath.lastIndexOf('/');
+    const targetPrefix = lastSlash >= 0 ? opts.targetPath.slice(0, lastSlash) : '';
+    const targetBaseName = lastSlash >= 0 ? opts.targetPath.slice(lastSlash + 1) : opts.targetPath;
+    const uniqueTarget = await resolveUniqueNativePath(opts.targetDirectory, targetPrefix, targetBaseName);
+    const finalTargetPath = uniqueTarget.path;
+
     await Filesystem.copy({
       from: outCachePath,
       directory: cacheDir,
-      to: opts.targetPath,
+      to: finalTargetPath,
       toDirectory: opts.targetDirectory,
     });
 
-    const stat = await Filesystem.stat({path: opts.targetPath, directory: opts.targetDirectory});
-    const uri = await Filesystem.getUri({path: opts.targetPath, directory: opts.targetDirectory});
+    const stat = await Filesystem.stat({path: finalTargetPath, directory: opts.targetDirectory});
+    const uri = await Filesystem.getUri({path: finalTargetPath, directory: opts.targetDirectory});
     opts.onProgress?.(1);
-    return {size: stat.size, uri: uri.uri || stat.uri};
+    return {size: stat.size, uri: uri.uri || stat.uri, path: finalTargetPath, filename: uniqueTarget.filename};
   } catch (err) {
     if (opts.signal?.aborted || (err instanceof Error && /cancel|abort|iptal/i.test(err.message))) {
       throw new Error('Cancelled');
@@ -1127,9 +1170,11 @@ export async function convertNativeExportItemToAudioIfNeeded(
   if (!mime.startsWith('video/') || !item.nativePath) return item;
 
   const dir = (item.nativeDirectory ?? Directory.ExternalStorage) as Directory;
-  const stem = `${sanitizeNativeFilename(item.name.replace(/\.[^.]+$/, '')) || 'morph-audio'}.mp3`;
+  const baseStem = `${sanitizeNativeFilename(item.name.replace(/\.[^.]+$/, '')) || 'morph-audio'}.mp3`;
   const prefix = dir === Directory.ExternalStorage ? 'Download/Morph' : 'Morph';
-  const targetPath = `${prefix}/${stem}`;
+  const uniqueTarget = await resolveUniqueNativePath(dir, prefix, baseStem);
+  const stem = uniqueTarget.filename;
+  const targetPath = uniqueTarget.path;
 
   onProgress(0.95, lang === 'tr' ? `Ses çıkarılıyor (${stem})…` : `Extracting audio (${stem})…`, {
     isDownload: true,
@@ -1166,16 +1211,18 @@ export async function convertNativeExportItemToAudioIfNeeded(
     return {...item, name: safeName, mime};
   }
 
+  const finalPath = out.path || targetPath;
+  const finalName = out.filename || stem;
   await Filesystem.deleteFile({path: item.nativePath, directory: dir}).catch(() => {});
   return {
     ...item,
     id: createId(),
-    name: stem,
+    name: finalName,
     mime: 'audio/mpeg',
     size: out.size,
     blob: new Blob([], {type: 'audio/mpeg'}),
     nativeUri: out.uri,
-    nativePath: targetPath,
+    nativePath: finalPath,
     nativeDirectory: dir,
     previewUrl: undefined,
   };
@@ -2167,9 +2214,11 @@ async function finalizeNativeDiskDownload(
 
   if (mode === 'audio' && finalMime.startsWith('video/')) {
     const mp3Stem = sanitizeNativeFilename(finalName.replace(/\.[^.]+$/, '')) || 'morph-audio';
-    const mp3Name = `${mp3Stem}.mp3`;
+    const mp3BaseName = `${mp3Stem}.mp3`;
     const mp3Prefix = diskFile.directory === Directory.ExternalStorage ? 'Download/Morph' : 'Morph';
-    const mp3Path = `${mp3Prefix}/${mp3Name}`;
+    const uniqueMp3 = await resolveUniqueNativePath(diskFile.directory, mp3Prefix, mp3BaseName);
+    const mp3Name = uniqueMp3.filename;
+    const mp3Path = uniqueMp3.path;
 
     const nativeMp3 = await extractAudioFromNativeDiskFile({
       sourcePath: diskFile.relPath,
@@ -2184,19 +2233,21 @@ async function finalizeNativeDiskDownload(
     });
 
     if (nativeMp3) {
+      const finalMp3Name = nativeMp3.filename || mp3Name;
+      const finalMp3Path = nativeMp3.path || mp3Path;
       await Filesystem.deleteFile({path: diskFile.relPath, directory: diskFile.directory}).catch(() => {});
-      onProgress(0.98, mp3Name);
+      onProgress(0.98, finalMp3Name);
       return await applyNativePostDownloadTrim(
         {
           id: createId(),
-          name: mp3Name,
+          name: finalMp3Name,
           mime: 'audio/mpeg',
           size: nativeMp3.size,
           createdAt: Date.now(),
           tool: title,
           blob: new Blob([], {type: 'audio/mpeg'}),
           nativeUri: nativeMp3.uri,
-          nativePath: mp3Path,
+          nativePath: finalMp3Path,
           nativeDirectory: diskFile.directory,
         },
         mode,
@@ -4509,6 +4560,7 @@ export async function downloadBuiltInLink(
 
   let primaryError: string | null = null;
   let lastError: string | null = null;
+  let builtinFailed = false;
   const triedEngines: DownloadEngineId[] = [];
   trackedMaxAttempts = chain.length;
 
@@ -4554,6 +4606,28 @@ export async function downloadBuiltInLink(
         extraOptions
       );
       if (i > 0) {
+        if (
+          builtinFailed &&
+          engine !== 'builtin' &&
+          isNativeApp() &&
+          typeof MorphEnginesNative?.listPartialDownloads === 'function' &&
+          typeof MorphEnginesNative?.deletePartialDownload === 'function'
+        ) {
+          try {
+            const partials = await MorphEnginesNative.listPartialDownloads();
+            const normTrimmed = normalized.trim();
+            const normNoSlash = normTrimmed.replace(/\/+$/, '');
+            for (const entry of partials?.items || []) {
+              if (!entry?.hashKey) continue;
+              const entryUrl = (entry.url || '').trim();
+              if (entryUrl && (entryUrl === normTrimmed || entryUrl.replace(/\/+$/, '') === normNoSlash)) {
+                await MorphEnginesNative.deletePartialDownload({hashKey: entry.hashKey}).catch(() => {});
+              }
+            }
+          } catch {
+            // Best-effort cleanup of stale partial download from earlier failed builtin attempt
+          }
+        }
         const nextLabel = getDownloadEngineLabel(engine, lang);
         onProgress(
           0.99,
@@ -4563,6 +4637,9 @@ export async function downloadBuiltInLink(
       diag.finish('success', {outputBytes: item.size});
       return item;
     } catch (err) {
+      if (engine === 'builtin') {
+        builtinFailed = true;
+      }
       if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) {
         diag.step(engine, 'İndirme iptal edildi');
         diag.finish('failed', {error: 'Cancelled'});

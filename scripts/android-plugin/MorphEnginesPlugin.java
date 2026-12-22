@@ -4872,8 +4872,11 @@ public class MorphEnginesPlugin extends Plugin {
                                     }
                                 }
                                 downloadedBytes = Math.max(downloadedBytes, sum);
-                            } else {
+                            } else if (chunkSize <= 0L) {
                                 downloadedBytes = Math.max(downloadedBytes, partCandidate.length());
+                            }
+                            if (downloadedBytes <= 0L) {
+                                continue;
                             }
                             JSONObject entry = new JSONObject();
                             entry.put("hashKey", hashKey);
@@ -4884,7 +4887,7 @@ public class MorphEnginesPlugin extends Plugin {
                             entry.put("totalBytes", totalBytes > 0 ? totalBytes : 0L);
                             entry.put("downloadedBytes", downloadedBytes);
                             entry.put("updatedAt", mj.optLong("updatedAt", mf.lastModified()));
-                            entry.put("resumable", downloadedBytes > 0L || totalBytes > 0L);
+                            entry.put("resumable", downloadedBytes > 0L);
                             foundList.add(entry);
                         } catch (Exception ignored) {
                         }
@@ -5001,6 +5004,11 @@ public class MorphEnginesPlugin extends Plugin {
             final RateLimitThrottle throttle = rateLimitKbps > 0 ? new RateLimitThrottle(rateLimitKbps) : null;
             startDownloadServiceSafe(appCtx, requestedName != null && !requestedName.isEmpty() ? requestedName : "Medya indiriliyor");
             ExecutorService chunkPool = null;
+            File activePartFile = null;
+            File activeMetaFile = null;
+            final AtomicLong actualDownloadedBytes = new AtomicLong(0L);
+            boolean completed = false;
+            boolean cleanupPartial = false;
             try {
                 final String ua = (customUa != null && !customUa.trim().isEmpty()) ? sanitizeHeaderValue(customUa, 512) : USER_AGENT;
                 final String ref = sanitizeHeaderValue(referer, 2048);
@@ -5138,6 +5146,8 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                 }
                 final File partFile = resolvedPartFile;
+                activeMetaFile = metaFile;
+                activePartFile = partFile;
                 final String effMime = (contentType != null && !contentType.isEmpty()) ? contentType.split(";")[0].trim() : "";
 
                 boolean useMulti = acceptRanges && totalBytes >= 1_500_000L && connections > 1;
@@ -5179,7 +5189,8 @@ public class MorphEnginesPlugin extends Plugin {
                         }
                     }
 
-                    final AtomicLong downloadedAtomic = new AtomicLong(alreadyBytes);
+                    actualDownloadedBytes.set(alreadyBytes);
+                    final AtomicLong downloadedAtomic = actualDownloadedBytes;
                     final AtomicLong lastEmitMs = new AtomicLong(0L);
                     final Object metaLock = new Object();
                     final String effUrl = finalUrl;
@@ -5351,6 +5362,7 @@ public class MorphEnginesPlugin extends Plugin {
                     for (int seqAttempt = 0; seqAttempt < 4; seqAttempt++) {
                         if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                         long existing = (acceptRanges && partFile.exists() && (totalBytes <= 0 || partFile.length() < totalBytes)) ? partFile.length() : 0L;
+                        actualDownloadedBytes.set(existing);
                         Map<String, String> hdr = new HashMap<>(userExtraHeaders);
                         if (existing > 0) {
                             hdr.put("Range", "bytes=" + existing + "-");
@@ -5367,6 +5379,7 @@ public class MorphEnginesPlugin extends Plugin {
                             int code = conn.getResponseCode();
                             boolean resuming = existing > 0 && code == HttpURLConnection.HTTP_PARTIAL;
                             written = resuming ? existing : 0L;
+                            actualDownloadedBytes.set(written);
                             if (totalBytes <= 0) {
                                 long cl = conn.getContentLengthLong();
                                 if (cl > 0) totalBytes = resuming ? (existing + cl) : cl;
@@ -5394,6 +5407,7 @@ public class MorphEnginesPlugin extends Plugin {
                                     }
                                     fos.write(buf, 0, n);
                                     written += n;
+                                    actualDownloadedBytes.set(written);
                                     long now = System.currentTimeMillis();
                                     if (written - lastMetaFlushBytes >= 524_288L) {
                                         lastMetaFlushBytes = written;
@@ -5535,10 +5549,17 @@ public class MorphEnginesPlugin extends Plugin {
                 ret.put("size", finalDest.length());
                 ret.put("uri", fileUriStr);
                 ret.put("finalUrl", finalUrl);
+                completed = true;
                 call.resolve(ret);
             } catch (InterruptedException ie) {
+                if (actualDownloadedBytes.get() <= 0L) {
+                    cleanupPartial = true;
+                }
                 call.reject("Cancelled", ie);
             } catch (Throwable t) {
+                if (isFatalNonResumableDownloadError(t) || actualDownloadedBytes.get() <= 0L) {
+                    cleanupPartial = true;
+                }
                 Throwable cause = t.getCause() != null ? t.getCause() : t;
                 if (cancelFlag.get()) {
                     call.reject("Cancelled");
@@ -5547,14 +5568,58 @@ public class MorphEnginesPlugin extends Plugin {
                     call.reject("Disk indirme hatası: " + msg);
                 }
             } finally {
-                if (chunkPool != null) chunkPool.shutdownNow();
+                if (chunkPool != null) {
+                    chunkPool.shutdownNow();
+                    try {
+                        chunkPool.awaitTermination(250L, TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException ignored) {
+                    }
+                }
                 abortProcessResources(processId);
                 diskJobs.remove(processId);
+                if (!completed && cleanupPartial) {
+                    if (activePartFile != null && activePartFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        activePartFile.delete();
+                    }
+                    if (activeMetaFile != null && activeMetaFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        activeMetaFile.delete();
+                    }
+                }
                 releaseWifiLockSafe(wifiLock);
                 releaseWakeLockSafe(wakeLock);
                 stopDownloadServiceSafe(appCtx);
             }
         });
+    }
+
+    private static boolean isFatalNonResumableDownloadError(Throwable t) {
+        Throwable cur = t;
+        for (int depth = 0; cur != null && depth < 6; depth++) {
+            if (cur instanceof HttpStatusException) {
+                int code = ((HttpStatusException) cur).statusCode;
+                if (code == 401 || code == 403 || code == 404 || code == 410) {
+                    return true;
+                }
+            }
+            String msg = cur.getMessage();
+            if (msg != null) {
+                String lower = msg.toLowerCase(Locale.ROOT);
+                if (
+                    lower.contains("html") ||
+                    lower.contains("hls_manifest_detected") ||
+                    lower.contains("http 401") ||
+                    lower.contains("http 403") ||
+                    lower.contains("http 404") ||
+                    lower.contains("http 410")
+                ) {
+                    return true;
+                }
+            }
+            cur = cur.getCause();
+        }
+        return false;
     }
 
     private static boolean writeNetscapeCookiesFile(File cookieFile, String rawCookieHeader, String... urls) {
@@ -6896,11 +6961,19 @@ public class MorphEnginesPlugin extends Plugin {
 
     private static File uniqueDestinationFile(File dir, String cleanName) {
         File dest = new File(dir, cleanName);
+        if (!dest.exists()) {
+            return dest;
+        }
+        int dot = cleanName.lastIndexOf('.');
+        String base = dot > 0 ? cleanName.substring(0, dot) : cleanName;
+        String ext = dot > 0 ? cleanName.substring(dot) : "";
+        int n = 2;
+        while (dest.exists() && n <= 99) {
+            dest = new File(dir, base + " (" + n + ")" + ext);
+            n++;
+        }
         if (dest.exists()) {
-            int dot = cleanName.lastIndexOf('.');
-            String base = dot > 0 ? cleanName.substring(0, dot) : cleanName;
-            String ext = dot > 0 ? cleanName.substring(dot) : "";
-            dest = new File(dir, base + "-" + (System.currentTimeMillis() % 10000) + ext);
+            dest = new File(dir, base + "-" + (System.currentTimeMillis() % 100000) + ext);
         }
         return dest;
     }

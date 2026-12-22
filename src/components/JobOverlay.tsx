@@ -2316,9 +2316,11 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
             : naText;
 
   const showDistinctSubStageBar =
-    isPostTransferStage ||
-    telemetry.subPct !== null ||
-    (segTotalReal !== null && segTotalReal !== undefined && segTotalReal > 0);
+    activeStageKind === 'finalize'
+      ? telemetry.subPct !== null
+      : isPostTransferStage ||
+        telemetry.subPct !== null ||
+        (segTotalReal !== null && segTotalReal !== undefined && segTotalReal > 0);
 
   return (
     <div
@@ -2340,7 +2342,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
         <div className="flex items-center justify-between gap-2.5">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <div
-              className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border ${activeStageVisual.softClass}`}
+              className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border transition-colors duration-300 ${activeStageVisual.softClass}`}
             >
               <svg className="h-10 w-10" viewBox="0 0 44 44" aria-hidden="true">
                 <circle
@@ -2395,8 +2397,8 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
 
             <div className="min-w-0 flex-1 text-left">
               <div className="inline-flex min-w-0 items-center gap-1.5">
-                <ActiveStageIcon className={`h-3.5 w-3.5 shrink-0 ${activeStageVisual.textClass}`} />
-                <p className={`break-normal text-[11px] font-extrabold uppercase leading-tight tracking-wide ${activeStageVisual.textClass}`}>
+                <ActiveStageIcon className={`h-3.5 w-3.5 shrink-0 transition-colors duration-300 ${activeStageVisual.textClass}`} />
+                <p className={`break-normal text-[11px] font-extrabold uppercase leading-tight tracking-wide transition-colors duration-300 ${activeStageVisual.textClass}`}>
                   {activeStageVisual.label}
                 </p>
               </div>
@@ -2591,7 +2593,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                     <div key={st.id} className="flex min-w-0 flex-col items-center text-center">
                       <span className="relative flex h-[32px] w-[32px] items-center justify-center rounded-full bg-[var(--surface)] ring-[3px] ring-[var(--inset)]">
                         <span
-                          className={`flex h-full w-full items-center justify-center rounded-full border-2 transition-all ${
+                          className={`flex h-full w-full items-center justify-center rounded-full border-2 transition-all duration-300 ${
                             active
                               ? `${activeStageVisual.softClass} ${activeStageVisual.nodeHalo} scale-105`
                               : done
@@ -2611,7 +2613,7 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                         </span>
                       </span>
                       <span
-                        className={`mt-1.5 max-w-full break-normal text-[9.5px] font-bold leading-tight sm:text-[10px] ${
+                        className={`mt-1.5 max-w-full break-normal text-[9.5px] font-bold leading-tight transition-colors duration-300 sm:text-[10px] ${
                           active
                             ? activeStageVisual.textClass
                             : done
@@ -2621,15 +2623,25 @@ export const JobOverlay: React.FC<JobOverlayProps> = ({
                       >
                         {st.label}
                       </span>
-                      <span className="font-mono-num mt-0.5 text-[9.5px] font-bold leading-none text-[var(--muted)]">
+                      <span
+                        className={`font-mono-num mt-0.5 text-[9.5px] font-bold leading-none transition-colors duration-300 ${
+                          active && activeStageKind === 'finalize'
+                            ? activeStageVisual.textClass
+                            : 'text-[var(--muted)]'
+                        }`}
+                      >
                         {done
                           ? doneDur !== undefined
                             ? formatDurationShort(doneDur, lang)
                             : '%100'
                           : active
-                            ? stagePct === null
-                              ? '—'
-                              : `%${stagePct}`
+                            ? activeStageKind === 'finalize'
+                              ? lang === 'tr'
+                                ? 'Kaydediliyor…'
+                                : 'Saving…'
+                              : stagePct === null
+                                ? '—'
+                                : `%${stagePct}`
                             : '—'}
                       </span>
                     </div>
