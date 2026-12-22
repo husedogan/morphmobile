@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ChevronDown,
   ChevronUp,
   Copy,
   Download,
@@ -21,6 +22,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Star,
   Terminal,
@@ -73,6 +75,113 @@ function sortBrowserStreams(list: SniffedMediaItem[]): SniffedMediaItem[] {
     if (rDiff !== 0) return rDiff;
     return (b.sizeBytes || 0) - (a.sizeBytes || 0);
   });
+}
+
+// [D-10] Persisted allowlist & ephemeral cookie toggle keys + built-in tracker patterns
+const SNIFFER_ALLOWLIST_KEY = 'morph_sniffer_allowlist_v1';
+const SNIFFER_EPHEMERAL_KEY = 'morph_sniffer_ephemeral_v1';
+const TRACKER_HOST_PATTERNS: readonly string[] = [
+  'doubleclick.net',
+  'googlesyndication.com',
+  'google-analytics.com',
+  'googletagmanager.com',
+  'adservice.google.',
+  'taboola.com',
+  'outbrain.com',
+  'criteo.com',
+  'scorecardresearch.com',
+  'hotjar.com',
+  'mixpanel.com',
+  'pixel.facebook.com',
+  'ads.twitter.com',
+  'adnxs.com',
+  'pubmatic.com',
+  'rubiconproject.com',
+];
+
+function loadSnifferAllowlist(): string[] {
+  try {
+    const raw = localStorage.getItem(SNIFFER_ALLOWLIST_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((x) => String(x || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0])
+      .filter(Boolean)
+      .slice(0, 64);
+  } catch {
+    return [];
+  }
+}
+
+function loadSnifferEphemeral(): boolean {
+  try {
+    return localStorage.getItem(SNIFFER_EPHEMERAL_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function isBlockedTrackerUrl(rawUrl: string, allowlist: string[]): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    if (allowlist.some((d) => host === d || host.endsWith(`.${d}`))) {
+      return false;
+    }
+    return TRACKER_HOST_PATTERNS.some((pat) => host === pat || host.endsWith(`.${pat}`) || host.includes(pat));
+  } catch {
+    return false;
+  }
+}
+
+// [D-04] Sanitize sensitive URL query params & build redacted cURL command
+function redactSensitiveQueryParams(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const sensitive = /^(token|access_token|auth|authorization|sig|signature|cookie|key|api_key)$/i;
+    let changed = false;
+    for (const [k] of u.searchParams.entries()) {
+      if (sensitive.test(k)) {
+        u.searchParams.set(k, 'REDACTED');
+        changed = true;
+      }
+    }
+    return changed ? u.toString() : rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function escapeShellSingleQuote(val: string): string {
+  return val.replace(/'/g, `'\\''`);
+}
+
+function buildSanitizedCurl(item: SniffedMediaItem, overrideReferer?: string): string {
+  const safeUrl = redactSensitiveQueryParams(item.url);
+  const parts: string[] = [`curl '${escapeShellSingleQuote(safeUrl)}'`];
+  const ref = (overrideReferer ?? item.referer ?? '').trim();
+  if (ref) parts.push(`-H 'Referer: ${escapeShellSingleQuote(ref)}'`);
+  if (item.origin) parts.push(`-H 'Origin: ${escapeShellSingleQuote(item.origin)}'`);
+  if (item.userAgent) parts.push(`-H 'User-Agent: ${escapeShellSingleQuote(item.userAgent)}'`);
+  if (item.mimeType) parts.push(`-H 'Accept: ${escapeShellSingleQuote(item.mimeType)}'`);
+  if (item.cookie) parts.push(`-H 'Cookie: <REDACTED>'`);
+  return parts.join(' \\\n  ');
+}
+
+function clearAccessibleSessionCookies(): void {
+  try {
+    if (typeof document === 'undefined' || !document.cookie) return;
+    const cookies = document.cookie.split(';');
+    for (const c of cookies) {
+      const eq = c.indexOf('=');
+      const name = (eq > -1 ? c.slice(0, eq) : c).trim();
+      if (name) {
+        document.cookie = `${name}=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/`;
+      }
+    }
+  } catch {
+    // ignore cookie clearing errors
+  }
 }
 
 // [Roadmap 4] Quick Bookmarks presets & storage for WebView/Browser Sniffer
@@ -167,6 +276,50 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
   const [curlPanelOpen, setCurlPanelOpen] = useState(false);
   const [curlInput, setCurlInput] = useState('');
   const [curlError, setCurlError] = useState('');
+
+  // [D-04] Per-stream HTTP Inspector / sanitized cURL export state
+  const [expandedInspectorUrl, setExpandedInspectorUrl] = useState<string | null>(null);
+  const [refererDrafts, setRefererDrafts] = useState<Record<string, string>>({});
+  const [copiedCurlUrl, setCopiedCurlUrl] = useState<string | null>(null);
+
+  // [D-10] Ad/Tracker allowlist, blocked counter & ephemeral cookie mode
+  const [shieldPanelOpen, setShieldPanelOpen] = useState(false);
+  const [allowlist, setAllowlist] = useState<string[]>(() => loadSnifferAllowlist());
+  const [allowlistDraft, setAllowlistDraft] = useState('');
+  const [blockedCount, setBlockedCount] = useState(0);
+  const [ephemeralMode, setEphemeralMode] = useState<boolean>(() => loadSnifferEphemeral());
+
+  const saveAllowlist = (next: string[]) => {
+    const cleaned = Array.from(new Set(next.map((d) => d.trim().toLowerCase()).filter(Boolean))).slice(0, 64);
+    setAllowlist(cleaned);
+    try {
+      localStorage.setItem(SNIFFER_ALLOWLIST_KEY, JSON.stringify(cleaned));
+    } catch {
+      // ignore
+    }
+  };
+
+  const toggleEphemeralMode = () => {
+    setEphemeralMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SNIFFER_EPHEMERAL_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const handleCloseWithPrivacy = useCallback(() => {
+    if (ephemeralMode) {
+      clearAccessibleSessionCookies();
+      seenUrlsRef.current.clear();
+      setStreams([]);
+      setBlockedCount(0);
+    }
+    onClose();
+  }, [ephemeralMode, onClose]);
   // [Roadmap 4] Quick Bookmarks state
   const [customBookmarks, setCustomBookmarks] = useState<SnifferBookmark[]>(() => loadCustomSnifferBookmarks());
   const allBookmarks = useMemo<SnifferBookmark[]>(() => {
@@ -262,6 +415,10 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
     (incoming: SniffedMediaItem) => {
       const cleanUrl = incoming.url?.trim();
       if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return;
+      if (isBlockedTrackerUrl(cleanUrl, allowlist)) {
+        setBlockedCount((c) => c + 1);
+        return;
+      }
       if (seenUrlsRef.current.has(cleanUrl)) return;
       seenUrlsRef.current.add(cleanUrl);
       const effectivePageTitle =
@@ -279,7 +436,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
       setStreams((prev) => sortBrowserStreams([normalized, ...prev]));
       void probeOne(normalized);
     },
-    [activeUrl, customReferer, customUserAgent, probeOne]
+    [activeUrl, allowlist, customReferer, customUserAgent, probeOne]
   );
 
   const navigateTo = useCallback((raw: string) => {
@@ -442,13 +599,14 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (sheetOpen) setSheetOpen(false);
+        else if (shieldPanelOpen) setShieldPanelOpen(false);
         else if (curlPanelOpen) setCurlPanelOpen(false);
-        else onClose();
+        else handleCloseWithPrivacy();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sheetOpen, curlPanelOpen, onClose]);
+  }, [sheetOpen, shieldPanelOpen, curlPanelOpen, handleCloseWithPrivacy]);
 
   const handleBack = () => {
     if (sheetOpen) {
@@ -653,7 +811,7 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
             type="button"
             onClick={() => {
               if (streams.length > 0) onExportAll(streams);
-              onClose();
+              handleCloseWithPrivacy();
             }}
             aria-label={isTr ? 'Kapat' : 'Close'}
             className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--inset)]/90 text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] active:scale-95"
@@ -768,6 +926,96 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
           </div>
         )}
       </div>
+
+      {/* [D-10] Compact Ad/Tracker Allowlist & Ephemeral Cookie Privacy Drawer */}
+      {shieldPanelOpen && (
+        <div className="border-b border-[var(--line)] bg-[var(--surface)] p-3.5 shadow-xl">
+          <div className="mx-auto max-w-2xl space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                <p className="text-xs font-extrabold text-[var(--ink)]">
+                  {isTr ? 'Kalkan, İzin Listesi & Oturum Gizliliği' : 'Shield, Allowlist & Session Privacy'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShieldPanelOpen(false)}
+                aria-label={isTr ? 'Kapat' : 'Close'}
+                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="text"
+                value={allowlistDraft}
+                onChange={(e) => setAllowlistDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && allowlistDraft.trim()) {
+                    e.preventDefault();
+                    const domain = allowlistDraft
+                      .trim()
+                      .toLowerCase()
+                      .replace(/^https?:\/\//, '')
+                      .split('/')[0];
+                    if (domain) saveAllowlist([...allowlist, domain]);
+                    setAllowlistDraft('');
+                  }
+                }}
+                placeholder={isTr ? 'İzin verilen alan adı (örn. example.com)' : 'Allowed domain (e.g. example.com)'}
+                className="min-h-[38px] min-w-[180px] flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={!allowlistDraft.trim()}
+                onClick={() => {
+                  const domain = allowlistDraft
+                    .trim()
+                    .toLowerCase()
+                    .replace(/^https?:\/\//, '')
+                    .split('/')[0];
+                  if (domain) saveAllowlist([...allowlist, domain]);
+                  setAllowlistDraft('');
+                }}
+                className="morph-accent-btn min-h-[38px] rounded-xl px-3 text-xs font-bold disabled:opacity-40"
+              >
+                {isTr ? 'Ekle' : 'Add'}
+              </button>
+            </div>
+
+            {allowlist.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {allowlist.map((dom) => (
+                  <button
+                    key={dom}
+                    type="button"
+                    onClick={() => saveAllowlist(allowlist.filter((x) => x !== dom))}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 py-1 text-[10.5px] font-semibold text-[var(--ink)] hover:border-rose-500/50"
+                  >
+                    <span>{dom}</span>
+                    <X className="h-3 w-3 text-[var(--muted)]" />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs">
+              <span className="font-semibold text-[var(--ink)]">
+                {isTr ? 'Oturum Çerezlerini Kapatınca Temizle' : 'Clear Session Cookies on Close'}
+              </span>
+              <input
+                type="checkbox"
+                checked={ephemeralMode}
+                onChange={toggleEphemeralMode}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+            </label>
+          </div>
+        </div>
+      )}
 
       {/* Optional cURL / M3U8 / Direct Stream Import Drawer */}
       {curlPanelOpen && (
@@ -1309,6 +1557,102 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                             <span>{copiedUrl === item.url ? (isTr ? 'Kopyalandı' : 'Copied') : isTr ? 'Kopyala' : 'Copy'}</span>
                           </button>
                         </div>
+
+                        {/* [D-04] Collapsible Stream HTTP Inspector & Sanitized cURL Export */}
+                        <div className="mt-2 border-t border-[var(--line)]/60 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextOpen = expandedInspectorUrl === item.url ? null : item.url;
+                              setExpandedInspectorUrl(nextOpen);
+                              if (nextOpen && refererDrafts[item.url] === undefined) {
+                                setRefererDrafts((prev) => ({...prev, [item.url]: item.referer || ''}));
+                              }
+                            }}
+                            className="flex w-full items-center justify-between rounded-xl px-1.5 py-1 text-[11px] font-bold text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Terminal className="h-3 w-3 text-[var(--accent-text)]" />
+                              <span>{isTr ? 'Başlıklar / cURL' : 'Headers / cURL'}</span>
+                            </span>
+                            {expandedInspectorUrl === item.url ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+
+                          {expandedInspectorUrl === item.url && (
+                            <div className="mt-2 space-y-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5 text-[10.5px]">
+                              <div className="grid grid-cols-[64px_1fr] gap-x-2 gap-y-1">
+                                <span className="font-bold text-[var(--muted)]">MIME</span>
+                                <span className="font-mono truncate text-[var(--ink)]">{item.mimeType || '—'}</span>
+                                <span className="font-bold text-[var(--muted)]">Origin</span>
+                                <span className="font-mono truncate text-[var(--ink)]">{item.origin || '—'}</span>
+                                <span className="font-bold text-[var(--muted)]">Cookie</span>
+                                <span className="font-mono truncate text-[var(--ink)]">
+                                  {item.cookie ? '<REDACTED>' : '—'}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={refererDrafts[item.url] ?? item.referer ?? ''}
+                                  onChange={(e) =>
+                                    setRefererDrafts((prev) => ({...prev, [item.url]: e.target.value}))
+                                  }
+                                  placeholder="Referer URL..."
+                                  className="min-h-[34px] min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 font-mono text-[10.5px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextRef = (refererDrafts[item.url] ?? '').trim() || undefined;
+                                    const updated = {...item, referer: nextRef};
+                                    setStreams((prev) =>
+                                      prev.map((s) => (s.url === item.url ? updated : s))
+                                    );
+                                    void probeOne({...updated, sizeBytes: undefined, variants: undefined});
+                                  }}
+                                  className="flex h-[34px] shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[10.5px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                                >
+                                  <RefreshCw className="h-3 w-3 text-[var(--accent-text)]" />
+                                  <span>{isTr ? 'Dene' : 'Retry'}</span>
+                                </button>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const cmd = buildSanitizedCurl(item, refererDrafts[item.url]);
+                                  void navigator.clipboard?.writeText(cmd);
+                                  setCopiedCurlUrl(item.url);
+                                  window.setTimeout(
+                                    () => setCopiedCurlUrl((c) => (c === item.url ? null : c)),
+                                    1600
+                                  );
+                                }}
+                                className="flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--accent)]/45 bg-[var(--accent-soft)] px-2.5 text-[11px] font-bold text-[var(--accent-text)] hover:border-[var(--accent)]"
+                              >
+                                {copiedCurlUrl === item.url ? (
+                                  <Check className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                                <span>
+                                  {copiedCurlUrl === item.url
+                                    ? isTr
+                                      ? 'Maskeli cURL Kopyalandı'
+                                      : 'Sanitized cURL Copied'
+                                    : isTr
+                                      ? 'Maskeli cURL Kopyala'
+                                      : 'Copy Sanitized cURL'}
+                                </span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     );
                   })
@@ -1345,15 +1689,34 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 text-[11px] font-bold text-[var(--muted)]">
-            {uaMode === 'desktop' ? (
-              <Monitor className="h-3.5 w-3.5" />
-            ) : (
-              <Smartphone className="h-3.5 w-3.5" />
-            )}
-            <span className="whitespace-nowrap break-normal">
-              {uaMode === 'desktop' ? 'PC' : isTr ? 'Mobil' : 'Mobile'}
-            </span>
+          <div className="flex shrink-0 items-center gap-2 text-[11px] font-bold text-[var(--muted)]">
+            <button
+              type="button"
+              onClick={() => setShieldPanelOpen((v) => !v)}
+              aria-pressed={shieldPanelOpen}
+              className={`font-mono-num inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-bold transition-colors ${
+                shieldPanelOpen || ephemeralMode || blockedCount > 0
+                  ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                  : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
+              }`}
+              title={isTr ? 'İzin listesi & oturum gizliliği' : 'Allowlist & session privacy'}
+            >
+              <ShieldCheck className="h-3 w-3 shrink-0" />
+              <span>
+                {isTr ? `${blockedCount} engellendi` : `${blockedCount} blocked`}
+                {ephemeralMode ? (isTr ? ' · Geçici' : ' · Ephemeral') : ''}
+              </span>
+            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {uaMode === 'desktop' ? (
+                <Monitor className="h-3.5 w-3.5" />
+              ) : (
+                <Smartphone className="h-3.5 w-3.5" />
+              )}
+              <span className="whitespace-nowrap break-normal">
+                {uaMode === 'desktop' ? 'PC' : isTr ? 'Mobil' : 'Mobile'}
+              </span>
+            </div>
           </div>
         </div>
       )}

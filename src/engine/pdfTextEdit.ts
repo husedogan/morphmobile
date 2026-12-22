@@ -362,6 +362,27 @@ export function sampleCanvasBoxColors(
 }
 
 /**
+ * Pure helper that filters OCR text lines to exclude running headers, footers,
+ * and page numbers outside `[topPct%, 100 - bottomPct%]` of the page height.
+ */
+export function filterOcrLinesByMargins<
+  T extends {bbox?: {x0: number; y0: number; x1: number; y1: number}},
+>(lines: T[], topPct: number, bottomPct: number, pageHeight: number): T[] {
+  if (!pageHeight || pageHeight <= 0) return lines;
+  const clampedTop = Math.max(0, Math.min(45, Number.isFinite(topPct) ? topPct : 0));
+  const clampedBottom = Math.max(0, Math.min(45, Number.isFinite(bottomPct) ? bottomPct : 0));
+  if (clampedTop === 0 && clampedBottom === 0) return lines;
+  const minY = (clampedTop / 100) * pageHeight;
+  const maxY = ((100 - clampedBottom) / 100) * pageHeight;
+  return lines.filter((line) => {
+    const bb = line.bbox;
+    if (!bb) return true;
+    const midY = (bb.y0 + bb.y1) / 2;
+    return midY >= minY && midY <= maxY;
+  });
+}
+
+/**
  * Optional scanned-PDF fallback: lazy-loads tesseract.js to turn image-only PDF pages into clickable text blocks.
  */
 export async function extractOcrEditableBlocks(
@@ -369,14 +390,18 @@ export async function extractOcrEditableBlocks(
   pageWidth: number,
   pageHeight: number,
   pageNumber: number,
-  lang = 'tur+eng'
+  lang = 'tur+eng',
+  marginExclude?: {topPct: number; bottomPct: number}
 ): Promise<PdfTextBlock[]> {
   const Tesseract = await import('tesseract.js');
   const dataUrl = canvas.toDataURL('image/png');
   const res = await Tesseract.recognize(dataUrl, lang);
-  const lines = (res?.data as {lines?: Array<{text?: string; bbox?: {x0: number; y0: number; x1: number; y1: number}}>})?.lines || [];
+  const rawLines = (res?.data as {lines?: Array<{text?: string; bbox?: {x0: number; y0: number; x1: number; y1: number}}>})?.lines || [];
   const cw = Math.max(1, canvas.width);
   const ch = Math.max(1, canvas.height);
+  const lines = marginExclude
+    ? filterOcrLinesByMargins(rawLines, marginExclude.topPct, marginExclude.bottomPct, ch)
+    : rawLines;
 
   const blocks: PdfTextBlock[] = [];
   for (let i = 0; i < lines.length; i++) {

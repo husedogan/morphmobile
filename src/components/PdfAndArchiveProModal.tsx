@@ -63,7 +63,7 @@ import {
   loadPipelines,
   savePipelines,
 } from '../engine/workspaceProStore';
-import type {PdfFormFieldEntry, PdfSpaceAuditResult} from '../engine/pdfProExtras';
+import type {PdfClassificationResult, PdfFormFieldEntry, PdfSpaceAuditResult} from '../engine/pdfProExtras';
 
 const loadPdfProExtras = () => import('../engine/pdfProExtras');
 const loadFontkit = () => import('@pdf-lib/fontkit').then((m) => m.default);
@@ -899,6 +899,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   const [subjectNote, setSubjectNote] = useState('');
   const [drawBoxKind, setDrawBoxKind] = useState<'redact' | 'highlight'>('redact');
   const [pdfAudit, setPdfAudit] = useState<PdfSpaceAuditResult | null>(null);
+  const [pdfClass, setPdfClass] = useState<PdfClassificationResult | null>(null);
   const [pdfFormFields, setPdfFormFields] = useState<PdfFormFieldEntry[]>([]);
   const [pdfFormValues, setPdfFormValues] = useState<Record<string, string | boolean>>({});
   const [flattenForm, setFlattenForm] = useState(true);
@@ -956,6 +957,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   useEffect(() => {
     if (!pdfFile) {
       setPdfAudit(null);
+      setPdfClass(null);
       setPdfFormFields([]);
       setPdfFormValues({});
       return;
@@ -963,13 +965,15 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     let cancelled = false;
     void (async () => {
       try {
-        const {auditPdfSpace, readPdfFormFields} = await loadPdfProExtras();
-        const [auditRes, fieldsRes] = await Promise.all([
+        const {auditPdfSpace, classifyPdfContent, readPdfFormFields} = await loadPdfProExtras();
+        const [auditRes, fieldsRes, classRes] = await Promise.all([
           auditPdfSpace(pdfFile),
           readPdfFormFields(pdfFile),
+          classifyPdfContent(pdfFile).catch(() => null),
         ]);
         if (cancelled) return;
         setPdfAudit(auditRes);
+        setPdfClass(classRes);
         setPdfFormFields(fieldsRes);
         const initVals: Record<string, string | boolean> = {};
         for (const f of fieldsRes) initVals[f.name] = f.value;
@@ -1142,7 +1146,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   const [zipObj, setZipObj] = useState<JSZip | null>(null);
   const [zipEntries, setZipEntries] = useState<ZipEntryRow[]>([]);
   const [zipSearch, setZipSearch] = useState('');
-  const [archiveFormat, setArchiveFormat] = useState<'zip' | 'rar' | '7z'>('zip');
+  const [archiveFormat, setArchiveFormat] = useState<'zip' | 'rar' | '7z' | 'tar' | 'tgz' | 'gz'>('zip');
   const [archivePassword, setArchivePassword] = useState('');
   const [archiveReloadNonce, setArchiveReloadNonce] = useState(0);
   const [archiveNeedsPassword, setArchiveNeedsPassword] = useState(false);
@@ -1413,8 +1417,66 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         const ab = await zipFile.arrayBuffer();
         if (cancelled) return;
         const u8 = new Uint8Array(ab);
-        const {detectArchiveFormat, extractRarArchive, extractSevenZipArchive} = await import('../engine/archiveExtras');
+        const {
+          detectArchiveFormat,
+          extractRarArchive,
+          extractSevenZipArchive,
+          extractTarEntries,
+          gunzipBytes,
+        } = await import('../engine/archiveExtras');
         const fmt = detectArchiveFormat(zipFile.name, u8);
+
+        if (fmt === 'tar' || fmt === 'tgz' || fmt === 'gz') {
+          setArchiveFormat(fmt);
+          const memZip = new JSZip();
+          const rows: ZipEntryRow[] = [];
+          let skippedUnsafeCount = 0;
+          let truncatedByLimit = false;
+          if (fmt === 'gz') {
+            const decompressed = await gunzipBytes(u8);
+            if (cancelled) return;
+            const innerName = zipFile.name.replace(/\.gz$/i, '') || 'file.bin';
+            memZip.file(innerName, decompressed);
+            rows.push({
+              path: innerName,
+              dir: false,
+              size: decompressed.byteLength,
+              selected: false,
+            });
+          } else {
+            const tarBytes = fmt === 'tgz' ? await gunzipBytes(u8) : u8;
+            if (cancelled) return;
+            const extracted = extractTarEntries(tarBytes);
+            skippedUnsafeCount = extracted.skippedUnsafeCount;
+            truncatedByLimit = extracted.truncatedByLimit;
+            for (const entry of extracted.entries) {
+              memZip.file(entry.path, entry.bytes);
+              rows.push({
+                path: entry.path,
+                dir: false,
+                size: entry.size,
+                selected: false,
+              });
+            }
+          }
+          setZipObj(memZip);
+          setZipEntries(rows);
+          if (skippedUnsafeCount > 0) {
+            onShowToast?.(
+              isTr
+                ? `${skippedUnsafeCount} güvensiz dosya yolu güvenlik nedeniyle atlandı.`
+                : `Skipped ${skippedUnsafeCount} unsafe archive path(s) for security.`
+            );
+          }
+          if (truncatedByLimit) {
+            onShowToast?.(
+              isTr
+                ? 'Arşiv güvenlik sınırına ulaştığı için kısmi listelendi.'
+                : 'Archive listing truncated at safety limit.'
+            );
+          }
+          return;
+        }
 
         if (fmt === 'rar' || fmt === '7z') {
           setArchiveFormat(fmt);
@@ -2844,7 +2906,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
         <input
           ref={zipInputRef}
           type="file"
-          accept=".zip,.rar,.7z,application/zip,application/x-rar-compressed,application/x-7z-compressed"
+          accept=".zip,.rar,.7z,.tar,.tgz,.gz,application/zip,application/x-rar-compressed,application/x-7z-compressed,application/x-tar,application/gzip"
           className="hidden"
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -2928,6 +2990,42 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
           {/* ==================== TAB 1: VISUAL PDF PAGE ORGANIZER ==================== */}
           {tab === 'pdf_organize' && (
             <div className="space-y-3">
+              {pdfFile && pdfClass && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-[11px]">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-extrabold ${
+                      pdfClass.kind === 'text'
+                        ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200'
+                        : pdfClass.kind === 'scanned'
+                          ? 'border-amber-500/45 bg-amber-500/15 text-amber-900 dark:text-amber-200'
+                          : 'border-sky-500/40 bg-sky-500/12 text-sky-900 dark:text-sky-200'
+                    }`}
+                  >
+                    {pdfClass.kind === 'text'
+                      ? isTr
+                        ? 'Metin PDF'
+                        : 'Text PDF'
+                      : pdfClass.kind === 'scanned'
+                        ? isTr
+                          ? 'Taranmış PDF · OCR önerilir'
+                          : 'Scanned PDF · OCR recommended'
+                        : isTr
+                          ? 'Hibrit PDF'
+                          : 'Hybrid PDF'}
+                  </span>
+                  <span className="text-[var(--muted)]">
+                    {isTr
+                      ? `${pdfClass.totalPages} sayfa · ort. ${pdfClass.avgCharsPerPage} karakter/sayfa`
+                      : `${pdfClass.totalPages} page(s) · avg ${pdfClass.avgCharsPerPage} chars/page`}
+                    {pdfClass.kind === 'hybrid'
+                      ? isTr
+                        ? ` · ${pdfClass.textPages} metin / ${pdfClass.scannedPages} taranmış`
+                        : ` · ${pdfClass.textPages} text / ${pdfClass.scannedPages} scanned`
+                      : ''}
+                  </span>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
@@ -3412,6 +3510,42 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
           {/* ==================== TAB 2: VISUAL PDF REDACT, SIGNATURE & WATERMARK ==================== */}
           {tab === 'pdf_sign' && (
             <div className="space-y-4">
+              {pdfFile && pdfClass && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-[11px]">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-extrabold ${
+                      pdfClass.kind === 'text'
+                        ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200'
+                        : pdfClass.kind === 'scanned'
+                          ? 'border-amber-500/45 bg-amber-500/15 text-amber-900 dark:text-amber-200'
+                          : 'border-sky-500/40 bg-sky-500/12 text-sky-900 dark:text-sky-200'
+                    }`}
+                  >
+                    {pdfClass.kind === 'text'
+                      ? isTr
+                        ? 'Metin PDF'
+                        : 'Text PDF'
+                      : pdfClass.kind === 'scanned'
+                        ? isTr
+                          ? 'Taranmış PDF · OCR önerilir'
+                          : 'Scanned PDF · OCR recommended'
+                        : isTr
+                          ? 'Hibrit PDF'
+                          : 'Hybrid PDF'}
+                  </span>
+                  <span className="text-[var(--muted)]">
+                    {isTr
+                      ? `${pdfClass.totalPages} sayfa · ort. ${pdfClass.avgCharsPerPage} karakter/sayfa`
+                      : `${pdfClass.totalPages} page(s) · avg ${pdfClass.avgCharsPerPage} chars/page`}
+                    {pdfClass.kind === 'hybrid'
+                      ? isTr
+                        ? ` · ${pdfClass.textPages} metin / ${pdfClass.scannedPages} taranmış`
+                        : ` · ${pdfClass.textPages} text / ${pdfClass.scannedPages} scanned`
+                      : ''}
+                  </span>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
@@ -4896,7 +5030,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                 >
                   <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                   <span className="truncate">
-                    {zipFile ? zipFile.name : isTr ? 'ZIP / RAR / 7z Aç' : 'Open ZIP / RAR / 7z'}
+                    {zipFile ? zipFile.name : isTr ? 'ZIP / RAR / 7z / TAR / GZ Aç' : 'Open ZIP / RAR / 7z / TAR / GZ'}
                   </span>
                   {zipFile && (
                     <span className="ml-1 rounded-md border border-[var(--line)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--accent-text)]">
@@ -4978,8 +5112,8 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                   </p>
                   <p className="mt-1 max-w-[280px] text-[11px] leading-relaxed text-[var(--muted)]">
                     {isTr
-                      ? 'ZIP, RAR veya 7z dosyası açarak içeriği inceleyebilir ya da yukarıdan dosya ekleyip yeni ZIP/7z oluşturabilirsin.'
-                      : 'Open a ZIP, RAR, or 7z file to inspect its contents, or add files above to build a new ZIP/7z archive.'}
+                      ? 'ZIP, RAR, 7z, TAR, TAR.GZ veya GZ dosyası açarak içeriği inceleyebilir ya da yukarıdan dosya ekleyip yeni ZIP/7z oluşturabilirsin.'
+                      : 'Open a ZIP, RAR, 7z, TAR, TAR.GZ, or GZ file to inspect its contents, or add files above to build a new ZIP/7z archive.'}
                   </p>
                 </div>
               )}
@@ -5307,6 +5441,42 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
           {/* ==================== TAB 5: PDF PASSWORD ENCRYPT / UNLOCK ==================== */}
           {tab === 'pdf_security' && (
             <div className="space-y-4">
+              {pdfFile && pdfClass && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-1.5 text-[11px]">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-extrabold ${
+                      pdfClass.kind === 'text'
+                        ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200'
+                        : pdfClass.kind === 'scanned'
+                          ? 'border-amber-500/45 bg-amber-500/15 text-amber-900 dark:text-amber-200'
+                          : 'border-sky-500/40 bg-sky-500/12 text-sky-900 dark:text-sky-200'
+                    }`}
+                  >
+                    {pdfClass.kind === 'text'
+                      ? isTr
+                        ? 'Metin PDF'
+                        : 'Text PDF'
+                      : pdfClass.kind === 'scanned'
+                        ? isTr
+                          ? 'Taranmış PDF · OCR önerilir'
+                          : 'Scanned PDF · OCR recommended'
+                        : isTr
+                          ? 'Hibrit PDF'
+                          : 'Hybrid PDF'}
+                  </span>
+                  <span className="text-[var(--muted)]">
+                    {isTr
+                      ? `${pdfClass.totalPages} sayfa · ort. ${pdfClass.avgCharsPerPage} karakter/sayfa`
+                      : `${pdfClass.totalPages} page(s) · avg ${pdfClass.avgCharsPerPage} chars/page`}
+                    {pdfClass.kind === 'hybrid'
+                      ? isTr
+                        ? ` · ${pdfClass.textPages} metin / ${pdfClass.scannedPages} taranmış`
+                        : ` · ${pdfClass.textPages} text / ${pdfClass.scannedPages} scanned`
+                      : ''}
+                  </span>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"

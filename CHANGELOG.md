@@ -1,5 +1,21 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.13] - Pre-release
+
+### Added (Grup A — Filtered Master Plan, 12 Upgrades)
+- **D-08 Library Full-Text, Tag & Folder Search (`globalSearch.ts`, `GlobalSearchOverlay.tsx`, `LibraryScreen.tsx`):** Turkish-normalized search now indexes tags, folder names, tool names, and notes/summaries with match-via badges.
+- **U-02 Suspicious Link, QR & File Security Shield (`fileInspector.ts`, `QrStudioModal.tsx`, `FileActionsModal.tsx`):** Flags Punycode (`xn--`), homograph/dangerous URI schemes (`javascript:`, `intent://`, etc.), double extensions (`.pdf.exe`), and MIME mismatches.
+- **V-01 Artistic/Parametric QR & Printable Wi-Fi Guest Card (`qrStylizer.ts`, `QrStudioModal.tsx`):** Square/Rounded/Dots module styles, circular eyes, gradient colors, and 1-tap printable Wi-Fi guest card PNG export.
+- **D-04 Stream HTTP Inspector & Sanitized cURL Export (`WebIdmBrowserModal.tsx`):** Collapsible Headers/cURL panel per stream with secret redaction, editable Referer re-probe, and 1-tap copy.
+- **D-10 Sniffer Allowlist, Blocked Counter & Ephemeral Cookies (`WebIdmBrowserModal.tsx`):** Persisted domain allowlist, live blocked tracker count, and optional session cookie wipe on close.
+- **P-03 Smart PDF Classifier (`pdfProExtras.ts`, `PdfAndArchiveProModal.tsx`):** Classifies PDFs as Text, Scanned (OCR recommended), or Hybrid.
+- **P-10 OCR Margin Exclusion Zones & Multi-Page Progress (`pdfTextEdit.ts`, `PdfDirectEditModal.tsx`):** Exclude running headers/footers (`Off / 8% / 12%`) with live `Page X / Y` batch OCR progress.
+- **P-11 Pure-JS `.tar` / `.tar.gz` / `.tgz` / `.gz` Archives (`archiveExtras.ts`, `PdfAndArchiveProModal.tsx`):** Zero-dependency USTAR parser + Web `CompressionStream`/`DecompressionStream` with zip-slip guard.
+- **U-03 Deep Metadata Inspector & Lossless JPEG Stripper (`exifReader.ts`, `LibrarySmartDrawer.tsx`):** Detects EXIF/GPS/XMP/IPTC/C2PA/AI prompts and strips JPEG APP/COM markers losslessly without re-encoding pixels.
+- **V-03 Dual-Subtitle Merger (SRT/ASS) & Timing/CPS Audit (`subtitleToolkit.ts`, `MediaConvertersDrawer.tsx`):** Merges two SRT/VTT files into dual-line SRT or styled ASS, repairs overlaps, and flags >20 CPS cues.
+- **V-04 Phone/Browser Mockup & EXIF Camera Strip Frame (`imaging.ts`, `ToolFlow.tsx`):** Added Phone, Browser, and EXIF Strip frame styles alongside Classic in `FRAME`.
+- **V-06 OCR Adaptive Pre-Processing (`imaging.ts`, `processor.ts`, `ToolFlow.tsx`):** Added optional Otsu binarization toggle (`ocrPreprocess`) for shadowed/low-contrast document photos.
+
 ## [1.4.9-beta.12] - Pre-release
 
 ### Added (GitHub 50-Page Benchmark — Top 10 Quick Wins)

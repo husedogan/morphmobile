@@ -30,7 +30,13 @@ import {StructuredDataFormat, convertStructuredData} from '../engine/dataConvert
 import {checkExportMemoryRisk} from '../engine/deviceGuard';
 import {runLocalFfmpegTool} from '../engine/ffmpegOps';
 import {saveOrDownloadBlob} from '../engine/nativeBridge';
-import {SubtitleFormat, convertSubtitles, detectSubtitleFormat} from '../engine/subtitleToolkit';
+import {
+  SubtitleFormat,
+  SubtitleTimingAudit,
+  convertSubtitles,
+  detectSubtitleFormat,
+  mergeDualSubtitles,
+} from '../engine/subtitleToolkit';
 import {
   buildAvSyncShiftArgs,
   buildLosslessTrimArgs,
@@ -68,6 +74,17 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
   const [subShiftMs, setSubShiftMs] = useState(0);
   const [subSpeed, setSubSpeed] = useState(1);
   const [subOutput, setSubOutput] = useState('');
+
+  // V-03: Dual-Subtitle Merger + Overlap Repair & CPS Audit
+  const [dualPrimaryName, setDualPrimaryName] = useState('');
+  const [dualPrimaryText, setDualPrimaryText] = useState('');
+  const [dualSecondaryName, setDualSecondaryName] = useState('');
+  const [dualSecondaryText, setDualSecondaryText] = useState('');
+  const [dualFormat, setDualFormat] = useState<'srt' | 'ass'>('srt');
+  const [dualOutput, setDualOutput] = useState('');
+  const [dualAudit, setDualAudit] = useState<(SubtitleTimingAudit & {cueCount: number; matchedCount: number}) | null>(
+    null
+  );
 
   // CV-04: Data Converter
   const [dataFrom, setDataFrom] = useState<StructuredDataFormat>('json');
@@ -162,6 +179,29 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
         isTr
           ? `${res.detectedSource.toUpperCase()} → ${subTarget.toUpperCase()} (${res.cueCount} satır)`
           : `${res.detectedSource.toUpperCase()} → ${subTarget.toUpperCase()} (${res.cueCount} cues)`
+      );
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const runDualSubtitleMerge = () => {
+    if (!dualPrimaryText.trim()) {
+      onToast?.(isTr ? 'Önce birincil altyazı dosyasını seçin.' : 'Please select a primary subtitle file first.');
+      return;
+    }
+    try {
+      const res = mergeDualSubtitles(dualPrimaryText, dualSecondaryText, dualFormat);
+      setDualOutput(res.output);
+      setDualAudit({
+        ...res.audit,
+        cueCount: res.cueCount,
+        matchedCount: res.matchedCount,
+      });
+      onToast?.(
+        isTr
+          ? `${res.cueCount} satır birleştirildi (${res.matchedCount} eşleşti, ${res.audit.overlapCount} çakışma onarıldı)`
+          : `Merged ${res.cueCount} cues (${res.matchedCount} matched, ${res.audit.overlapCount} overlaps repaired)`
       );
     } catch (err) {
       onToast?.(err instanceof Error ? err.message : String(err));
@@ -451,6 +491,133 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
                   </button>
                 </div>
               )}
+
+              <div className="space-y-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-[var(--ink)]">
+                    {isTr ? 'Çift Dilli Altyazı (Dual-Sub)' : 'Dual-Language Subtitles (Dual-Sub)'}
+                  </p>
+                  <div className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-0.5">
+                    {(['srt', 'ass'] as const).map((fmt) => (
+                      <button
+                        key={fmt}
+                        type="button"
+                        onClick={() => setDualFormat(fmt)}
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-bold uppercase transition-colors ${
+                          dualFormat === fmt
+                            ? 'bg-[var(--accent)] text-white'
+                            : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {fmt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-[11px] text-[var(--muted)]">
+                  {isTr
+                    ? 'İki altyazıyı zaman penceresine göre hizalar, çakışmaları onarır ve 20 CPS üstünü denetler.'
+                    : 'Aligns two subtitle files by time window, repairs overlaps, and audits cues over 20 CPS.'}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex h-8 cursor-pointer items-center gap-1.5 truncate rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[11px] font-medium text-[var(--ink)]">
+                    <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                    <span className="truncate">
+                      {dualPrimaryName || (isTr ? '1. Altyazı (Alt)' : '1st Sub (Bottom)')}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".srt,.vtt,.ass,.sbv,.txt"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (f) {
+                          setDualPrimaryName(f.name);
+                          setDualPrimaryText(await f.text());
+                        }
+                      }}
+                    />
+                  </label>
+                  <label className="flex h-8 cursor-pointer items-center gap-1.5 truncate rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[11px] font-medium text-[var(--ink)]">
+                    <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                    <span className="truncate">
+                      {dualSecondaryName || (isTr ? '2. Altyazı (Üst)' : '2nd Sub (Top)')}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".srt,.vtt,.ass,.sbv,.txt"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (f) {
+                          setDualSecondaryName(f.name);
+                          setDualSecondaryText(await f.text());
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  disabled={!dualPrimaryText.trim()}
+                  onClick={runDualSubtitleMerge}
+                  className="morph-accent-btn flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-bold disabled:opacity-40"
+                >
+                  <Subtitles className="h-3.5 w-3.5" />
+                  <span>{isTr ? 'Birleştir & Zaman Denetle' : 'Merge & Audit Timing'}</span>
+                </button>
+                {dualAudit && (
+                  <div className="flex flex-wrap gap-1.5 text-[11px]">
+                    <span className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 font-semibold text-[var(--ink)]">
+                      {isTr
+                        ? `${dualAudit.matchedCount}/${dualAudit.cueCount} eşleşti`
+                        : `${dualAudit.matchedCount}/${dualAudit.cueCount} matched`}
+                    </span>
+                    <span
+                      className={`rounded-lg border px-2 py-0.5 font-semibold ${
+                        dualAudit.overlapCount > 0
+                          ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                          : 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {isTr
+                        ? `${dualAudit.overlapCount} çakışma onarıldı`
+                        : `${dualAudit.overlapCount} overlaps repaired`}
+                    </span>
+                    <span
+                      className={`rounded-lg border px-2 py-0.5 font-semibold ${
+                        dualAudit.highCpsCount > 0
+                          ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                          : 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {isTr
+                        ? `Maks ${dualAudit.maxCps} CPS · ${dualAudit.highCpsCount} hızlı (>20)`
+                        : `Max ${dualAudit.maxCps} CPS · ${dualAudit.highCpsCount} fast (>20)`}
+                    </span>
+                  </div>
+                )}
+                {dualOutput && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void emitBlob(
+                        new Blob([dualOutput], {type: 'text/plain;charset=utf-8'}),
+                        `dual-subtitles.${dualFormat}`,
+                        'text/plain'
+                      )
+                    }
+                    className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs font-bold text-[var(--ink)]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>
+                      {isTr
+                        ? `dual-subtitles.${dualFormat} İndir`
+                        : `Download dual-subtitles.${dualFormat}`}
+                    </span>
+                  </button>
+                )}
+              </div>
             </>
           )}
 

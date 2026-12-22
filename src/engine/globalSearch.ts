@@ -10,10 +10,19 @@ export interface SearchableEntry {
   keywords?: string;
   badge?: string;
   payload?: unknown;
+  // [D-08] Optional rich metadata fields for full-text, tag & folder search
+  tags?: string[];
+  folderName?: string;
+  tool?: string;
+  notes?: string;
+  summary?: string;
 }
+
+export type SearchMatchVia = 'title' | 'tag' | 'folder' | 'meta';
 
 export interface SearchHit extends SearchableEntry {
   score: number;
+  matchedVia?: SearchMatchVia;
 }
 
 /**
@@ -65,21 +74,47 @@ export function searchGlobalEntries(
     const normTitle = normalizeTurkishSearch(entry.title);
     const normSub = normalizeTurkishSearch(entry.subtitle || '');
     const normKw = normalizeTurkishSearch(entry.keywords || '');
-    const combined = `${normTitle} ${normSub} ${normKw}`.trim();
+    const normTags = normalizeTurkishSearch((entry.tags || []).join(' '));
+    const normFolder = normalizeTurkishSearch(entry.folderName || '');
+    const normMeta = normalizeTurkishSearch(
+      [entry.tool || '', entry.notes || '', entry.summary || ''].filter(Boolean).join(' ')
+    );
+    const combined = `${normTitle} ${normSub} ${normKw} ${normTags} ${normFolder} ${normMeta}`.trim();
 
     if (!tokens.every((tok) => combined.includes(tok))) continue;
 
     let score = 10;
+    let matchedVia: SearchMatchVia = 'title';
     if (normTitle === query) score += 100;
     else if (normTitle.startsWith(query)) score += 60;
     else if (normTitle.includes(query)) score += 35;
-    else if (normKw.includes(query)) score += 20;
+    else if (normFolder && tokens.every((tok) => normFolder.includes(tok))) {
+      score += 26;
+      matchedVia = 'folder';
+    } else if (normTags && tokens.every((tok) => normTags.includes(tok))) {
+      score += 24;
+      matchedVia = 'tag';
+    } else if (normKw.includes(query)) {
+      score += 20;
+      matchedVia = 'meta';
+    } else if (normMeta && tokens.some((tok) => normMeta.includes(tok))) {
+      score += 18;
+      matchedVia = 'meta';
+    } else if (normTags && tokens.some((tok) => normTags.includes(tok))) {
+      score += 16;
+      matchedVia = 'tag';
+    } else if (normFolder && tokens.some((tok) => normFolder.includes(tok))) {
+      score += 16;
+      matchedVia = 'folder';
+    } else if (!tokens.every((tok) => normTitle.includes(tok))) {
+      matchedVia = 'meta';
+    }
 
     // Slight priority to tools over settings/files on exact tie
     if (entry.kind === 'tool') score += 4;
     else if (entry.kind === 'library') score += 2;
 
-    hits.push({...entry, score});
+    hits.push({...entry, score, matchedVia});
   }
 
   hits.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title));

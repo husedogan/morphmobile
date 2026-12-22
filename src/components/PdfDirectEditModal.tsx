@@ -72,6 +72,8 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const [blocks, setBlocks] = useState<PdfTextBlock[]>([]);
   const [loadingPage, setLoadingPage] = useState(true);
   const [runningOcr, setRunningOcr] = useState(false);
+  const [ocrMarginPct, setOcrMarginPct] = useState<0 | 8 | 12>(0);
+  const [ocrProgress, setOcrProgress] = useState<{current: number; total: number} | null>(null);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -204,6 +206,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const handleRunOcr = async () => {
     if (!canvasRef.current || runningOcr) return;
     setRunningOcr(true);
+    setOcrProgress({current: pageNumber, total: totalPages});
     setStatusMsg(isTr ? 'Taranmış sayfa OCR ile okunuyor…' : 'Scanning page with OCR…');
     try {
       const {extractOcrEditableBlocks} = await import('../engine/pdfTextEdit');
@@ -212,7 +215,8 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         pageSizeRef.current.w,
         pageSizeRef.current.h,
         pageNumber,
-        defaultOcrLang
+        defaultOcrLang,
+        ocrMarginPct > 0 ? {topPct: ocrMarginPct, bottomPct: ocrMarginPct} : undefined
       );
       setBlocks(ocrBlocks);
       setStatusMsg(
@@ -228,6 +232,62 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       setStatusMsg(isTr ? 'OCR çalıştırılamadı.' : 'Could not run OCR.');
     } finally {
       setRunningOcr(false);
+      setOcrProgress(null);
+    }
+  };
+
+  const handleRunBatchOcr = async () => {
+    const doc = pdfDoc as {getPage?: (n: number) => Promise<unknown>} | null;
+    if (!doc?.getPage || runningOcr) return;
+    setRunningOcr(true);
+    let totalLines = 0;
+    try {
+      const {extractOcrEditableBlocks} = await import('../engine/pdfTextEdit');
+      for (let p = 1; p <= totalPages; p++) {
+        setOcrProgress({current: p, total: totalPages});
+        setStatusMsg(isTr ? `Toplu OCR · Sayfa ${p} / ${totalPages}` : `Batch OCR · Page ${p} / ${totalPages}`);
+        type BatchPageProxy = {
+          getViewport: (o: {scale: number}) => {width: number; height: number};
+          render: (o: {canvasContext: CanvasRenderingContext2D; viewport: {width: number; height: number}}) => {promise: Promise<void>};
+          cleanup?: () => void;
+        };
+        const page = (await doc.getPage(p)) as BatchPageProxy;
+        const offCanvas = document.createElement('canvas');
+        try {
+          const baseVp = page.getViewport({scale: 1});
+          const vp = page.getViewport({scale: 1.5});
+          offCanvas.width = Math.max(1, Math.round(vp.width));
+          offCanvas.height = Math.max(1, Math.round(vp.height));
+          const ctx = offCanvas.getContext('2d');
+          if (ctx) {
+            await page.render({canvasContext: ctx, viewport: vp}).promise;
+            const ocrBlocks = await extractOcrEditableBlocks(
+              offCanvas,
+              baseVp.width,
+              baseVp.height,
+              p,
+              defaultOcrLang,
+              ocrMarginPct > 0 ? {topPct: ocrMarginPct, bottomPct: ocrMarginPct} : undefined
+            );
+            totalLines += ocrBlocks.length;
+            if (p === pageNumber) setBlocks(ocrBlocks);
+          }
+        } finally {
+          page.cleanup?.();
+          offCanvas.width = 0;
+          offCanvas.height = 0;
+        }
+      }
+      setStatusMsg(
+        isTr
+          ? `Toplu OCR tamamlandı: ${totalPages} sayfa, ${totalLines} satır.`
+          : `Batch OCR complete: ${totalPages} page(s), ${totalLines} line(s).`
+      );
+    } catch {
+      setStatusMsg(isTr ? 'Toplu OCR çalıştırılamadı.' : 'Could not run batch OCR.');
+    } finally {
+      setRunningOcr(false);
+      setOcrProgress(null);
     }
   };
 
@@ -564,15 +624,58 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         </button>
 
         {blocks.length === 0 && !loadingPage && (
-          <button
-            type="button"
-            disabled={runningOcr}
-            onClick={() => void handleRunOcr()}
-            className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 text-[11px] font-bold text-[var(--accent-text)] whitespace-nowrap"
-          >
-            {runningOcr ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanText className="h-3.5 w-3.5" />}
-            <span>{isTr ? 'OCR ile Metin Bul' : 'Find Text via OCR'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={runningOcr}
+              onClick={() => void handleRunOcr()}
+              className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 text-[11px] font-bold text-[var(--accent-text)] whitespace-nowrap disabled:opacity-50"
+            >
+              {runningOcr ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanText className="h-3.5 w-3.5" />}
+              <span>
+                {runningOcr && ocrProgress
+                  ? isTr
+                    ? `Sayfa ${ocrProgress.current} / ${ocrProgress.total}`
+                    : `Page ${ocrProgress.current} / ${ocrProgress.total}`
+                  : isTr
+                    ? 'OCR ile Metin Bul'
+                    : 'Find Text via OCR'}
+              </span>
+            </button>
+            {totalPages > 1 && (
+              <button
+                type="button"
+                disabled={runningOcr}
+                onClick={() => void handleRunBatchOcr()}
+                className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)] whitespace-nowrap disabled:opacity-50"
+              >
+                <span>{isTr ? 'Tümünü Tara' : 'Scan All'}</span>
+              </button>
+            )}
+            <div
+              className="flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-1.5 py-0.5 text-[10.5px]"
+              aria-label={isTr ? 'Üst/alt kenar boşluğu hariç tut' : 'Exclude header/footer margins'}
+            >
+              <span className="px-1 font-semibold text-[var(--muted)] whitespace-nowrap">
+                {isTr ? 'Üst/Alt:' : 'Margin:'}
+              </span>
+              {([0, 8, 12] as const).map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  disabled={runningOcr}
+                  onClick={() => setOcrMarginPct(pct)}
+                  className={`h-7 rounded-lg px-2 font-bold whitespace-nowrap ${
+                    ocrMarginPct === pct
+                      ? 'morph-accent-btn'
+                      : 'text-[var(--muted)] hover:bg-[var(--inset)]'
+                  }`}
+                >
+                  {pct === 0 ? (isTr ? 'Kapalı' : 'Off') : `${pct}%`}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
       </div>
 

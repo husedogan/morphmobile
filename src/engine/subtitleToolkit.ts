@@ -284,3 +284,166 @@ export function convertSubtitles(
     detectedSource,
   };
 }
+
+export interface SubtitleTimingAudit {
+  overlapCount: number;
+  maxCps: number;
+  highCpsCount: number;
+  highCpsCueIds: number[];
+  repairedCues: SubtitleCue[];
+}
+
+export function auditSubtitleTiming(cues: SubtitleCue[], maxCpsThreshold = 20): SubtitleTimingAudit {
+  if (cues.length === 0) {
+    return {overlapCount: 0, maxCps: 0, highCpsCount: 0, highCpsCueIds: [], repairedCues: []};
+  }
+
+  const sorted = cues
+    .map((c, idx) => ({
+      id: c.id || idx + 1,
+      startMs: Math.max(0, Math.round(c.startMs)),
+      endMs: Math.max(Math.round(c.startMs) + 100, Math.round(c.endMs)),
+      text: c.text,
+    }))
+    .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+
+  const repairedCues: SubtitleCue[] = [];
+  let overlapCount = 0;
+
+  for (let i = 0; i < sorted.length; i++) {
+    const cur = {...sorted[i]};
+    if (repairedCues.length > 0) {
+      const prev = repairedCues[repairedCues.length - 1];
+      if (cur.startMs < prev.endMs) {
+        overlapCount += 1;
+        const minGap = 10;
+        const trimmedPrevEnd = cur.startMs - minGap;
+        if (trimmedPrevEnd >= prev.startMs + 100) {
+          prev.endMs = trimmedPrevEnd;
+        } else {
+          cur.startMs = prev.endMs + minGap;
+          cur.endMs = Math.max(cur.startMs + 100, cur.endMs);
+        }
+      }
+    }
+    cur.id = i + 1;
+    repairedCues.push(cur);
+  }
+
+  let maxCps = 0;
+  const highCpsCueIds: number[] = [];
+  for (const c of repairedCues) {
+    const charCount = c.text.replace(/\r?\n/g, '').trim().length;
+    const durationSec = Math.max(0.25, (c.endMs - c.startMs) / 1000);
+    const cps = charCount / durationSec;
+    if (cps > maxCps) maxCps = cps;
+    if (cps > maxCpsThreshold) {
+      highCpsCueIds.push(c.id);
+    }
+  }
+
+  return {
+    overlapCount,
+    maxCps: Math.round(maxCps * 10) / 10,
+    highCpsCount: highCpsCueIds.length,
+    highCpsCueIds,
+    repairedCues,
+  };
+}
+
+export function mergeDualSubtitles(
+  primaryText: string,
+  secondaryText: string,
+  format: 'srt' | 'ass' = 'srt'
+): {output: string; cueCount: number; matchedCount: number; audit: SubtitleTimingAudit} {
+  const primaryRaw = parseSubtitles(primaryText);
+  const secondaryCues = parseSubtitles(secondaryText).sort((a, b) => a.startMs - b.startMs);
+  const audit = auditSubtitleTiming(primaryRaw);
+  const primaryCues = audit.repairedCues;
+
+  let matchedCount = 0;
+  const paired = primaryCues.map((p) => {
+    const pMid = (p.startMs + p.endMs) / 2;
+    let bestOverlap = 0;
+    const overlapping: SubtitleCue[] = [];
+    for (const s of secondaryCues) {
+      const ov = Math.min(p.endMs, s.endMs) - Math.max(p.startMs, s.startMs);
+      if (ov > 0) {
+        overlapping.push(s);
+        if (ov > bestOverlap) bestOverlap = ov;
+      }
+    }
+
+    let secondaryLine = '';
+    if (overlapping.length > 0) {
+      secondaryLine = overlapping.map((s) => s.text.replace(/\r?\n/g, ' ').trim()).filter(Boolean).join(' ');
+    } else if (secondaryCues.length > 0) {
+      // Fallback: nearest cue within 2.5s window
+      let nearest: SubtitleCue | null = null;
+      let nearestDist = 2500;
+      for (const s of secondaryCues) {
+        const sMid = (s.startMs + s.endMs) / 2;
+        const dist = Math.abs(sMid - pMid);
+        if (dist < nearestDist) {
+          nearestDist = dist;
+          nearest = s;
+        }
+      }
+      if (nearest) {
+        secondaryLine = nearest.text.replace(/\r?\n/g, ' ').trim();
+      }
+    }
+
+    if (secondaryLine) matchedCount += 1;
+    return {
+      cue: p,
+      primary: p.text.trim(),
+      secondary: secondaryLine,
+    };
+  });
+
+  if (format === 'ass') {
+    const header = [
+      '[Script Info]',
+      'ScriptType: v4.00+',
+      'PlayResX: 1920',
+      'PlayResY: 1080',
+      '',
+      '[V4+ Styles]',
+      'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+      'Style: Primary,Arial,44,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2.2,1,2,40,40,48,1',
+      'Style: Secondary,Arial,36,&H008CE6FF,&H000000FF,&H00000000,&H64000000,0,1,0,0,100,100,0,0,1,2,1,8,40,40,36,1',
+      '',
+      '[Events]',
+      'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ];
+    const events: string[] = [];
+    for (const item of paired) {
+      const start = formatAssTime(item.cue.startMs);
+      const end = formatAssTime(item.cue.endMs);
+      events.push(`Dialogue: 0,${start},${end},Primary,,0,0,0,,${item.primary.replace(/\r?\n/g, '\\N')}`);
+      if (item.secondary) {
+        events.push(`Dialogue: 1,${start},${end},Secondary,,0,0,0,,${item.secondary.replace(/\r?\n/g, '\\N')}`);
+      }
+    }
+    return {
+      output: [...header, ...events].join('\n') + '\n',
+      cueCount: primaryCues.length,
+      matchedCount,
+      audit,
+    };
+  }
+
+  const srtCues: SubtitleCue[] = paired.map((item, idx) => ({
+    ...item.cue,
+    id: idx + 1,
+    text: item.secondary ? `${item.primary}\n${item.secondary}` : item.primary,
+  }));
+
+  return {
+    output: serializeSubtitles(srtCues, 'srt'),
+    cueCount: primaryCues.length,
+    matchedCount,
+    audit,
+  };
+}

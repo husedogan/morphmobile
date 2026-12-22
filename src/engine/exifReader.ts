@@ -274,3 +274,262 @@ export async function readImageExif(blob: Blob): Promise<ExifSummary> {
   }
   return empty;
 }
+
+export interface DeepMetadataReport {
+  hasExif: boolean;
+  hasGps: boolean;
+  hasXmp: boolean;
+  hasIptc: boolean;
+  hasC2pa: boolean;
+  hasAiPrompt: boolean;
+  aiPrompts: string[];
+  summary: string;
+}
+
+const latin1Decoder = new TextDecoder('latin1');
+const utf8Decoder = new TextDecoder('utf-8', {fatal: false});
+
+function extractAiPromptSnippets(text: string, target: Set<string>): boolean {
+  let found = false;
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.includes('negative prompt:') ||
+    (lower.includes('steps:') && lower.includes('sampler:')) ||
+    lower.includes('"prompt"') ||
+    lower.includes('"class_type"') ||
+    lower.includes('"workflow"')
+  ) {
+    found = true;
+    const snippet = trimmed.replace(/\s+/g, ' ').slice(0, 220);
+    if (snippet && target.size < 5) target.add(snippet);
+  }
+  return found;
+}
+
+/**
+ * Inspects JPEG APP1/APP11/APP13/COM and PNG tEXt/iTXt/zTXt/caBX/eXIf chunks
+ * for EXIF, GPS, XMP, IPTC, C2PA Content Credentials, and embedded AI generation prompts.
+ */
+export async function inspectDeepMetadata(blob: Blob): Promise<DeepMetadataReport> {
+  let hasExif = false;
+  let hasGps = false;
+  let hasXmp = false;
+  let hasIptc = false;
+  let hasC2pa = false;
+  let hasAiPrompt = false;
+  const promptSet = new Set<string>();
+
+  try {
+    const exif = await readImageExif(blob);
+    hasExif = exif.hasExif;
+    hasGps = Boolean(exif.gps);
+  } catch {
+    // ignore exif read error
+  }
+
+  try {
+    const slice = blob.slice(0, Math.min(blob.size, 2 * 1024 * 1024));
+    const buf = await slice.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const view = new DataView(buf);
+
+    if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+      // JPEG marker scan
+      let offset = 2;
+      while (offset + 4 < bytes.length) {
+        if (bytes[offset] !== 0xff) {
+          offset++;
+          continue;
+        }
+        const marker = bytes[offset + 1];
+        if (marker === 0xda || marker === 0xd9) break; // SOS / EOI
+        if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+          offset += 2;
+          continue;
+        }
+        const segLen = view.getUint16(offset + 2, false);
+        if (segLen < 2 || offset + 2 + segLen > bytes.length) break;
+        const payload = bytes.subarray(offset + 4, offset + 2 + segLen);
+
+        if (marker === 0xe1) {
+          const head = latin1Decoder.decode(payload.subarray(0, Math.min(payload.length, 40)));
+          if (head.startsWith('Exif\0\0')) {
+            hasExif = true;
+          } else if (head.startsWith('http://ns.adobe.com/xap')) {
+            hasXmp = true;
+            const xmpStr = utf8Decoder.decode(payload);
+            const xmpLower = xmpStr.toLowerCase();
+            if (
+              xmpLower.includes('c2pa') ||
+              xmpLower.includes('digitalsourcetype') ||
+              xmpLower.includes('trainedalgorithmicmedia')
+            ) {
+              hasC2pa = true;
+            }
+            if (extractAiPromptSnippets(xmpStr, promptSet)) hasAiPrompt = true;
+          }
+        } else if (marker === 0xeb) {
+          // APP11: JPEG Universal Metadata Box Format (JUMBF / C2PA)
+          const raw = latin1Decoder.decode(payload.subarray(0, Math.min(payload.length, 1024))).toLowerCase();
+          if (raw.includes('jumb') || raw.includes('c2pa') || (payload[0] === 0x4a && payload[1] === 0x50)) {
+            hasC2pa = true;
+          }
+        } else if (marker === 0xed) {
+          // APP13: Photoshop / IPTC
+          const head = latin1Decoder.decode(payload.subarray(0, Math.min(payload.length, 32)));
+          if (head.includes('Photoshop 3.0') || head.includes('8BIM')) {
+            hasIptc = true;
+          }
+        } else if (marker === 0xfe) {
+          // COM comment segment
+          const comment = utf8Decoder.decode(payload);
+          if (extractAiPromptSnippets(comment, promptSet)) hasAiPrompt = true;
+        }
+
+        offset += 2 + segLen;
+      }
+    } else if (
+      bytes.length >= 16 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47
+    ) {
+      // PNG chunk scan
+      let offset = 8;
+      while (offset + 8 <= bytes.length) {
+        const chunkLen = view.getUint32(offset, false);
+        const type = latin1Decoder.decode(bytes.subarray(offset + 4, offset + 8));
+        const dataStart = offset + 8;
+        const dataEnd = dataStart + chunkLen;
+        if (type === 'IEND' || dataEnd > bytes.length) break;
+
+        if (type === 'eXIf') {
+          hasExif = true;
+        } else if (type === 'caBX') {
+          hasC2pa = true;
+        } else if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt') {
+          const payload = bytes.subarray(dataStart, dataEnd);
+          const nul = payload.indexOf(0);
+          const key = (nul >= 0 ? latin1Decoder.decode(payload.subarray(0, nul)) : '').trim();
+          const keyLower = key.toLowerCase();
+          const valueBytes = nul >= 0 ? payload.subarray(nul + 1) : new Uint8Array(0);
+          const valueStr = utf8Decoder.decode(valueBytes);
+
+          if (key === 'XML:com.adobe.xmp' || keyLower.includes('xmp')) {
+            hasXmp = true;
+            if (valueStr.toLowerCase().includes('c2pa')) hasC2pa = true;
+          }
+          if (keyLower.includes('c2pa') || keyLower.includes('jumb')) {
+            hasC2pa = true;
+          }
+          if (keyLower.includes('iptc')) {
+            hasIptc = true;
+          }
+          if (
+            keyLower === 'parameters' ||
+            keyLower === 'prompt' ||
+            keyLower === 'workflow' ||
+            keyLower === 'dream' ||
+            keyLower === 'sd-metadata'
+          ) {
+            hasAiPrompt = true;
+            const snippet = valueStr.replace(/\0/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+            if (snippet && promptSet.size < 5) promptSet.add(`${key}: ${snippet}`);
+          } else if (type !== 'zTXt' && extractAiPromptSnippets(valueStr, promptSet)) {
+            hasAiPrompt = true;
+          }
+        }
+
+        offset = dataEnd + 4; // skip CRC
+      }
+    }
+  } catch {
+    // ignore scan errors and return best-effort flags
+  }
+
+  const aiPrompts = Array.from(promptSet);
+  const flags: string[] = [];
+  if (hasExif) flags.push('EXIF');
+  if (hasGps) flags.push('GPS');
+  if (hasXmp) flags.push('XMP');
+  if (hasIptc) flags.push('IPTC');
+  if (hasC2pa) flags.push('C2PA');
+  if (hasAiPrompt) flags.push('AI Prompt');
+
+  return {
+    hasExif,
+    hasGps,
+    hasXmp,
+    hasIptc,
+    hasC2pa,
+    hasAiPrompt,
+    aiPrompts,
+    summary: flags.length > 0 ? flags.join(' · ') : 'Temiz',
+  };
+}
+
+/**
+ * Losslessly strips JPEG metadata segments (APP1, APP2, APP11, APP13, COM)
+ * without re-encoding image pixels. Returns the original blob untouched if not a JPEG.
+ */
+export async function stripJpegMetadataLossless(blob: Blob): Promise<Blob> {
+  const buf = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const view = new DataView(buf);
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+    return blob;
+  }
+
+  const STRIP_MARKERS = new Set([0xe1, 0xe2, 0xeb, 0xed, 0xfe]);
+  const keptChunks: Uint8Array[] = [bytes.subarray(0, 2)]; // SOI
+  let offset = 2;
+
+  while (offset + 2 <= bytes.length) {
+    if (bytes[offset] !== 0xff) {
+      // Unexpected stream byte; preserve remainder untouched
+      keptChunks.push(bytes.subarray(offset));
+      break;
+    }
+    const marker = bytes[offset + 1];
+    if (marker === 0xda) {
+      // Start of Scan: copy entire entropy-coded image data & EOI verbatim
+      keptChunks.push(bytes.subarray(offset));
+      break;
+    }
+    if (marker === 0xd9) {
+      keptChunks.push(bytes.subarray(offset, offset + 2));
+      break;
+    }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      keptChunks.push(bytes.subarray(offset, offset + 2));
+      offset += 2;
+      continue;
+    }
+    if (offset + 4 > bytes.length) {
+      keptChunks.push(bytes.subarray(offset));
+      break;
+    }
+    const segLen = view.getUint16(offset + 2, false);
+    const nextOffset = offset + 2 + segLen;
+    if (segLen < 2 || nextOffset > bytes.length) {
+      keptChunks.push(bytes.subarray(offset));
+      break;
+    }
+    if (!STRIP_MARKERS.has(marker)) {
+      keptChunks.push(bytes.subarray(offset, nextOffset));
+    }
+    offset = nextOffset;
+  }
+
+  const totalLen = keptChunks.reduce((sum, c) => sum + c.byteLength, 0);
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const c of keptChunks) {
+    out.set(c, pos);
+    pos += c.byteLength;
+  }
+  return new Blob([out], {type: blob.type || 'image/jpeg'});
+}

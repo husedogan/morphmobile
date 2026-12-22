@@ -107,6 +107,8 @@ import {
   DEFAULT_SCAN_CORNERS,
   DecodedImage,
   FilterPreset,
+  MockupBgPreset,
+  MockupFrameStyle,
   PerspectiveCorners,
   RedactBox,
   RedactStyle,
@@ -119,11 +121,13 @@ import {
   computeStraightenScale,
   convertImageBlob,
   decodeImage,
+  preprocessImageForOcr,
   readImageDpiFromBlob,
   renderCollageToCanvas,
   renderEditedToCanvas,
   renderFilteredToCanvas,
   renderFrameToCanvas,
+  renderMockupToCanvas,
   renderPassportGridToCanvas,
   renderRedactToCanvas,
   renderScanDocToCanvas,
@@ -3911,6 +3915,9 @@ const LocalToolConfig: React.FC<{
   const [padding, setPadding] = useState(40);
   const [radius, setRadius] = useState(20);
   const [shadow, setShadow] = useState(true);
+  const [frameStyle, setFrameStyle] = useState<MockupFrameStyle>('classic');
+  const [frameBgPreset, setFrameBgPreset] = useState<MockupBgPreset>('midnight');
+  const [frameExifSummary, setFrameExifSummary] = useState('');
 
   // Collage
   const [columns, setColumns] = useState('2');
@@ -4118,6 +4125,7 @@ const LocalToolConfig: React.FC<{
   const [ocrLang, setOcrLang] = useState<ExtendedOcrLang>(
     (prefs?.defaultOcrLang as ExtendedOcrLang) || 'tur+eng'
   );
+  const [ocrPreprocess, setOcrPreprocess] = useState(false);
   const [ocrPdfOutputMode, setOcrPdfOutputMode] = useState<'txt' | 'searchable_pdf'>('searchable_pdf');
   const [ocrRunning, setOcrRunning] = useState(false);
   const [ocrProgress, setOcrProgress] = useState(0);
@@ -4240,15 +4248,23 @@ const LocalToolConfig: React.FC<{
         color: wmColor,
       });
     } else if (toolId === 'FRAME' && decodedSingleRef.current) {
-      const ratio = decodedSingleRef.current.width / 700;
-      const scaledPad = ratio > 1 ? Math.round(padding * ratio) : padding;
-      const scaledRad = ratio > 1 ? Math.round(radius * ratio) : radius;
-      source = renderFrameToCanvas(decodedSingleRef.current.bitmap, {
-        backgroundColor: bgColor,
-        padding: scaledPad,
-        radius: scaledRad,
-        shadow,
-      });
+      if (frameStyle !== 'classic') {
+        source = renderMockupToCanvas(decodedSingleRef.current.bitmap, {
+          style: frameStyle,
+          bgPreset: frameBgPreset,
+          exifSummary: frameExifSummary,
+        });
+      } else {
+        const ratio = decodedSingleRef.current.width / 700;
+        const scaledPad = ratio > 1 ? Math.round(padding * ratio) : padding;
+        const scaledRad = ratio > 1 ? Math.round(radius * ratio) : radius;
+        source = renderFrameToCanvas(decodedSingleRef.current.bitmap, {
+          backgroundColor: bgColor,
+          padding: scaledPad,
+          radius: scaledRad,
+          shadow,
+        });
+      }
     } else if (toolId === 'COLLAGE' && decodedListRef.current.length > 0) {
       const bitmaps = decodedListRef.current.map((d) => d.bitmap);
       const cellTransforms = bitmaps.map((_, idx) => collageTransforms[idx] ?? {zoom: 1, panX: 0, panY: 0});
@@ -4373,6 +4389,9 @@ const LocalToolConfig: React.FC<{
     padding,
     radius,
     shadow,
+    frameStyle,
+    frameBgPreset,
+    frameExifSummary,
     columns,
     gap,
     collageTransforms,
@@ -5987,6 +6006,9 @@ const LocalToolConfig: React.FC<{
             shadow,
             format,
             quality,
+            style: frameStyle,
+            bgPreset: frameBgPreset,
+            exifSummary: frameExifSummary,
           })
         }
       >
@@ -5997,40 +6019,90 @@ const LocalToolConfig: React.FC<{
           <canvas ref={previewCanvasRef} className="mx-auto max-h-64 max-w-full rounded-lg object-contain" />
         </div>
         <div>
-          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('BackgroundColor', lang)}</p>
-          <div className="flex flex-wrap items-center gap-2.5">
-            {FRAME_SWATCHES.map((swatch) => (
-              <button
-                key={swatch}
-                type="button"
-                aria-label={swatch}
-                onClick={() => setBgColor(swatch)}
-                className={`h-9 w-9 rounded-full border-2 transition-transform ${
-                  bgColor === swatch ? 'scale-110 border-[var(--accent)]' : 'border-[var(--line)]'
-                }`}
-                style={{backgroundColor: swatch}}
-              />
-            ))}
-            <input
-              type="color"
-              value={bgColor}
-              onChange={(e) => setBgColor(e.target.value)}
-              className="h-9 w-11 cursor-pointer rounded-xl border border-[var(--line)] bg-transparent p-0.5"
+          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+            {lang === 'tr' ? 'Çerçeve Stili' : 'Frame Style'}
+          </p>
+          <OptionPills
+            selected={frameStyle}
+            onSelect={(v) => setFrameStyle(v as MockupFrameStyle)}
+            options={[
+              {value: 'classic', label: lang === 'tr' ? 'Klasik' : 'Classic'},
+              {value: 'phone', label: lang === 'tr' ? 'Telefon' : 'Phone'},
+              {value: 'browser', label: lang === 'tr' ? 'Tarayıcı' : 'Browser'},
+              {value: 'exif_strip', label: lang === 'tr' ? 'EXIF Şerit' : 'EXIF Strip'},
+            ]}
+          />
+        </div>
+        {(frameStyle === 'phone' || frameStyle === 'browser') && (
+          <div>
+            <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+              {lang === 'tr' ? 'Arka Plan Teması' : 'Backdrop Preset'}
+            </p>
+            <OptionPills
+              selected={frameBgPreset}
+              onSelect={(v) => setFrameBgPreset(v as MockupBgPreset)}
+              options={[
+                {value: 'midnight', label: 'Midnight'},
+                {value: 'sunset', label: 'Sunset'},
+                {value: 'emerald', label: 'Emerald'},
+                {value: 'slate', label: 'Slate'},
+              ]}
             />
           </div>
-        </div>
-        <SliderField label={t('Padding', lang)} value={padding} min={0} max={160} suffix=" px" onChange={setPadding} />
-        <SliderField label={t('CornerRadius', lang)} value={radius} min={0} max={96} suffix=" px" onChange={setRadius} />
-        <button
-          type="button"
-          onClick={() => setShadow((s) => !s)}
-          className="flex min-h-[46px] w-full items-center justify-between rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4"
-        >
-          <span className="text-sm font-medium text-[var(--ink)]">{t('Shadow', lang)}</span>
-          <span className="morph-switch" data-checked={shadow ? 'true' : 'false'}>
-            <span className="morph-switch-thumb" />
-          </span>
-        </button>
+        )}
+        {frameStyle === 'exif_strip' && (
+          <div>
+            <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+              {lang === 'tr' ? 'Kamera / EXIF Bilgisi (isteğe bağlı)' : 'Camera / EXIF Caption (optional)'}
+            </p>
+            <input
+              type="text"
+              value={frameExifSummary}
+              onChange={(e) => setFrameExifSummary(e.target.value)}
+              placeholder="Sony A7 IV · 35mm · f/1.8 · ISO 200"
+              className="h-11 w-full rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+        )}
+        {frameStyle === 'classic' && (
+          <>
+            <div>
+              <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('BackgroundColor', lang)}</p>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {FRAME_SWATCHES.map((swatch) => (
+                  <button
+                    key={swatch}
+                    type="button"
+                    aria-label={swatch}
+                    onClick={() => setBgColor(swatch)}
+                    className={`h-9 w-9 rounded-full border-2 transition-transform ${
+                      bgColor === swatch ? 'scale-110 border-[var(--accent)]' : 'border-[var(--line)]'
+                    }`}
+                    style={{backgroundColor: swatch}}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={bgColor}
+                  onChange={(e) => setBgColor(e.target.value)}
+                  className="h-9 w-11 cursor-pointer rounded-xl border border-[var(--line)] bg-transparent p-0.5"
+                />
+              </div>
+            </div>
+            <SliderField label={t('Padding', lang)} value={padding} min={0} max={160} suffix=" px" onChange={setPadding} />
+            <SliderField label={t('CornerRadius', lang)} value={radius} min={0} max={96} suffix=" px" onChange={setRadius} />
+            <button
+              type="button"
+              onClick={() => setShadow((s) => !s)}
+              className="flex min-h-[46px] w-full items-center justify-between rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4"
+            >
+              <span className="text-sm font-medium text-[var(--ink)]">{t('Shadow', lang)}</span>
+              <span className="morph-switch" data-checked={shadow ? 'true' : 'false'}>
+                <span className="morph-switch-thumb" />
+              </span>
+            </button>
+          </>
+        )}
         <div>
           <p className="mb-2 text-xs font-semibold text-[var(--muted)]">{t('Format', lang)}</p>
           <OptionPills
@@ -7775,14 +7847,18 @@ const LocalToolConfig: React.FC<{
           for (let idx = 0; idx < files.length; idx++) {
             const f = files[idx];
             setOcrStatusLabel(`${idx + 1}/${files.length} · ${f.name}`);
-            const res = await Tesseract.recognize(f.file, ocrLang, {
-              logger: (m) => {
-                if (typeof m.progress === 'number') {
-                  const overall = Math.round(((idx + m.progress) / files.length) * 100);
-                  setOcrProgress(Math.max(5, Math.min(99, overall)));
-                }
-              },
-            });
+            const res = await Tesseract.recognize(
+              ocrPreprocess ? await preprocessImageForOcr(f.file) : f.file,
+              ocrLang,
+              {
+                logger: (m) => {
+                  if (typeof m.progress === 'number') {
+                    const overall = Math.round(((idx + m.progress) / files.length) * 100);
+                    setOcrProgress(Math.max(5, Math.min(99, overall)));
+                  }
+                },
+              }
+            );
             const extracted = (res.data?.text || '').trim();
             chunks.push(
               files.length > 1
@@ -7891,17 +7967,21 @@ const LocalToolConfig: React.FC<{
               const chunks: string[] = [];
               for (let idx = 0; idx < files.length; idx++) {
                 const f = files[idx];
-                const res = await Tesseract.recognize(f.file, ocrLang, {
-                  logger: (m) => {
-                    if (typeof m.progress === 'number') {
-                      const overall = Math.round(((idx + m.progress) / files.length) * 92) + 5;
-                      onSetCustomBusy?.({
-                        label: `${idx + 1}/${files.length} · ${f.name}`,
-                        pct: Math.min(99, overall),
-                      });
-                    }
-                  },
-                });
+                const res = await Tesseract.recognize(
+                  ocrPreprocess ? await preprocessImageForOcr(f.file) : f.file,
+                  ocrLang,
+                  {
+                    logger: (m) => {
+                      if (typeof m.progress === 'number') {
+                        const overall = Math.round(((idx + m.progress) / files.length) * 92) + 5;
+                        onSetCustomBusy?.({
+                          label: `${idx + 1}/${files.length} · ${f.name}`,
+                          pct: Math.min(99, overall),
+                        });
+                      }
+                    },
+                  }
+                );
                 const txt = (res.data?.text || '').trim();
                 chunks.push(files.length > 1 ? `=== ${idx + 1}. ${f.name} ===\n${txt}` : txt);
               }
@@ -7936,6 +8016,7 @@ const LocalToolConfig: React.FC<{
         kind: 'ocrText',
         ocrLang: ocrLang as 'tur+eng' | 'tur' | 'eng',
         precomputedText: files.length === 1 && ocrText.trim() ? ocrText : undefined,
+        ocrPreprocess,
       });
     };
 
@@ -8051,6 +8132,28 @@ const LocalToolConfig: React.FC<{
             options={ocrLangOptions}
           />
         </div>
+
+        {!isPdfOcr && (
+          <button
+            type="button"
+            onClick={() => setOcrPreprocess((v) => !v)}
+            className="flex min-h-[46px] w-full items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4"
+          >
+            <div className="min-w-0 text-left">
+              <span className="block text-sm font-medium text-[var(--ink)]">
+                {lang === 'tr' ? 'Belge Ön-İşleme (Gölgeli Foto)' : 'Document Pre-Process (Shadowed Photo)'}
+              </span>
+              <span className="block text-[11px] text-[var(--muted)]">
+                {lang === 'tr'
+                  ? 'Otsu eşikleme ile gölgeli/düşük kontrastlı belge fotoğraflarını netleştirir'
+                  : 'Otsu thresholding sharpens shadowed or low-contrast document photos'}
+              </span>
+            </div>
+            <span className="morph-switch shrink-0" data-checked={ocrPreprocess ? 'true' : 'false'}>
+              <span className="morph-switch-thumb" />
+            </span>
+          </button>
+        )}
 
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">

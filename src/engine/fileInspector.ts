@@ -27,6 +27,262 @@ export interface InspectedFileInfo {
   details: string;
 }
 
+// [U-02] Suspicious URL & File Extension Security Shield
+export type SecuritySeverity = 'ok' | 'warn' | 'danger';
+
+export interface UrlSecurityAudit {
+  safe: boolean;
+  warnings: string[];
+  severity: SecuritySeverity;
+}
+
+export interface FileExtensionSafetyAudit {
+  safe: boolean;
+  warnings: string[];
+  severity: SecuritySeverity;
+  doubleExtension: boolean;
+}
+
+const DANGEROUS_URI_SCHEMES = [
+  'javascript:',
+  'data:',
+  'vbscript:',
+  'intent://',
+  'file://',
+] as const;
+
+const DANGEROUS_FILE_EXTENSIONS = new Set([
+  'exe',
+  'scr',
+  'bat',
+  'cmd',
+  'com',
+  'pif',
+  'vbs',
+  'vbe',
+  'js',
+  'jse',
+  'wsf',
+  'wsh',
+  'ps1',
+  'msi',
+  'msp',
+  'apk',
+  'hta',
+  'cpl',
+  'lnk',
+  'jar',
+  'sh',
+  'dmg',
+  'reg',
+  'dll',
+]);
+
+const BENIGN_DECOY_EXTENSIONS = new Set([
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'ppt',
+  'pptx',
+  'txt',
+  'rtf',
+  'csv',
+  'jpg',
+  'jpeg',
+  'png',
+  'gif',
+  'webp',
+  'bmp',
+  'svg',
+  'mp3',
+  'wav',
+  'm4a',
+  'mp4',
+  'mov',
+  'mkv',
+  'avi',
+  'webm',
+  'zip',
+  'rar',
+  '7z',
+  'tar',
+  'gz',
+  'json',
+  'xml',
+  'html',
+  'htm',
+]);
+
+function escalateSeverity(cur: SecuritySeverity, next: SecuritySeverity): SecuritySeverity {
+  if (cur === 'danger' || next === 'danger') return 'danger';
+  if (cur === 'warn' || next === 'warn') return 'warn';
+  return 'ok';
+}
+
+function isIpv4Literal(host: string): boolean {
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  return m.slice(1).every((oct) => {
+    const n = Number(oct);
+    return Number.isInteger(n) && n >= 0 && n <= 255;
+  });
+}
+
+function isObfuscatedIpHost(host: string): boolean {
+  if (!host) return false;
+  // Pure decimal integer IP or hex IP like 0x7f000001
+  if (/^0x[0-9a-f]+$/i.test(host)) return true;
+  if (/^\d{8,10}$/.test(host)) return true;
+  // Octal/hex dotted notation like 0177.0.0.1 or 0x7f.0.0.1
+  const parts = host.split('.');
+  if (parts.length === 4 && parts.some((p) => /^0x[0-9a-f]+$/i.test(p) || /^0\d+$/i.test(p))) {
+    return true;
+  }
+  return false;
+}
+
+export function auditUrlSecurity(rawUrl: string): UrlSecurityAudit {
+  const trimmed = (rawUrl || '').trim();
+  const warnings: string[] = [];
+  let severity: SecuritySeverity = 'ok';
+
+  if (!trimmed) {
+    return {safe: true, warnings: [], severity: 'ok'};
+  }
+
+  const lower = trimmed.toLowerCase();
+  for (const scheme of DANGEROUS_URI_SCHEMES) {
+    if (lower.startsWith(scheme)) {
+      severity = escalateSeverity(severity, 'danger');
+      warnings.push(`Tehlikeli URI şeması tespit edildi (${scheme})`);
+      break;
+    }
+  }
+
+  // Bidirectional override or invisible control chars in URL/text
+  if (/[\u202A-\u202E\u2066-\u2069\u200B-\u200F]/.test(trimmed)) {
+    severity = escalateSeverity(severity, 'danger');
+    warnings.push('Görünmez veya yön değiştirici Unicode karakter içeriyor');
+  }
+
+  const looksLikeUrl =
+    /^https?:\/\//i.test(trimmed) ||
+    (!trimmed.includes(' ') && /^[a-z0-9.-]+\.[a-z]{2,}(?:\/|:|\?|#|$)/i.test(trimmed));
+
+  if (looksLikeUrl && severity !== 'danger') {
+    const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    try {
+      const parsed = new URL(candidate);
+      const host = (parsed.hostname || '').toLowerCase();
+
+      if (parsed.username || parsed.password) {
+        severity = escalateSeverity(severity, 'danger');
+        warnings.push('Bağlantıda yanıltıcı kimlik bilgisi (@) bulunuyor');
+      }
+
+      if (host.includes('xn--')) {
+        severity = escalateSeverity(severity, 'warn');
+        warnings.push('Punycode (xn--) uluslararası alan adı — taklit olabilir');
+      }
+
+      const hasLatin = /[a-z]/i.test(host);
+      const hasCyrillic = /[\u0400-\u04FF]/.test(host);
+      const hasGreek = /[\u0370-\u03FF]/.test(host);
+      if ((hasLatin && hasCyrillic) || (hasLatin && hasGreek) || (hasCyrillic && hasGreek)) {
+        severity = escalateSeverity(severity, 'danger');
+        warnings.push('Karışık alfabe (homograf) alan adı tespit edildi');
+      } else if (hasCyrillic || hasGreek) {
+        severity = escalateSeverity(severity, 'warn');
+        warnings.push('Latin dışı karakter içeren alan adı (homograf riski)');
+      }
+
+      if (host.startsWith('[') && host.endsWith(']')) {
+        severity = escalateSeverity(severity, 'warn');
+        warnings.push('Doğrudan IPv6 adresi kullanılıyor');
+      } else if (isIpv4Literal(host) || isObfuscatedIpHost(host)) {
+        severity = escalateSeverity(severity, 'warn');
+        warnings.push(`Doğrudan veya gizlenmiş IP adresi kullanılıyor (${host})`);
+      }
+
+      if (parsed.protocol === 'http:') {
+        severity = escalateSeverity(severity, 'warn');
+        warnings.push('Şifrelenmemiş HTTP bağlantısı');
+      }
+    } catch {
+      // Ignore malformed URLs after scheme check
+    }
+  } else if (looksLikeUrl) {
+    // Already danger, also check punycode/IP for context
+    if (lower.includes('xn--')) {
+      warnings.push('Punycode (xn--) içeriyor');
+    }
+  }
+
+  return {
+    safe: severity === 'ok',
+    warnings,
+    severity,
+  };
+}
+
+export function auditFileExtensionSafety(fileName: string, mime?: string): FileExtensionSafetyAudit {
+  const rawName = (fileName || '').trim();
+  const warnings: string[] = [];
+  let severity: SecuritySeverity = 'ok';
+  let doubleExtension = false;
+
+  if (!rawName) {
+    return {safe: true, warnings: [], severity: 'ok', doubleExtension: false};
+  }
+
+  // Right-to-left override trick (e.g. photo[RLO]fdp.exe)
+  if (/[\u202A-\u202E\u2066-\u2069]/.test(rawName)) {
+    severity = escalateSeverity(severity, 'danger');
+    warnings.push('Dosya adında gizli yön değiştirme karakteri (RLO) var');
+  }
+
+  const base = rawName.split(/[\\/]/).pop() || rawName;
+  const parts = base.toLowerCase().split('.').filter(Boolean);
+
+  if (parts.length >= 2) {
+    const finalExt = parts[parts.length - 1];
+    const prevExt = parts.length >= 3 ? parts[parts.length - 2] : '';
+
+    if (DANGEROUS_FILE_EXTENSIONS.has(finalExt)) {
+      if (prevExt && BENIGN_DECOY_EXTENSIONS.has(prevExt)) {
+        doubleExtension = true;
+        severity = escalateSeverity(severity, 'danger');
+        warnings.push(`Çift uzantı şüphesi: .${prevExt}.${finalExt}`);
+      } else {
+        severity = escalateSeverity(severity, 'warn');
+        warnings.push(`Çalıştırılabilir / riskli dosya uzantısı (.${finalExt})`);
+      }
+
+      const normMime = (mime || '').toLowerCase();
+      if (
+        normMime &&
+        (normMime.startsWith('image/') ||
+          normMime.startsWith('video/') ||
+          normMime.startsWith('audio/') ||
+          normMime === 'application/pdf' ||
+          normMime.startsWith('text/plain'))
+      ) {
+        severity = escalateSeverity(severity, 'danger');
+        warnings.push(`MIME türü (${normMime}) ile .${finalExt} uzantısı uyuşmuyor`);
+      }
+    }
+  }
+
+  return {
+    safe: severity === 'ok',
+    warnings,
+    severity,
+    doubleExtension,
+  };
+}
+
 function bufferToHex(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
   let out = '';

@@ -17,7 +17,13 @@ import {
 import {Lang} from '../data/i18n';
 import {ExportItem, formatBytes} from '../data/models';
 import {DuplicateGroup, DuplicateScanResult, findDuplicateFiles} from '../engine/duplicateFinder';
-import {ExifSummary, readImageExif} from '../engine/exifReader';
+import {
+  DeepMetadataReport,
+  ExifSummary,
+  inspectDeepMetadata,
+  readImageExif,
+  stripJpegMetadataLossless,
+} from '../engine/exifReader';
 import {
   SmartAlbum,
   deleteExportItem,
@@ -52,12 +58,15 @@ type SmartTab = 'trash' | 'duplicates' | 'tags' | 'privacy';
 interface ExifAuditLeak {
   item: ExportItem;
   exif: ExifSummary;
+  deep: DeepMetadataReport;
 }
 
 interface ExifAuditResult {
   scannedCount: number;
   leaks: ExifAuditLeak[];
   gpsCount: number;
+  c2paCount: number;
+  aiCount: number;
 }
 
 /** D-07: Re-encodes an image blob through an offscreen canvas to strip all EXIF/GPS/IPTC metadata. */
@@ -313,17 +322,34 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
     try {
       const leaks: ExifAuditLeak[] = [];
       let gpsCount = 0;
+      let c2paCount = 0;
+      let aiCount = 0;
       for (const it of imageItemsWithBlob) {
-        const exif = await readImageExif(it.blob);
-        if (exif.hasExif) {
-          leaks.push({item: it, exif});
-          if (exif.gps) gpsCount += 1;
+        const [exif, deep] = await Promise.all([
+          readImageExif(it.blob),
+          inspectDeepMetadata(it.blob),
+        ]);
+        const hasAny =
+          exif.hasExif ||
+          deep.hasExif ||
+          deep.hasGps ||
+          deep.hasXmp ||
+          deep.hasIptc ||
+          deep.hasC2pa ||
+          deep.hasAiPrompt;
+        if (hasAny) {
+          leaks.push({item: it, exif, deep});
+          if (exif.gps || deep.hasGps) gpsCount += 1;
+          if (deep.hasC2pa) c2paCount += 1;
+          if (deep.hasAiPrompt) aiCount += 1;
         }
       }
       setExifAudit({
         scannedCount: imageItemsWithBlob.length,
         leaks,
         gpsCount,
+        c2paCount,
+        aiCount,
       });
     } finally {
       setScanningExif(false);
@@ -335,9 +361,26 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
     setStrippingExif(true);
     try {
       let cleaned = 0;
+      let losslessCount = 0;
       const remaining: ExifAuditLeak[] = [];
       for (const entry of exifAudit.leaks) {
-        const cleanBlob = await stripImageMetadataViaCanvas(entry.item.blob, entry.item.mime);
+        const isJpeg =
+          entry.item.mime === 'image/jpeg' || /\.jpe?g$/i.test(entry.item.name);
+        let cleanBlob: Blob | null = null;
+        if (isJpeg) {
+          try {
+            const stripped = await stripJpegMetadataLossless(entry.item.blob);
+            if (stripped && stripped.size > 0 && stripped.size <= entry.item.blob.size) {
+              cleanBlob = stripped;
+              losslessCount += 1;
+            }
+          } catch {
+            cleanBlob = null;
+          }
+        }
+        if (!cleanBlob) {
+          cleanBlob = await stripImageMetadataViaCanvas(entry.item.blob, entry.item.mime);
+        }
         if (!cleanBlob || cleanBlob.size <= 0) {
           remaining.push(entry);
           continue;
@@ -354,14 +397,16 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
       setExifAudit({
         scannedCount: exifAudit.scannedCount,
         leaks: remaining,
-        gpsCount: remaining.filter((r) => Boolean(r.exif.gps)).length,
+        gpsCount: remaining.filter((r) => Boolean(r.exif.gps || r.deep.hasGps)).length,
+        c2paCount: remaining.filter((r) => r.deep.hasC2pa).length,
+        aiCount: remaining.filter((r) => r.deep.hasAiPrompt).length,
       });
       if (cleaned > 0) {
         onChanged();
         onToast?.(
           isTr
-            ? `${cleaned} görselden EXIF/GPS üstverisi temizlendi.`
-            : `Stripped EXIF/GPS metadata from ${cleaned} image(s).`
+            ? `${cleaned} görselden üstveri temizlendi${losslessCount > 0 ? ` (${losslessCount} kayıpsız JPEG)` : ''}.`
+            : `Stripped metadata from ${cleaned} image(s)${losslessCount > 0 ? ` (${losslessCount} lossless JPEG)` : ''}.`
         );
       } else {
         onToast?.(
@@ -809,10 +854,17 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
                       </div>
 
                       <div className="space-y-1.5">
-                        {exifAudit.leaks.map(({item, exif}) => (
+                        {(exifAudit.c2paCount > 0 || exifAudit.aiCount > 0) && (
+                          <p className="rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-3 py-1.5 text-[11px] font-bold text-indigo-900 dark:text-indigo-200">
+                            {isTr
+                              ? `${exifAudit.c2paCount > 0 ? `${exifAudit.c2paCount} C2PA` : ''}${exifAudit.c2paCount > 0 && exifAudit.aiCount > 0 ? ' · ' : ''}${exifAudit.aiCount > 0 ? `${exifAudit.aiCount} AI Prompt` : ''} tespit edildi.`
+                              : `Detected ${exifAudit.c2paCount > 0 ? `${exifAudit.c2paCount} C2PA` : ''}${exifAudit.c2paCount > 0 && exifAudit.aiCount > 0 ? ' · ' : ''}${exifAudit.aiCount > 0 ? `${exifAudit.aiCount} AI Prompt` : ''}.`}
+                          </p>
+                        )}
+                        {exifAudit.leaks.map(({item, exif, deep}) => (
                           <div
                             key={item.id}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs"
+                            className="flex items-start justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs"
                           >
                             <div className="min-w-0 flex-1">
                               <p className="truncate font-bold text-[var(--ink)]">{item.name}</p>
@@ -820,22 +872,50 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
                                 {[
                                   exif.camera,
                                   exif.dateTaken,
-                                  `${exif.tagCount} EXIF`,
+                                  exif.tagCount > 0 ? `${exif.tagCount} EXIF` : '',
+                                  deep.aiPrompts.length > 0
+                                    ? isTr
+                                      ? `${deep.aiPrompts.length} AI prompt`
+                                      : `${deep.aiPrompts.length} AI prompt(s)`
+                                    : '',
                                 ]
                                   .filter(Boolean)
-                                  .join(' · ')}
+                                  .join(' · ') || deep.summary}
                               </p>
                             </div>
-                            {exif.gps ? (
-                              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/12 px-2 py-0.5 text-[10px] font-extrabold text-rose-700 dark:text-rose-300">
-                                <MapPin className="h-3 w-3" />
-                                GPS
-                              </span>
-                            ) : (
-                              <span className="shrink-0 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
-                                EXIF
-                              </span>
-                            )}
+                            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                              {(exif.gps || deep.hasGps) && (
+                                <span className="inline-flex items-center gap-0.5 rounded-lg border border-rose-500/40 bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-extrabold text-rose-700 dark:text-rose-300">
+                                  <MapPin className="h-2.5 w-2.5" />
+                                  GPS
+                                </span>
+                              )}
+                              {deep.hasC2pa && (
+                                <span className="rounded-lg border border-indigo-500/40 bg-indigo-500/12 px-1.5 py-0.5 text-[10px] font-extrabold text-indigo-800 dark:text-indigo-200">
+                                  C2PA
+                                </span>
+                              )}
+                              {deep.hasAiPrompt && (
+                                <span className="rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/12 px-1.5 py-0.5 text-[10px] font-extrabold text-fuchsia-800 dark:text-fuchsia-200">
+                                  AI
+                                </span>
+                              )}
+                              {deep.hasXmp && (
+                                <span className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:text-sky-200">
+                                  XMP
+                                </span>
+                              )}
+                              {deep.hasIptc && (
+                                <span className="rounded-lg border border-teal-500/35 bg-teal-500/10 px-1.5 py-0.5 text-[10px] font-bold text-teal-800 dark:text-teal-200">
+                                  IPTC
+                                </span>
+                              )}
+                              {exif.hasExif && !exif.gps && !deep.hasGps && (
+                                <span className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                  EXIF
+                                </span>
+                              )}
+                            </div>
                           </div>
                         ))}
                       </div>

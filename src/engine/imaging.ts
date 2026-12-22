@@ -2051,3 +2051,325 @@ export async function stitchImagesBlob(
     decoded.forEach((d) => d.bitmap.close());
   }
 }
+
+/* ---------- [V-04] Device Mockup Frame (Phone / Browser) & EXIF Camera Strip Card ---------- */
+
+export type MockupFrameStyle = 'classic' | 'phone' | 'browser' | 'exif_strip';
+export type MockupBgPreset = 'midnight' | 'sunset' | 'emerald' | 'slate';
+
+export interface MockupFrameOptions {
+  style: 'phone' | 'browser' | 'exif_strip';
+  bgPreset?: MockupBgPreset;
+  exifSummary?: string;
+  format?: string;
+  quality?: number;
+  darkStrip?: boolean;
+}
+
+const MOCKUP_BG_GRADIENTS: Record<MockupBgPreset, [string, string, string]> = {
+  midnight: ['#0f172a', '#1e293b', '#312e81'],
+  sunset: ['#7c2d12', '#be185d', '#f59e0b'],
+  emerald: ['#064e3b', '#0f766e', '#10b981'],
+  slate: ['#1e293b', '#475569', '#94a3b8'],
+};
+
+function drawMockupBackdrop(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  preset: MockupBgPreset = 'midnight'
+): void {
+  const [c0, c1, c2] = MOCKUP_BG_GRADIENTS[preset] ?? MOCKUP_BG_GRADIENTS.midnight;
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, c0);
+  grad.addColorStop(0.55, c1);
+  grad.addColorStop(1, c2);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+}
+
+export function renderMockupToCanvas(
+  bitmap: ImageBitmap,
+  options: MockupFrameOptions
+): HTMLCanvasElement {
+  const imgW = Math.max(1, bitmap.width);
+  const imgH = Math.max(1, bitmap.height);
+  const preset: MockupBgPreset = options.bgPreset ?? 'midnight';
+
+  if (options.style === 'exif_strip') {
+    const pad = Math.max(18, Math.round(Math.min(imgW, imgH) * 0.035));
+    const stripH = Math.max(68, Math.round(imgH * 0.14));
+    const outW = imgW + pad * 2;
+    const outH = imgH + pad + stripH;
+    const {canvas, ctx} = createCanvas(outW, outH, false);
+
+    const isDark = Boolean(options.darkStrip);
+    ctx.fillStyle = isDark ? '#0f172a' : '#ffffff';
+    ctx.fillRect(0, 0, outW, outH);
+
+    // Subtle photo frame border
+    const imgX = pad;
+    const imgY = pad;
+    ctx.drawImage(bitmap, imgX, imgY, imgW, imgH);
+
+    // Bottom EXIF / camera info strip
+    const textCenterY = imgY + imgH + stripH / 2;
+    const rawSummary = (options.exifSummary || '').trim();
+    const fallbackMeta = `${imgW} × ${imgH} px`;
+    const primaryLine = rawSummary || fallbackMeta;
+    const fontSize = Math.max(16, Math.min(44, Math.round(stripH * 0.31)));
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = isDark ? '#f8fafc' : '#0f172a';
+    ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.fillText(primaryLine, outW / 2, rawSummary ? textCenterY - fontSize * 0.42 : textCenterY, outW - pad * 2);
+
+    if (rawSummary) {
+      const subSize = Math.max(12, Math.round(fontSize * 0.68));
+      ctx.fillStyle = isDark ? '#94a3b8' : '#64748b';
+      ctx.font = `600 ${subSize}px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif`;
+      ctx.fillText(fallbackMeta, outW / 2, textCenterY + fontSize * 0.56, outW - pad * 2);
+    }
+
+    return canvas;
+  }
+
+  if (options.style === 'browser') {
+    const pad = Math.max(28, Math.round(Math.min(imgW, imgH) * 0.08));
+    const chromeH = Math.max(38, Math.round(imgW * 0.055));
+    const winW = imgW;
+    const winH = imgH + chromeH;
+    const outW = winW + pad * 2;
+    const outH = winH + pad * 2;
+    const radius = Math.max(12, Math.round(Math.min(winW, winH) * 0.028));
+
+    const {canvas, ctx} = createCanvas(outW, outH, false);
+    drawMockupBackdrop(ctx, outW, outH, preset);
+
+    // Drop shadow behind browser window
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+    ctx.shadowBlur = Math.max(22, Math.round(pad * 0.72));
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = Math.max(10, Math.round(pad * 0.28));
+    ctx.fillStyle = '#0f172a';
+    roundRectPath(ctx, pad, pad, winW, winH, radius);
+    ctx.fill();
+    ctx.restore();
+
+    // Clip browser window
+    ctx.save();
+    roundRectPath(ctx, pad, pad, winW, winH, radius);
+    ctx.clip();
+
+    // Top browser bar
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(pad, pad, winW, chromeH);
+
+    // Traffic light dots
+    const dotR = Math.max(4.5, Math.round(chromeH * 0.14));
+    const dotY = pad + chromeH / 2;
+    const dotStart = pad + Math.round(chromeH * 0.55);
+    const dotGap = Math.round(dotR * 3.1);
+    const dots = ['#ef4444', '#f59e0b', '#22c55e'];
+    dots.forEach((color, idx) => {
+      ctx.beginPath();
+      ctx.fillStyle = color;
+      ctx.arc(dotStart + idx * dotGap, dotY, dotR, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Subtle URL pill
+    const pillW = Math.max(80, Math.round(winW * 0.46));
+    const pillH = Math.max(16, Math.round(chromeH * 0.5));
+    const pillX = pad + (winW - pillW) / 2;
+    const pillY = pad + (chromeH - pillH) / 2;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+    roundRectPath(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+    ctx.fill();
+
+    // Main image inside browser content area
+    ctx.drawImage(bitmap, pad, pad + chromeH, imgW, imgH);
+    ctx.restore();
+
+    // Subtle rim border
+    ctx.save();
+    roundRectPath(ctx, pad, pad, winW, winH, radius);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = Math.max(1.5, Math.round(winW * 0.002));
+    ctx.stroke();
+    ctx.restore();
+
+    return canvas;
+  }
+
+  // Phone mockup style
+  const bezel = Math.max(14, Math.round(Math.min(imgW, imgH) * 0.045));
+  const pad = Math.max(28, Math.round(Math.min(imgW, imgH) * 0.095));
+  const deviceW = imgW + bezel * 2;
+  const deviceH = imgH + bezel * 2;
+  const outW = deviceW + pad * 2;
+  const outH = deviceH + pad * 2;
+  const outerR = Math.max(24, Math.round(Math.min(deviceW, deviceH) * 0.095));
+  const innerR = Math.max(14, outerR - Math.round(bezel * 0.65));
+
+  const {canvas, ctx} = createCanvas(outW, outH, false);
+  drawMockupBackdrop(ctx, outW, outH, preset);
+
+  // Drop shadow behind phone chassis
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
+  ctx.shadowBlur = Math.max(24, Math.round(pad * 0.78));
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = Math.max(12, Math.round(pad * 0.3));
+  ctx.fillStyle = '#0b1120';
+  roundRectPath(ctx, pad, pad, deviceW, deviceH, outerR);
+  ctx.fill();
+  ctx.restore();
+
+  // Metallic rim highlight
+  ctx.save();
+  roundRectPath(ctx, pad, pad, deviceW, deviceH, outerR);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = Math.max(2, Math.round(bezel * 0.14));
+  ctx.stroke();
+  ctx.restore();
+
+  // Inner screen clip + image
+  const sx = pad + bezel;
+  const sy = pad + bezel;
+  ctx.save();
+  roundRectPath(ctx, sx, sy, imgW, imgH, innerR);
+  ctx.clip();
+  ctx.drawImage(bitmap, sx, sy, imgW, imgH);
+
+  // Subtle dynamic-island pill notch at top center
+  const notchW = Math.max(44, Math.round(imgW * 0.24));
+  const notchH = Math.max(12, Math.round(Math.min(imgW, imgH) * 0.042));
+  const notchX = sx + (imgW - notchW) / 2;
+  const notchY = sy + Math.max(6, Math.round(bezel * 0.45));
+  ctx.fillStyle = '#020617';
+  roundRectPath(ctx, notchX, notchY, notchW, notchH, notchH / 2);
+  ctx.fill();
+  ctx.restore();
+
+  return canvas;
+}
+
+export async function renderMockupFrameToBlob(
+  file: Blob,
+  options: MockupFrameOptions
+): Promise<Blob> {
+  const decoded = await decodeImage(file, 3200);
+  let canvas: HTMLCanvasElement | null = null;
+  try {
+    canvas = renderMockupToCanvas(decoded.bitmap, options);
+    const fmt = options.format ? normalizeImageFormat(options.format) : 'png';
+    return await canvasToBlob(canvas, fmt, options.quality ?? 92);
+  } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    decoded.bitmap.close();
+  }
+}
+
+/* ---------- [V-06] OCR Pre-Processing (Adaptive Otsu Threshold) ---------- */
+
+export function applyAdaptiveOcrPreprocess(
+  canvas: HTMLCanvasElement,
+  options?: {contrastBoost?: boolean; grayscale?: boolean}
+): {canvas: HTMLCanvasElement; threshold: number} {
+  const ctx = canvas.getContext('2d', {willReadFrequently: true});
+  if (!ctx) return {canvas, threshold: 128};
+
+  const w = canvas.width;
+  const h = canvas.height;
+  const total = w * h;
+  if (total === 0) return {canvas, threshold: 128};
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  const gray = new Uint8Array(total);
+  const hist = new Uint32Array(256);
+
+  let minLum = 255;
+  let maxLum = 0;
+  for (let i = 0; i < total; i++) {
+    const o = i * 4;
+    const lum = Math.round(d[o] * 0.299 + d[o + 1] * 0.587 + d[o + 2] * 0.114);
+    gray[i] = lum;
+    if (lum < minLum) minLum = lum;
+    if (lum > maxLum) maxLum = lum;
+  }
+
+  const contrastBoost = options?.contrastBoost !== false;
+  const span = maxLum - minLum;
+  if (contrastBoost && span > 8 && span < 245) {
+    const scale = 255 / span;
+    for (let i = 0; i < total; i++) {
+      const stretched = Math.max(0, Math.min(255, Math.round((gray[i] - minLum) * scale)));
+      gray[i] = stretched;
+      hist[stretched] += 1;
+    }
+  } else {
+    for (let i = 0; i < total; i++) {
+      hist[gray[i]] += 1;
+    }
+  }
+
+  // Otsu's method for optimal binarization threshold
+  let sumAll = 0;
+  for (let t = 0; t < 256; t++) {
+    sumAll += t * hist[t];
+  }
+
+  let sumB = 0;
+  let weightB = 0;
+  let maxVariance = -1;
+  let threshold = 128;
+
+  for (let t = 0; t < 256; t++) {
+    weightB += hist[t];
+    if (weightB === 0) continue;
+    const weightF = total - weightB;
+    if (weightF === 0) break;
+
+    sumB += t * hist[t];
+    const meanB = sumB / weightB;
+    const meanF = (sumAll - sumB) / weightF;
+    const diff = meanB - meanF;
+    const variance = weightB * weightF * diff * diff;
+    if (variance > maxVariance) {
+      maxVariance = variance;
+      threshold = t;
+    }
+  }
+
+  const binarize = !options?.grayscale;
+  for (let i = 0; i < total; i++) {
+    const v = binarize ? (gray[i] >= threshold ? 255 : 0) : gray[i];
+    const o = i * 4;
+    d[o] = v;
+    d[o + 1] = v;
+    d[o + 2] = v;
+    d[o + 3] = 255;
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  return {canvas, threshold};
+}
+
+export async function preprocessImageForOcr(file: Blob): Promise<HTMLCanvasElement> {
+  const decoded = await decodeImage(file, 2600);
+  try {
+    const {canvas, ctx} = createCanvas(decoded.width, decoded.height, true);
+    ctx.drawImage(decoded.bitmap, 0, 0);
+    applyAdaptiveOcrPreprocess(canvas, {contrastBoost: true, grayscale: false});
+    return canvas;
+  } finally {
+    decoded.bitmap.close();
+  }
+}

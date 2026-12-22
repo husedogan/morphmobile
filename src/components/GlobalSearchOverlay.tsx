@@ -311,6 +311,17 @@ export const GlobalSearchOverlay: React.FC<GlobalSearchOverlayProps> = ({
                   {hit.subtitle && (
                     <p className="truncate text-[10.5px] text-[var(--muted)]">{hit.subtitle}</p>
                   )}
+                  {(hit.matchedVia === 'tag' || hit.matchedVia === 'folder') && (
+                    <p className="mt-0.5 truncate text-[10px] font-semibold text-[var(--accent-text)]">
+                      {hit.matchedVia === 'folder'
+                        ? isTr
+                          ? `Klasör: ${hit.folderName || ''}`
+                          : `Folder: ${hit.folderName || ''}`
+                        : isTr
+                          ? `Etiket: ${(hit.tags || []).slice(0, 3).map((t) => `#${t}`).join(' ')}`
+                          : `Tag: ${(hit.tags || []).slice(0, 3).map((t) => `#${t}`).join(' ')}`}
+                    </p>
+                  )}
                 </div>
                 {hit.badge && (
                   <span className="shrink-0 rounded-md border border-[var(--line)] bg-[var(--inset)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--muted)]">

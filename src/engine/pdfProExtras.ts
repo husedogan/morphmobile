@@ -38,6 +38,135 @@ export interface PdfSpaceAuditResult {
   estimatedSavingsPct: number;
 }
 
+export interface PdfClassificationResult {
+  kind: 'text' | 'scanned' | 'hybrid';
+  totalPages: number;
+  textPages: number;
+  scannedPages: number;
+  avgCharsPerPage: number;
+  recommendOcr: boolean;
+}
+
+/**
+ * Classifies a PDF as text-based, scanned (image-only), or hybrid by sampling
+ * page text content via pdf.js (with a Node-safe fallback when DOM/worker is unavailable).
+ */
+export async function classifyPdfContent(
+  file: File | Blob
+): Promise<PdfClassificationResult> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const MIN_TEXT_CHARS = 40;
+  const MAX_SAMPLE_PAGES = 12;
+
+  try {
+    const pdfjsLib = await import('pdfjs-dist');
+    const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
+    if (!isBrowser) {
+      throw new Error('DOM unavailable');
+    }
+    const {ensurePdfWorker} = await import('./pdfOps');
+    await ensurePdfWorker();
+    const task = pdfjsLib.getDocument({data: bytes.slice()});
+    const pdf = await task.promise;
+    try {
+      const totalPages = Math.max(0, pdf.numPages || 0);
+      if (totalPages === 0) {
+        return {
+          kind: 'scanned',
+          totalPages: 0,
+          textPages: 0,
+          scannedPages: 0,
+          avgCharsPerPage: 0,
+          recommendOcr: false,
+        };
+      }
+
+      const sampleIndices: number[] = [];
+      if (totalPages <= MAX_SAMPLE_PAGES) {
+        for (let i = 1; i <= totalPages; i++) sampleIndices.push(i);
+      } else {
+        const step = (totalPages - 1) / (MAX_SAMPLE_PAGES - 1);
+        const seen = new Set<number>();
+        for (let k = 0; k < MAX_SAMPLE_PAGES; k++) {
+          const idx = Math.max(1, Math.min(totalPages, Math.round(1 + k * step)));
+          if (!seen.has(idx)) {
+            seen.add(idx);
+            sampleIndices.push(idx);
+          }
+        }
+      }
+
+      let sampledTextPages = 0;
+      let sampledScannedPages = 0;
+      let totalChars = 0;
+
+      for (const pageNum of sampleIndices) {
+        const page = await pdf.getPage(pageNum);
+        try {
+          const content = await page.getTextContent();
+          let charCount = 0;
+          for (const item of content.items) {
+            if (item && typeof (item as {str?: unknown}).str === 'string') {
+              charCount += (item as {str: string}).str.replace(/\s+/g, '').length;
+            }
+          }
+          totalChars += charCount;
+          if (charCount >= MIN_TEXT_CHARS) sampledTextPages++;
+          else sampledScannedPages++;
+        } finally {
+          page.cleanup?.();
+        }
+      }
+
+      const sampledCount = Math.max(1, sampleIndices.length);
+      const avgCharsPerPage = Math.round(totalChars / sampledCount);
+      const textPages =
+        sampledCount === totalPages
+          ? sampledTextPages
+          : Math.round((sampledTextPages / sampledCount) * totalPages);
+      const scannedPages = Math.max(0, totalPages - textPages);
+
+      const kind: 'text' | 'scanned' | 'hybrid' =
+        sampledScannedPages === 0
+          ? 'text'
+          : sampledTextPages === 0
+            ? 'scanned'
+            : 'hybrid';
+
+      const recommendOcr =
+        kind === 'scanned' || (kind === 'hybrid' && scannedPages >= textPages);
+
+      return {
+        kind,
+        totalPages,
+        textPages,
+        scannedPages,
+        avgCharsPerPage,
+        recommendOcr,
+      };
+    } finally {
+      await task.destroy().catch(() => {});
+    }
+  } catch {
+    // Node-safe / worker-less fallback using pdf-lib page count
+    let totalPages = 0;
+    try {
+      const doc = await PDFDocument.load(bytes, {ignoreEncryption: true});
+      totalPages = doc.getPageCount();
+    } catch {
+      totalPages = 0;
+    }
+    return {
+      kind: totalPages > 0 ? 'hybrid' : 'scanned',
+      totalPages,
+      textPages: 0,
+      scannedPages: totalPages,
+      avgCharsPerPage: 0,
+      recommendOcr: false,
+    };
+  }
+}
+
 export interface PdfFormFieldEntry {
   name: string;
   kind: 'text' | 'checkbox' | 'dropdown' | 'radio';

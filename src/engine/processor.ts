@@ -15,6 +15,8 @@ import {BatchRenameRules, computeBatchRenamedNames, generateFileHashReportBlob} 
 import {
   CollageCellTransform,
   FilterPreset,
+  MockupBgPreset,
+  MockupFrameStyle,
   PerspectiveCorners,
   RedactBox,
   RedactStyle,
@@ -35,7 +37,9 @@ import {
   generateIconPackZipBlob,
   normalizeImageFormat,
   passportGridImageBlob,
+  preprocessImageForOcr,
   redactImageBlob,
+  renderMockupFrameToBlob,
   scanDocImageBlob,
   socialFitImageBlob,
   splitImageGridBlobs,
@@ -96,7 +100,18 @@ export type ToolOptions =
       format: string;
       quality: number;
     }
-  | {kind: 'frame'; color: string; padding: number; radius: number; shadow: boolean; format: string; quality?: number}
+  | {
+      kind: 'frame';
+      color: string;
+      padding: number;
+      radius: number;
+      shadow: boolean;
+      format: string;
+      quality?: number;
+      style?: MockupFrameStyle;
+      bgPreset?: MockupBgPreset;
+      exifSummary?: string;
+    }
   | {
       kind: 'collage';
       columns: number;
@@ -161,7 +176,7 @@ export type ToolOptions =
   | {kind: 'pdfToImages'; format: string; quality: number; maxDim?: number}
   | {kind: 'batchRename'; rules: BatchRenameRules}
   | {kind: 'fileHashInfo'; format: 'txt' | 'json'; expectedSha256?: string}
-  | {kind: 'ocrText'; ocrLang: 'tur' | 'eng' | 'tur+eng'; precomputedText?: string}
+  | {kind: 'ocrText'; ocrLang: 'tur' | 'eng' | 'tur+eng'; precomputedText?: string; ocrPreprocess?: boolean}
   | {kind: 'fileEncrypt'; password: string}
   | {kind: 'fileDecrypt'; password: string};
 
@@ -343,15 +358,26 @@ export async function runLocalTool(
           : {kind: 'frame' as const, color: '#192B43', padding: 48, radius: 24, shadow: true, format: 'jpg'};
       onProgress(0.35, files[0].name);
       const fmt = normalizeImageFormat(opts.format);
-      const blob = await frameImageBlob(files[0].file, {
-        backgroundColor: opts.color,
-        padding: opts.padding,
-        radius: opts.radius,
-        shadow: opts.shadow,
-        format: fmt,
-        quality: opts.quality ?? 92,
-      });
-      outputs.push({name: `${files[0].baseName}-framed.${fmt}`, blob});
+      if (opts.style && opts.style !== 'classic') {
+        const blob = await renderMockupFrameToBlob(files[0].file, {
+          style: opts.style,
+          bgPreset: opts.bgPreset,
+          exifSummary: opts.exifSummary,
+          format: fmt,
+          quality: opts.quality ?? 92,
+        });
+        outputs.push({name: `${files[0].baseName}-${opts.style}.${fmt}`, blob});
+      } else {
+        const blob = await frameImageBlob(files[0].file, {
+          backgroundColor: opts.color,
+          padding: opts.padding,
+          radius: opts.radius,
+          shadow: opts.shadow,
+          format: fmt,
+          quality: opts.quality ?? 92,
+        });
+        outputs.push({name: `${files[0].baseName}-framed.${fmt}`, blob});
+      }
       break;
     }
 
@@ -828,14 +854,18 @@ export async function runLocalTool(
         checkAbort();
         const f = files[i];
         onProgress((i / files.length) * 0.9, `OCR: ${f.name}`);
-        const res = await Tesseract.recognize(f.file, opts.ocrLang, {
-          logger: (m) => {
-            if (typeof m.progress === 'number') {
-              const frac = (i + m.progress) / files.length;
-              onProgress(Math.min(0.95, frac), `${f.name} (${Math.round(m.progress * 100)}%)`);
-            }
-          },
-        });
+        const res = await Tesseract.recognize(
+          opts.ocrPreprocess ? await preprocessImageForOcr(f.file) : f.file,
+          opts.ocrLang,
+          {
+            logger: (m) => {
+              if (typeof m.progress === 'number') {
+                const frac = (i + m.progress) / files.length;
+                onProgress(Math.min(0.95, frac), `${f.name} (${Math.round(m.progress * 100)}%)`);
+              }
+            },
+          }
+        );
         const text = (res.data?.text || '').trim();
         if (files.length > 1) {
           chunks.push(`===== ${f.name} =====\n${text}`);

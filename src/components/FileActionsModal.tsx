@@ -24,7 +24,12 @@ import {
 } from 'lucide-react';
 import {Lang, t} from '../data/i18n';
 import {PickedFile} from '../data/models';
-import {InspectedFileInfo, blobToDataUrl, inspectPickedFile} from '../engine/fileInspector';
+import {
+  InspectedFileInfo,
+  auditFileExtensionSafety,
+  blobToDataUrl,
+  inspectPickedFile,
+} from '../engine/fileInspector';
 
 // [Roadmap 3C] Pure-TS RFC 1321 MD5 implementation (Web Crypto omits MD5)
 function computeMd5Hex(input: Uint8Array): string {
@@ -225,6 +230,12 @@ export const FileActionsModal: React.FC<FileActionsModalProps> = ({
       alive = false;
     };
   }, [open, activeFile]);
+
+  // [U-02] Extension / double-extension safety audit for active file
+  const extensionAudit = useMemo(
+    () => (activeFile ? auditFileExtensionSafety(activeFile.name, activeFile.mime) : null),
+    [activeFile]
+  );
 
   // [Roadmap 3C] Inline Hash Comparator matching against MD5, SHA-1, SHA-256, SHA-512
   const hashVerification = useMemo(() => {
@@ -640,6 +651,30 @@ export const FileActionsModal: React.FC<FileActionsModalProps> = ({
             )}
 
             <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-4">
+              {extensionAudit && !extensionAudit.safe && (
+                <div
+                  role="alert"
+                  className={`mb-3 flex items-start gap-2 rounded-xl border px-3 py-2 text-[11px] leading-snug ${
+                    extensionAudit.severity === 'danger'
+                      ? 'border-rose-500/45 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                      : 'border-amber-500/45 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                  }`}
+                >
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="font-bold">
+                      {extensionAudit.severity === 'danger'
+                        ? isTr
+                          ? 'Güvenlik Uyarısı: Şüpheli Dosya Uzantısı'
+                          : 'Security Warning: Suspicious File Extension'
+                        : isTr
+                          ? 'Dikkat: Çalıştırılabilir / Riskli Uzantı'
+                          : 'Caution: Executable / Risky Extension'}
+                    </p>
+                    <p className="opacity-90">{extensionAudit.warnings.join(' · ')}</p>
+                  </div>
+                </div>
+              )}
               {loadingInfo || !info ? (
                 <p className="text-xs text-[var(--muted)]">{t('Working', lang)}</p>
               ) : (

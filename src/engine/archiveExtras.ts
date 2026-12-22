@@ -5,7 +5,7 @@
  * - Enforces strict zip-slip path sanitization, entry count limits, and total decompressed byte caps.
  */
 
-export type ArchiveFormat = 'zip' | 'rar' | '7z' | 'unknown';
+export type ArchiveFormat = 'zip' | 'rar' | '7z' | 'tar' | 'tgz' | 'gz' | 'unknown';
 
 export interface ExtractedArchiveEntry {
   path: string;
@@ -62,13 +62,37 @@ export function detectArchiveFormat(fileName: string, bytes?: Uint8Array): Archi
     ) {
       return 'zip';
     }
+    // GZIP magic: 1F 8B
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+      const lower = fileName.trim().toLowerCase();
+      if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) return 'tgz';
+      return 'gz';
+    }
+    // TAR USTAR magic: "ustar" at offset 257
+    if (
+      bytes.length >= 262 &&
+      bytes[257] === 0x75 &&
+      bytes[258] === 0x73 &&
+      bytes[259] === 0x74 &&
+      bytes[260] === 0x61 &&
+      bytes[261] === 0x72
+    ) {
+      return 'tar';
+    }
   }
 
   const lower = fileName.trim().toLowerCase();
+  if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) return 'tgz';
+  if (lower.endsWith('.gz')) return 'gz';
+  if (lower.endsWith('.tar')) return 'tar';
   if (lower.endsWith('.rar')) return 'rar';
   if (lower.endsWith('.7z')) return '7z';
   if (lower.endsWith('.zip') || lower.endsWith('.cbz') || lower.endsWith('.epub')) return 'zip';
   return 'unknown';
+}
+
+export function isTarOrGzipName(name: string): boolean {
+  return /\.(tar|tar\.gz|tgz|gz)$/i.test(name.trim());
 }
 
 /**
@@ -362,4 +386,268 @@ export async function createSevenZipArchive(
   mod.callMain(['a', '-t7z', outArchive, ...inputPaths]);
   const archiveBytes = new Uint8Array(mod.FS.readFile(outArchive));
   return archiveBytes;
+}
+
+// ---------- Pure-JS USTAR TAR & Web-Standard GZIP Support (zero new packages) ----------
+
+const TAR_BLOCK = 512;
+const textDecoderUtf8 = new TextDecoder('utf-8', {fatal: false});
+const textEncoderUtf8 = new TextEncoder();
+
+function readTarString(block: Uint8Array, start: number, length: number): string {
+  let end = start;
+  const limit = Math.min(block.length, start + length);
+  while (end < limit && block[end] !== 0) end++;
+  return textDecoderUtf8.decode(block.subarray(start, end)).trim();
+}
+
+function readTarOctal(block: Uint8Array, start: number, length: number): number {
+  const raw = readTarString(block, start, length).replace(/\s+/g, '');
+  if (!raw) return 0;
+  const parsed = parseInt(raw, 8);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+function isAllZeroBlock(block: Uint8Array, offset: number): boolean {
+  const end = Math.min(block.length, offset + TAR_BLOCK);
+  for (let i = offset; i < end; i++) {
+    if (block[i] !== 0) return false;
+  }
+  return true;
+}
+
+function writeTarString(buf: Uint8Array, offset: number, length: number, value: string): void {
+  const encoded = textEncoderUtf8.encode(value);
+  const copyLen = Math.min(encoded.length, length);
+  buf.set(encoded.subarray(0, copyLen), offset);
+}
+
+function writeTarOctal(buf: Uint8Array, offset: number, length: number, value: number): void {
+  const oct = Math.max(0, Math.floor(value)).toString(8).padStart(length - 1, '0');
+  writeTarString(buf, offset, length - 1, oct);
+  buf[offset + length - 1] = 0;
+}
+
+export interface TarListEntry {
+  path: string;
+  size: number;
+  isDir: boolean;
+}
+
+export interface TarExtractResult {
+  entries: ExtractedArchiveEntry[];
+  skippedUnsafeCount: number;
+  truncatedByLimit: boolean;
+}
+
+/**
+ * Lists entries inside a USTAR / POSIX `.tar` byte buffer without copying file payloads.
+ */
+export function listTarEntries(bytes: Uint8Array): TarListEntry[] {
+  const out: TarListEntry[] = [];
+  let offset = 0;
+  while (offset + TAR_BLOCK <= bytes.length) {
+    if (isAllZeroBlock(bytes, offset)) break;
+    const rawName = readTarString(bytes, offset, 100);
+    const size = readTarOctal(bytes, offset + 124, 12);
+    const typeFlag = String.fromCharCode(bytes[offset + 156] || 0);
+    const magic = readTarString(bytes, offset + 257, 6);
+    const prefix = magic.startsWith('ustar') ? readTarString(bytes, offset + 345, 155) : '';
+    const fullName = prefix ? `${prefix}/${rawName}` : rawName;
+    const dataOffset = offset + TAR_BLOCK;
+    const paddedSize = Math.ceil(size / TAR_BLOCK) * TAR_BLOCK;
+
+    if (fullName && typeFlag !== 'x' && typeFlag !== 'g' && typeFlag !== 'L' && typeFlag !== 'K') {
+      const isDir = typeFlag === '5' || fullName.endsWith('/');
+      out.push({path: fullName, size: isDir ? 0 : size, isDir});
+    }
+
+    offset = dataOffset + paddedSize;
+    if (out.length >= MAX_ARCHIVE_ENTRIES) break;
+  }
+  return out;
+}
+
+/**
+ * Extracts files from a USTAR / POSIX `.tar` byte buffer with strict zip-slip path sanitization
+ * and entry/byte safety caps.
+ */
+export function extractTarEntries(bytes: Uint8Array): TarExtractResult {
+  const entries: ExtractedArchiveEntry[] = [];
+  let skippedUnsafeCount = 0;
+  let totalBytes = 0;
+  let truncatedByLimit = false;
+  let offset = 0;
+
+  while (offset + TAR_BLOCK <= bytes.length) {
+    if (isAllZeroBlock(bytes, offset)) break;
+    const rawName = readTarString(bytes, offset, 100);
+    const size = readTarOctal(bytes, offset + 124, 12);
+    const typeFlag = String.fromCharCode(bytes[offset + 156] || 0);
+    const magic = readTarString(bytes, offset + 257, 6);
+    const prefix = magic.startsWith('ustar') ? readTarString(bytes, offset + 345, 155) : '';
+    const fullName = prefix ? `${prefix}/${rawName}` : rawName;
+    const dataOffset = offset + TAR_BLOCK;
+    const paddedSize = Math.ceil(size / TAR_BLOCK) * TAR_BLOCK;
+
+    const isMeta = typeFlag === 'x' || typeFlag === 'g' || typeFlag === 'L' || typeFlag === 'K';
+    const isDir = typeFlag === '5' || fullName.endsWith('/');
+    const isRegular = typeFlag === '0' || typeFlag === '\0' || typeFlag === '';
+
+    if (fullName && !isMeta && !isDir && isRegular) {
+      const safePath = sanitizeArchiveEntryPath(fullName);
+      if (!safePath) {
+        skippedUnsafeCount++;
+      } else if (entries.length >= MAX_ARCHIVE_ENTRIES) {
+        truncatedByLimit = true;
+        break;
+      } else if (totalBytes + size > MAX_ARCHIVE_TOTAL_BYTES) {
+        truncatedByLimit = true;
+        break;
+      } else {
+        const endOffset = Math.min(bytes.length, dataOffset + size);
+        const content = bytes.slice(dataOffset, endOffset);
+        totalBytes += content.byteLength;
+        entries.push({
+          path: safePath,
+          size: content.byteLength,
+          bytes: content,
+        });
+      }
+    }
+
+    offset = dataOffset + paddedSize;
+  }
+
+  return {
+    entries: entries.sort((a, b) => a.path.localeCompare(b.path)),
+    skippedUnsafeCount,
+    truncatedByLimit,
+  };
+}
+
+/**
+ * Creates a standard USTAR `.tar` archive byte buffer from in-memory files.
+ */
+export function createTarBytes(
+  files: Array<{name: string; bytes: Uint8Array}>
+): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  const nowOct = Math.floor(Date.now() / 1000);
+
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const safeName = sanitizeArchiveEntryPath(f.name) ?? `file_${i + 1}.bin`;
+    const header = new Uint8Array(TAR_BLOCK);
+
+    let namePart = safeName;
+    let prefixPart = '';
+    if (textEncoderUtf8.encode(safeName).length > 100) {
+      const slash = safeName.lastIndexOf('/');
+      if (slash > 0) {
+        prefixPart = safeName.slice(0, slash);
+        namePart = safeName.slice(slash + 1);
+      }
+    }
+
+    writeTarString(header, 0, 100, namePart);
+    writeTarOctal(header, 100, 8, 0o644); // mode
+    writeTarOctal(header, 108, 8, 0); // uid
+    writeTarOctal(header, 116, 8, 0); // gid
+    writeTarOctal(header, 124, 12, f.bytes.byteLength); // size
+    writeTarOctal(header, 136, 12, nowOct); // mtime
+    // checksum placeholder: 8 spaces (0x20)
+    header.fill(0x20, 148, 156);
+    header[156] = 0x30; // '0' regular file
+    writeTarString(header, 257, 6, 'ustar');
+    header[263] = 0x30; // '0'
+    header[264] = 0x30; // '0'
+    if (prefixPart) {
+      writeTarString(header, 345, 155, prefixPart);
+    }
+
+    let checksum = 0;
+    for (let b = 0; b < TAR_BLOCK; b++) checksum += header[b];
+    const cksumStr = checksum.toString(8).padStart(6, '0');
+    writeTarString(header, 148, 6, cksumStr);
+    header[154] = 0;
+    header[155] = 0x20;
+
+    chunks.push(header);
+    if (f.bytes.byteLength > 0) {
+      chunks.push(f.bytes);
+      const rem = f.bytes.byteLength % TAR_BLOCK;
+      if (rem !== 0) {
+        chunks.push(new Uint8Array(TAR_BLOCK - rem));
+      }
+    }
+  }
+
+  // Two 512-byte zero trailer blocks
+  chunks.push(new Uint8Array(TAR_BLOCK * 2));
+
+  const totalLen = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.byteLength;
+  }
+  return out;
+}
+
+async function readStreamToUint8Array(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes?: number
+): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    if (value && value.byteLength > 0) {
+      total += value.byteLength;
+      if (maxBytes !== undefined && total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error('Decompressed data exceeds safety limit.');
+      }
+      chunks.push(value);
+    }
+  }
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Compresses bytes to gzip using Web-standard `CompressionStream`.
+ */
+export async function gzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
+  if (typeof CompressionStream === 'undefined') {
+    throw new Error('CompressionStream is not supported in this runtime.');
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const cs = new CompressionStream('gzip');
+  const stream = new Blob([copy]).stream().pipeThrough(cs);
+  return readStreamToUint8Array(stream);
+}
+
+/**
+ * Decompresses gzip bytes using Web-standard `DecompressionStream` with safety byte cap.
+ */
+export async function gunzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('DecompressionStream is not supported in this runtime.');
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const ds = new DecompressionStream('gzip');
+  const stream = new Blob([copy]).stream().pipeThrough(ds);
+  return readStreamToUint8Array(stream, MAX_ARCHIVE_TOTAL_BYTES);
 }

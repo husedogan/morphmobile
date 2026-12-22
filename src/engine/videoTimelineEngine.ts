@@ -4145,7 +4145,7 @@ export function exportProjectToOtioJson(project: NleProjectState): string {
     name: project.projectName || 'Morph Project',
     global_start_time: rt(0),
     metadata: {
-      morphVersion: '1.4.9-beta.12',
+      morphVersion: '1.4.9-beta.13',
       aspectRatio: project.aspectRatio,
       fps: rate,
     },

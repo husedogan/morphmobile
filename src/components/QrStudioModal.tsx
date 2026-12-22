@@ -16,6 +16,7 @@ import {
   ScanLine,
   Send,
   Share2,
+  ShieldAlert,
   ShieldCheck,
   StopCircle,
   SwitchCamera,
@@ -29,8 +30,14 @@ import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import {Lang} from '../data/i18n';
 import {PickedFile} from '../data/models';
+import {auditUrlSecurity} from '../engine/fileInspector';
 import {saveExportItems} from '../engine/libraryDb';
 import {saveOrDownloadBlob, shareNativeOrWebBlob} from '../engine/nativeBridge';
+import {
+  QrModuleStyle,
+  renderStylizedQrCanvas,
+  renderWifiGuestCardCanvas,
+} from '../engine/qrStylizer';
 import {useModalFocusTrap} from '../utils/focusTrap';
 
 export type QrEccLevel = 'L' | 'M' | 'Q' | 'H';
@@ -331,6 +338,10 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
   const [contactEmail, setContactEmail] = useState('');
   const [qrFg, setQrFg] = useState('#111827');
   const [qrBg, setQrBg] = useState('#FFFFFF');
+  const [qrGradientOn, setQrGradientOn] = useState(false);
+  const [qrGradientTo, setQrGradientTo] = useState('#2563EB');
+  const [qrModuleStyle, setQrModuleStyle] = useState<QrModuleStyle>('square');
+  const [qrCircularEyes, setQrCircularEyes] = useState(false);
   const [qrSize, setQrSize] = useState<number>(512);
   // [Roadmap Stage 3C] ECC selector & Center Logo Overlay state
   const [eccLevel, setEccLevel] = useState<QrEccLevel>(defaultEcc ?? 'M');
@@ -454,12 +465,27 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
         canvas.width = qrSize;
         canvas.height = qrSize;
 
-        await QRCode.toCanvas(canvas, payloadString, {
-          width: qrSize,
-          margin: 2,
-          errorCorrectionLevel: eccLevel,
-          color: {dark: qrFg, light: qrBg},
-        });
+        const useStylizer =
+          qrModuleStyle !== 'square' || qrCircularEyes || (qrGradientOn && Boolean(qrGradientTo));
+        if (useStylizer) {
+          renderStylizedQrCanvas(canvas, payloadString, {
+            size: qrSize,
+            margin: 2,
+            errorCorrectionLevel: eccLevel,
+            fg: qrFg,
+            bg: qrBg,
+            gradientTo: qrGradientOn ? qrGradientTo : undefined,
+            moduleStyle: qrModuleStyle,
+            circularEyes: qrCircularEyes,
+          });
+        } else {
+          await QRCode.toCanvas(canvas, payloadString, {
+            width: qrSize,
+            margin: 2,
+            errorCorrectionLevel: eccLevel,
+            color: {dark: qrFg, light: qrBg},
+          });
+        }
 
         if (logoDataUrl) {
           const ctx = canvas.getContext('2d');
@@ -528,7 +554,7 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
     return () => {
       alive = false;
     };
-  }, [open, tab, payloadString, qrSize, qrFg, qrBg, eccLevel, logoDataUrl, isTr]);
+  }, [open, tab, payloadString, qrSize, qrFg, qrBg, qrGradientOn, qrGradientTo, qrModuleStyle, qrCircularEyes, eccLevel, logoDataUrl, isTr]);
 
   // [Roadmap Stage 3C] Center logo upload handler (downscales to crisp max 256px PNG & recommends ECC H)
   const handlePickLogo = async (file: File) => {
@@ -762,6 +788,30 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
     await exportQrBlob(blob, `morph-qr-${Date.now()}.svg`, 'image/svg+xml', 'SVG');
   };
 
+  // [V-01] 1-tap printable Wi-Fi Guest Card PNG export
+  const handleDownloadWifiCard = async () => {
+    if (!wifiSsid.trim() || exporting) return;
+    try {
+      const cardCanvas = renderWifiGuestCardCanvas({
+        ssid: wifiSsid.trim(),
+        password: wifiPass,
+        security: wifiSec,
+        lang,
+        fg: qrFg,
+        bg: qrBg,
+        gradientTo: qrGradientOn ? qrGradientTo : undefined,
+        moduleStyle: qrModuleStyle === 'square' ? 'rounded' : qrModuleStyle,
+        circularEyes: qrCircularEyes,
+      });
+      const dataUrl = cardCanvas.toDataURL('image/png');
+      const blob = dataUrlToBlob(dataUrl, 'image/png');
+      const safeSsid = wifiSsid.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 24) || 'guest';
+      await exportQrBlob(blob, `morph-wifi-card-${safeSsid}.png`, 'image/png', isTr ? 'Wi-Fi Kartı' : 'Wi-Fi Card');
+    } catch {
+      onShowToast?.(isTr ? 'Wi-Fi kartı oluşturulamadı.' : 'Failed to generate Wi-Fi card.');
+    }
+  };
+
   // [Roadmap Stage 1 #13] Native/Web Share button via shareNativeOrWebBlob
   const handleShareQr = async () => {
     if (!qrDataUrl || exporting) return;
@@ -823,6 +873,12 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
 
   const parsedScan = useMemo<ParsedQrPayload | null>(
     () => (scanResult ? parseQrPayload(scanResult) : null),
+    [scanResult]
+  );
+
+  // [U-02] Security audit on decoded/scanned QR text
+  const scanSecurityAudit = useMemo(
+    () => (scanResult ? auditUrlSecurity(scanResult) : null),
     [scanResult]
   );
 
@@ -1126,6 +1182,71 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
                 </select>
               </div>
 
+              {/* [V-01] Artistic / Parametric QR Style Pills */}
+              {contentMode !== 'batch' && (
+                <div className="space-y-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        {id: 'square' as const, tr: 'Kare', en: 'Square'},
+                        {id: 'rounded' as const, tr: 'Yuvarlak', en: 'Rounded'},
+                        {id: 'dots' as const, tr: 'Nokta', en: 'Dots'},
+                      ] as const
+                    ).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setQrModuleStyle(st.id)}
+                        className={`min-h-[38px] rounded-xl border px-2 text-xs font-bold transition-colors ${
+                          qrModuleStyle === st.id
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                            : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {isTr ? st.tr : st.en}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={qrCircularEyes}
+                      onClick={() => setQrCircularEyes((v) => !v)}
+                      className={`min-h-[36px] flex-1 rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
+                        qrCircularEyes
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                          : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {isTr ? 'Yuvarlak Gözler' : 'Round Eyes'}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={qrGradientOn}
+                      onClick={() => setQrGradientOn((v) => !v)}
+                      className={`min-h-[36px] flex-1 rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
+                        qrGradientOn
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                          : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {isTr ? 'Gradyan Renk' : 'Gradient Ink'}
+                    </button>
+                    {qrGradientOn && (
+                      <label className="flex h-[36px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2 text-[11px] font-semibold text-[var(--ink)]">
+                        <span>{isTr ? 'Bitiş' : 'End'}</span>
+                        <input
+                          type="color"
+                          value={qrGradientTo}
+                          onChange={(e) => setQrGradientTo(e.target.value)}
+                          className="h-5 w-5 cursor-pointer rounded border-0 bg-transparent"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* [Roadmap Stage 3C] Error Correction Level (L / M / Q / H) & Center Logo Overlay */}
               <div className="space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
                 <div className="flex items-center justify-between gap-2">
@@ -1279,6 +1400,19 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
                       <span>{isTr ? 'Stüdyo' : 'Studio'}</span>
                     </button>
                   </div>
+
+                  {/* [V-01] 1-tap Printable Wi-Fi Guest Card PNG */}
+                  {contentMode === 'wifi' && (
+                    <button
+                      type="button"
+                      disabled={!wifiSsid.trim() || exporting}
+                      onClick={() => void handleDownloadWifiCard()}
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent-soft)] px-3 text-xs font-bold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                    >
+                      <Wifi className="h-4 w-4 shrink-0" />
+                      <span>{isTr ? 'Wi-Fi Kartı İndir (PNG)' : 'Download Wi-Fi Card (PNG)'}</span>
+                    </button>
+                  )}
                 </>
               )}
             </>
@@ -1411,6 +1545,31 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
               {/* [Roadmap Stage 3C] Smart Action Cards for Wi-Fi, vCard, Tel, Mailto & URL */}
               {parsedScan && (
                 <div className="space-y-3 rounded-2xl border border-[var(--accent)]/40 bg-[var(--inset)] p-4">
+                  {/* [U-02] Security Shield Warning Badge */}
+                  {scanSecurityAudit && !scanSecurityAudit.safe && (
+                    <div
+                      role="alert"
+                      className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-[11px] leading-snug ${
+                        scanSecurityAudit.severity === 'danger'
+                          ? 'border-rose-500/45 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                          : 'border-amber-500/45 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                      }`}
+                    >
+                      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="font-bold">
+                          {scanSecurityAudit.severity === 'danger'
+                            ? isTr
+                              ? 'Güvenlik Uyarısı: Tehlikeli QR İçeriği'
+                              : 'Security Warning: Dangerous QR Content'
+                            : isTr
+                              ? 'Dikkat: Şüpheli Bağlantı / İçerik'
+                              : 'Caution: Suspicious Link / Content'}
+                        </p>
+                        <p className="opacity-90">{scanSecurityAudit.warnings.join(' · ')}</p>
+                      </div>
+                    </div>
+                  )}
                   {parsedScan.kind === 'wifi' && (
                     <>
                       <div className="flex items-center justify-between gap-2">

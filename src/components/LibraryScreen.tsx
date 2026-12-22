@@ -95,6 +95,7 @@ import {
   resolveFolderIconId as resolveCatalogFolderIconId,
 } from '../data/libraryFolderIcons';
 import {UserFeedback} from '../engine/toastPolicy';
+import {normalizeTurkishSearch} from '../engine/globalSearch';
 
 interface LibraryScreenProps {
   items: ExportItem[];
@@ -523,7 +524,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   };
 
   const filtered = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = normalizeTurkishSearch(searchQuery);
+    const tokens = q ? q.split(' ').filter(Boolean) : [];
+    const folderNameById = new Map<string, string>();
+    for (const f of folders) folderNameById.set(f.id, f.name);
+
     const list = items.filter((item) => {
       if (filter !== 'all') {
         const kind = classifyLibraryKind(item);
@@ -537,8 +542,16 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       if (activeFolder !== 'all' && itemTags[item.id] !== activeFolder) {
         return false;
       }
-      if (q && !item.name.toLowerCase().includes(q) && !(item.tool || '').toLowerCase().includes(q)) {
-        return false;
+      if (tokens.length > 0) {
+        const folderName = itemTags[item.id] ? folderNameById.get(itemTags[item.id]) || '' : '';
+        const tagsStr = Array.isArray(item.tags) ? item.tags.join(' ') : '';
+        const extra = item as ExportItem & {notes?: string; summary?: string};
+        const haystack = normalizeTurkishSearch(
+          `${item.name} ${item.tool || ''} ${folderName} ${tagsStr} ${extra.notes || ''} ${extra.summary || ''} ${item.qualityNotice || ''}`
+        );
+        if (!tokens.every((tok) => haystack.includes(tok))) {
+          return false;
+        }
       }
       return true;
     });
@@ -557,7 +570,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       return b.createdAt - a.createdAt;
     });
     return sorted;
-  }, [items, filter, onlyStarred, starredMap, searchQuery, sortBy, activeFolder, itemTags, lang]);
+  }, [items, filter, onlyStarred, starredMap, searchQuery, sortBy, activeFolder, itemTags, folders, lang]);
 
   useEffect(() => {
     // Prune deleted IDs from selection
@@ -1627,8 +1640,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={lang === 'tr' ? 'Dosya ara…' : 'Search files…'}
-                aria-label={lang === 'tr' ? 'Dosya ara…' : 'Search files…'}
+                placeholder={lang === 'tr' ? 'Dosya, etiket veya klasör ara…' : 'Search files, tags, or folders…'}
+                aria-label={lang === 'tr' ? 'Dosya, etiket veya klasör ara…' : 'Search files, tags, or folders…'}
                 className="morph-search-clean min-h-[44px] w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-9 pr-11 text-xs text-[var(--ink)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
               />
               {searchQuery && (
@@ -1998,6 +2011,34 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                     </div>
                     <p className="font-mono-num mt-0.5 flex items-center gap-1 truncate text-[11px] whitespace-nowrap text-[var(--muted)] sm:text-xs">
                       <span>{formatBytes(item.size)}</span>
+                    {(() => {
+                      const nq = normalizeTurkishSearch(searchQuery);
+                      if (!nq) return null;
+                      const toks = nq.split(' ').filter(Boolean);
+                      const normName = normalizeTurkishSearch(item.name);
+                      if (toks.every((tok) => normName.includes(tok))) return null;
+                      const fldName = itemTags[item.id]
+                        ? folders.find((f) => f.id === itemTags[item.id])?.name || ''
+                        : '';
+                      if (fldName && toks.some((tok) => normalizeTurkishSearch(fldName).includes(tok))) {
+                        return (
+                          <span className="ml-1 rounded bg-[var(--accent)]/15 px-1.5 py-0.5 font-sans text-[9.5px] font-bold text-[var(--accent-text)]">
+                            {lang === 'tr' ? `Klasör: ${fldName}` : `Folder: ${fldName}`}
+                          </span>
+                        );
+                      }
+                      const matchedTag = (item.tags || []).find((tg) =>
+                        toks.some((tok) => normalizeTurkishSearch(tg).includes(tok))
+                      );
+                      if (matchedTag) {
+                        return (
+                          <span className="ml-1 rounded bg-[var(--accent)]/15 px-1.5 py-0.5 font-sans text-[9.5px] font-bold text-[var(--accent-text)]">
+                            #{matchedTag}
+                          </span>
+                        );
+                      }
+                      return null;
+                    })()}
                       <span>·</span>
                       {isBlobExpired ? (
                         <span className="font-sans text-[11px] font-semibold text-[var(--warn-text)]">
