@@ -568,3 +568,344 @@ export async function extractPdfEmbeddedImages(
   return out;
 }
 
+/* ---------------- [P-04] Blank-Page Remover ---------------- */
+
+function readPdfPageContentText(doc: PDFDocument, pageNode: PDFDict): {
+  hasXObjectDraw: boolean;
+  hasInlineImage: boolean;
+  estimatedTextChars: number;
+  paintOpCount: number;
+} {
+  let hasXObjects = false;
+  const resources = pageNode.lookupMaybe(PDFName.of('Resources'), PDFDict);
+  if (resources) {
+    const xObj = resources.lookupMaybe(PDFName.of('XObject'), PDFDict);
+    if (xObj && xObj.keys().length > 0) hasXObjects = true;
+  }
+
+  const contentsRaw = pageNode.get(PDFName.of('Contents'));
+  const streams: PDFStream[] = [];
+  if (contentsRaw) {
+    const resolved = doc.context.lookup(contentsRaw);
+    if (resolved instanceof PDFStream) {
+      streams.push(resolved);
+    } else if (resolved instanceof PDFArray) {
+      for (let i = 0; i < resolved.size(); i++) {
+        const s = doc.context.lookup(resolved.get(i));
+        if (s instanceof PDFStream) streams.push(s);
+      }
+    }
+  }
+
+  if (streams.length === 0) {
+    return {hasXObjectDraw: false, hasInlineImage: false, estimatedTextChars: 0, paintOpCount: 0};
+  }
+
+  const decoder = new TextDecoder('latin1');
+  let combined = '';
+  for (const st of streams) {
+    try {
+      const raw = st.getContents();
+      if (raw && raw.length > 0) {
+        combined += '\n' + decoder.decode(raw);
+      }
+    } catch {
+      // Ignore unreadable streams
+    }
+  }
+
+  const hasDoOp = /\bDo\b/.test(combined);
+  const hasInlineImage = /\bBI\b[\s\S]*?\bID\b/.test(combined);
+
+  // Estimate literal text chars inside (...) Tj / TJ operators as Node-safe fallback
+  let estimatedTextChars = 0;
+  const tjMatches = combined.match(/\(([^()]*)\)\s*(?:Tj|'|")/g);
+  if (tjMatches) {
+    for (const m of tjMatches) {
+      const inner = m.slice(1, m.lastIndexOf(')')).replace(/\s+/g, '');
+      estimatedTextChars += inner.length;
+    }
+  }
+  const tjArrMatches = combined.match(/\[([\s\S]*?)\]\s*TJ/g);
+  if (tjArrMatches) {
+    for (const m of tjArrMatches) {
+      const strParts = m.match(/\(([^()]*)\)/g);
+      if (strParts) {
+        for (const sp of strParts) {
+          estimatedTextChars += sp.slice(1, -1).replace(/\s+/g, '').length;
+        }
+      }
+    }
+  }
+
+  const paintOps = combined.match(/(?:^|\s)(?:S|s|f|F|f\*|B|B\*|b|b\*|sh)(?=\s|$)/g);
+  const paintOpCount = paintOps ? paintOps.length : 0;
+
+  return {
+    hasXObjectDraw: hasXObjects && (hasDoOp || combined.length > 0),
+    hasInlineImage,
+    estimatedTextChars,
+    paintOpCount,
+  };
+}
+
+export async function removeBlankPdfPages(
+  file: File | Blob,
+  options?: {minTextChars?: number}
+): Promise<{blob: Blob; removedPages: number[]; keptCount: number}> {
+  const minTextChars = Math.max(0, options?.minTextChars ?? 8);
+  const rawBytes = new Uint8Array(await file.arrayBuffer());
+  const srcDoc = await PDFDocument.load(rawBytes, {ignoreEncryption: true});
+  const total = srcDoc.getPageCount();
+  if (total === 0) throw new Error('PDF has no pages.');
+
+  // Optional pdf.js text extraction (gracefully skipped if unavailable in Node/headless)
+  let pdfJsTextLengths: number[] | null = null;
+  if (typeof window !== 'undefined') {
+    try {
+      const [pdfjsLib, {ensurePdfWorker}] = await Promise.all([
+        import('pdfjs-dist'),
+        import('./pdfOps'),
+      ]);
+      await ensurePdfWorker();
+      const loadingTask = pdfjsLib.getDocument({data: rawBytes.slice()});
+      try {
+        const pdf = await loadingTask.promise;
+        const lengths: number[] = [];
+        for (let p = 1; p <= pdf.numPages; p++) {
+          const pg = await pdf.getPage(p);
+          try {
+            const tc = await pg.getTextContent();
+            const chars = tc.items
+              .map((it) => ('str' in it ? it.str : ''))
+              .join('')
+              .replace(/\s+/g, '').length;
+            lengths.push(chars);
+          } finally {
+            pg.cleanup();
+          }
+        }
+        pdfJsTextLengths = lengths;
+      } finally {
+        await loadingTask.destroy().catch(() => {});
+      }
+    } catch {
+      pdfJsTextLengths = null;
+    }
+  }
+
+  const keptIndices: number[] = [];
+  const removedPages: number[] = [];
+  const pages = srcDoc.getPages();
+
+  for (let i = 0; i < total; i++) {
+    const page = pages[i];
+    const info = readPdfPageContentText(srcDoc, page.node);
+    const textChars =
+      pdfJsTextLengths && typeof pdfJsTextLengths[i] === 'number'
+        ? Math.max(pdfJsTextLengths[i], info.estimatedTextChars)
+        : info.estimatedTextChars;
+
+    const hasContent =
+      textChars >= minTextChars ||
+      info.hasXObjectDraw ||
+      info.hasInlineImage ||
+      info.paintOpCount >= 4;
+
+    if (hasContent) {
+      keptIndices.push(i);
+    } else {
+      removedPages.push(i + 1);
+    }
+  }
+
+  // Always keep at least 1 page
+  if (keptIndices.length === 0) {
+    keptIndices.push(0);
+    const firstRemovedIdx = removedPages.indexOf(1);
+    if (firstRemovedIdx !== -1) removedPages.splice(firstRemovedIdx, 1);
+  }
+
+  if (removedPages.length === 0) {
+    return {
+      blob: new Blob([rawBytes], {type: 'application/pdf'}),
+      removedPages: [],
+      keptCount: total,
+    };
+  }
+
+  const outDoc = await PDFDocument.create();
+  const copied = await outDoc.copyPages(srcDoc, keptIndices);
+  copied.forEach((p) => outDoc.addPage(p));
+  const outBytes = await outDoc.save({useObjectStreams: true});
+  return {
+    blob: new Blob([new Uint8Array(outBytes)], {type: 'application/pdf'}),
+    removedPages,
+    keptCount: keptIndices.length,
+  };
+}
+
+/* ---------------- [P-05] Uniform Page Size (A4 / Letter) & Auto-Crop Whitespace ---------------- */
+
+export async function normalizePdfPageSize(
+  file: File | Blob,
+  preset: 'A4' | 'Letter'
+): Promise<Blob> {
+  const {PDFDocument: DynamicPDFDocument} = await import('pdf-lib');
+  const targetW = preset === 'Letter' ? 612 : 595.28;
+  const targetH = preset === 'Letter' ? 792 : 841.89;
+
+  const srcBytes = await file.arrayBuffer();
+  const srcDoc = await DynamicPDFDocument.load(srcBytes, {ignoreEncryption: true});
+  const total = srcDoc.getPageCount();
+  if (total === 0) throw new Error('PDF has no pages.');
+
+  const outDoc = await DynamicPDFDocument.create();
+  const allIndices = Array.from({length: total}, (_, i) => i);
+  const embeddedPages = await outDoc.embedPdf(srcDoc, allIndices);
+
+  for (const emb of embeddedPages) {
+    const outPage = outDoc.addPage([targetW, targetH]);
+    const scale = Math.min(targetW / Math.max(1, emb.width), targetH / Math.max(1, emb.height));
+    const drawW = emb.width * scale;
+    const drawH = emb.height * scale;
+    outPage.drawPage(emb, {
+      x: (targetW - drawW) / 2,
+      y: (targetH - drawH) / 2,
+      width: drawW,
+      height: drawH,
+    });
+  }
+
+  const outBytes = await outDoc.save({useObjectStreams: true});
+  return new Blob([new Uint8Array(outBytes)], {type: 'application/pdf'});
+}
+
+export async function autoCropPdfWhitespace(
+  file: File | Blob,
+  paddingPt = 12
+): Promise<Blob> {
+  const rawBytes = new Uint8Array(await file.arrayBuffer());
+  const pad = Math.max(0, Math.min(120, Number.isFinite(paddingPt) ? paddingPt : 12));
+
+  // Graceful fallback when DOM / canvas is unavailable (e.g. Node or headless test environment)
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return new Blob([rawBytes], {type: 'application/pdf'});
+  }
+
+  const doc = await PDFDocument.load(rawBytes, {ignoreEncryption: true});
+  const total = doc.getPageCount();
+  if (total === 0) return new Blob([rawBytes], {type: 'application/pdf'});
+
+  try {
+    const [pdfjsLib, {ensurePdfWorker}] = await Promise.all([
+      import('pdfjs-dist'),
+      import('./pdfOps'),
+    ]);
+    await ensurePdfWorker();
+    const loadingTask = pdfjsLib.getDocument({data: rawBytes.slice()});
+    try {
+      const pdf = await loadingTask.promise;
+      const count = Math.min(total, pdf.numPages);
+
+      for (let p = 1; p <= count; p++) {
+        const pdfJsPage = await pdf.getPage(p);
+        const vp1 = pdfJsPage.getViewport({scale: 1});
+        const renderScale = Math.min(1.5, 960 / Math.max(vp1.width, vp1.height, 1));
+        const viewport = pdfJsPage.getViewport({scale: renderScale});
+        const canvas = document.createElement('canvas');
+        try {
+          canvas.width = Math.max(1, Math.round(viewport.width));
+          canvas.height = Math.max(1, Math.round(viewport.height));
+          const ctx = canvas.getContext('2d', {willReadFrequently: true});
+          if (!ctx) continue;
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          await pdfJsPage.render({canvasContext: ctx, viewport, canvas}).promise;
+
+          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const px = imgData.data;
+          const cw = canvas.width;
+          const ch = canvas.height;
+          let minX = cw;
+          let minY = ch;
+          let maxX = -1;
+          let maxY = -1;
+
+          for (let y = 0; y < ch; y++) {
+            const rowOffset = y * cw * 4;
+            for (let x = 0; x < cw; x++) {
+              const i = rowOffset + x * 4;
+              if (px[i + 3] > 10 && (px[i] < 245 || px[i + 1] < 245 || px[i + 2] < 245)) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+              }
+            }
+          }
+
+          if (maxX < minX || maxY < minY) continue; // Blank page: leave unchanged
+
+          const leftR = minX / cw;
+          const rightR = (maxX + 1) / cw;
+          const topR = minY / ch;
+          const bottomR = (maxY + 1) / ch;
+
+          const libPage = doc.getPage(p - 1);
+          const cb = libPage.getCropBox();
+          const cbX = Number.isFinite(cb.x) ? cb.x : 0;
+          const cbY = Number.isFinite(cb.y) ? cb.y : 0;
+          const cbW = cb.width || libPage.getSize().width;
+          const cbH = cb.height || libPage.getSize().height;
+          const rot = ((libPage.getRotation().angle % 360) + 360) % 360;
+
+          let x0: number;
+          let x1: number;
+          let y0: number;
+          let y1: number;
+
+          if (rot === 180) {
+            x0 = cbX + Math.max(0, (1 - rightR) * cbW - pad);
+            x1 = cbX + Math.min(cbW, (1 - leftR) * cbW + pad);
+            y0 = cbY + Math.max(0, topR * cbH - pad);
+            y1 = cbY + Math.min(cbH, bottomR * cbH + pad);
+          } else if (rot === 90) {
+            x0 = cbX + Math.max(0, topR * cbW - pad);
+            x1 = cbX + Math.min(cbW, bottomR * cbW + pad);
+            y0 = cbY + Math.max(0, leftR * cbH - pad);
+            y1 = cbY + Math.min(cbH, rightR * cbH + pad);
+          } else if (rot === 270) {
+            x0 = cbX + Math.max(0, (1 - bottomR) * cbW - pad);
+            x1 = cbX + Math.min(cbW, (1 - topR) * cbW + pad);
+            y0 = cbY + Math.max(0, (1 - rightR) * cbH - pad);
+            y1 = cbY + Math.min(cbH, (1 - leftR) * cbH + pad);
+          } else {
+            x0 = cbX + Math.max(0, leftR * cbW - pad);
+            x1 = cbX + Math.min(cbW, rightR * cbW + pad);
+            y0 = cbY + Math.max(0, (1 - bottomR) * cbH - pad);
+            y1 = cbY + Math.min(cbH, (1 - topR) * cbH + pad);
+          }
+
+          const newW = Math.max(36, x1 - x0);
+          const newH = Math.max(36, y1 - y0);
+          libPage.setCropBox(x0, y0, newW, newH);
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+          pdfJsPage.cleanup();
+        }
+      }
+    } finally {
+      await loadingTask.destroy().catch(() => {});
+    }
+  } catch {
+    // Graceful fallback if pdf.js / canvas fails
+    return new Blob([rawBytes], {type: 'application/pdf'});
+  }
+
+  const outBytes = await doc.save({useObjectStreams: true});
+  return new Blob([new Uint8Array(outBytes)], {type: 'application/pdf'});
+}
+

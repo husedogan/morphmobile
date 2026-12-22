@@ -205,6 +205,109 @@ export async function splitPdfBlobs(
   return outputs;
 }
 
+/* ---------------- [P-04] PDF Split by Target Size (MB) ---------------- */
+
+export async function splitPdfByTargetSizeMb(
+  file: File | Blob,
+  maxMb: number,
+  baseName?: string
+): Promise<Array<{name: string; blob: Blob; pageRange: string}>> {
+  const safeMaxMb = Number.isFinite(maxMb) && maxMb > 0 ? Math.max(0.1, maxMb) : 2;
+  const maxBytes = Math.floor(safeMaxMb * 1024 * 1024);
+
+  const srcBytes = await file.arrayBuffer();
+  const src = await PDFDocument.load(srcBytes, {ignoreEncryption: true});
+  const total = src.getPageCount();
+  if (total === 0) throw new Error('PDF has no pages.');
+
+  const rawName =
+    baseName ||
+    ('name' in file && typeof (file as File).name === 'string' && (file as File).name
+      ? (file as File).name
+      : 'document');
+  const stem = rawName.replace(/\.pdf$/i, '') || 'document';
+
+  // Fast path: entire file already fits under target limit
+  if (srcBytes.byteLength <= maxBytes) {
+    return [
+      {
+        name: `${stem}-part-1.pdf`,
+        blob: new Blob([new Uint8Array(srcBytes)], {type: 'application/pdf'}),
+        pageRange: total === 1 ? '1' : `1-${total}`,
+      },
+    ];
+  }
+
+  const buildChunkBytes = async (startIdx: number, endIdx: number): Promise<Uint8Array> => {
+    const partDoc = await PDFDocument.create();
+    const indices: number[] = [];
+    for (let i = startIdx; i <= endIdx; i++) indices.push(i);
+    const pages = await partDoc.copyPages(src, indices);
+    pages.forEach((p) => partDoc.addPage(p));
+    return partDoc.save({useObjectStreams: true});
+  };
+
+  const outputs: Array<{name: string; blob: Blob; pageRange: string}> = [];
+  let cursor = 0;
+  let partNum = 1;
+
+  while (cursor < total) {
+    const singleBytes = await buildChunkBytes(cursor, cursor);
+    let bestEnd = cursor;
+    let bestBytes = singleBytes;
+
+    // If a single page alone exceeds maxBytes, emit it as its own chunk so we always progress
+    if (singleBytes.byteLength <= maxBytes && cursor < total - 1) {
+      // Galloping (exponential) search to find an upper bound quickly
+      let step = 1;
+      let hi = Math.min(total - 1, cursor + step);
+      let hiFailed = false;
+
+      while (true) {
+        const probeBytes = await buildChunkBytes(cursor, hi);
+        if (probeBytes.byteLength <= maxBytes) {
+          bestEnd = hi;
+          bestBytes = probeBytes;
+          if (hi >= total - 1) break;
+          step *= 2;
+          hi = Math.min(total - 1, cursor + step);
+        } else {
+          hiFailed = true;
+          break;
+        }
+      }
+
+      // Binary search between bestEnd (fits) and hi (exceeds)
+      if (hiFailed && hi > bestEnd + 1) {
+        let low = bestEnd;
+        let high = hi;
+        while (low + 1 < high) {
+          const mid = Math.floor((low + high) / 2);
+          const midBytes = await buildChunkBytes(cursor, mid);
+          if (midBytes.byteLength <= maxBytes) {
+            low = mid;
+            bestEnd = mid;
+            bestBytes = midBytes;
+          } else {
+            high = mid;
+          }
+        }
+      }
+    }
+
+    const pageRange = cursor === bestEnd ? `${cursor + 1}` : `${cursor + 1}-${bestEnd + 1}`;
+    outputs.push({
+      name: `${stem}-part-${partNum}.pdf`,
+      blob: new Blob([new Uint8Array(bestBytes)], {type: 'application/pdf'}),
+      pageRange,
+    });
+    partNum += 1;
+    cursor = bestEnd + 1;
+  }
+
+  return outputs;
+}
+
 export async function removePdfPagesBlob(
   file: Blob,
   rangesToDelete: string,

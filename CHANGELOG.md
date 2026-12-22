@@ -1,5 +1,19 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.12] - Pre-release
+
+### Added (GitHub 50-Page Benchmark — Top 10 Quick Wins)
+- **M-01 Target-MB Video Compressor (`ffmpegOps.ts`, `ToolFlow.tsx`):** Added `computeTargetMbVideoPlan` and preset/custom MB targets (`10 MB Discord`, `16 MB WhatsApp`, `25 MB`, custom) with automatic VBV bitrate budgeting and resolution downscaling.
+- **M-07 Long-Screenshot Stitcher (`imaging.ts`, `models.ts`, `processor.ts`, `ToolFlow.tsx`):** Added `STITCH_IMAGES` tool for seamless vertical/horizontal joining of multiple screenshots without cropping (8192px/48MP mobile-safe canvas cap).
+- **M-09 Video → Animated WebP & 4×4 Storyboard (`ffmpegOps.ts`, `MediaConvertersDrawer.tsx`):** Added animated WebP sticker/loop export (`libwebp`, 8s/12fps cap) and 4×4 contact-sheet storyboard generator (`video_storyboard`).
+- **M-11 1-Tap WhatsApp / Mobile Compatibility Fixer (`ffmpegOps.ts`, `MediaConvertersDrawer.tsx`):** Added `video_compat_fix` (`H.264 High@4.0 yuv420p CFR + AAC + faststart`) for universally playable mobile videos.
+- **P-02 Universal Doc/PDF → Clean Markdown (`officeOps.ts`, `DocumentViewerModal.tsx`, `PdfAndArchiveProModal.tsx`):** Export PDF, DOCX, XLSX, PPTX, HTML, CSV, and TXT to structured GFM Markdown (`.md`).
+- **P-04 PDF Target-MB Splitter & Blank-Page Remover (`pdfOps.ts`, `pdfPostProcess.ts`, `PdfAndArchiveProModal.tsx`):** Split PDFs into `< 2/5/10 MB` chunks and automatically detect/remove blank scan pages.
+- **P-05 PDF Auto-Crop Whitespace & Uniform A4/Letter (`pdfPostProcess.ts`, `PdfAdvancedToolsPanel.tsx`):** Trim white scan margins automatically and normalize mixed-size pages to uniform A4 or Letter.
+- **D-01 Download Checksum Verifier (`downloadIntegrity.ts`, `LinkDownloaderPro.tsx`):** Auto-detect MD5/SHA-256/SHA-512 and verify downloaded files against expected hashes.
+- **D-05 Multi-Image Gallery / Carousel Batch Picker (`LinkDownloaderPro.tsx`):** Wired `extractCarouselMediaItems` with selectable image grid, batch Add-to-Queue, and ZIP + `caption.txt` export (lazy `jszip`).
+- **D-07 Library Batch EXIF/GPS Privacy Audit & 1-Tap Stripper (`LibrarySmartDrawer.tsx`, `libraryDb.ts`):** Scan Library images for EXIF/GPS metadata and strip all metadata in one tap while preserving tags/folders/stars.
+
 ## [1.4.9-beta.11] - Pre-release
 
 ### Added

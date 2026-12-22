@@ -3,7 +3,7 @@ import {PDFDocument} from 'pdf-lib';
 import * as pdfjsLib from 'pdfjs-dist';
 import {PickedFile} from '../data/models';
 import {canvasToBlob} from './imaging';
-import {ensurePdfWorker} from './pdfOps';
+import {ensurePdfWorker, extractPdfTextPages} from './pdfOps';
 
 const RTF_SKIP_DESTINATIONS = new Set([
   'fonttbl',
@@ -825,4 +825,313 @@ export async function pdfToDocxBlob(
 
   onProgress?.(0.95);
   return packParagraphsIntoDocxBlob(pageParagraphs);
+}
+
+/* ---------------- [P-02] Universal Doc/PDF -> Clean Markdown (.md) ---------------- */
+
+function escapeMdTableCell(cell: string): string {
+  return (cell ?? '')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\|/g, '\\|')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function rowsToMarkdownTable(rows: string[][]): string {
+  if (rows.length === 0) return '';
+  const colCount = Math.max(1, ...rows.map((r) => r.length));
+  const norm = (row: string[]) =>
+    Array.from({length: colCount}, (_, i) => escapeMdTableCell(row[i] ?? ''));
+  const header = norm(rows[0]);
+  const sep = Array.from({length: colCount}, () => '---');
+  const lines = [
+    `| ${header.join(' | ')} |`,
+    `| ${sep.join(' | ')} |`,
+    ...rows.slice(1).map((r) => `| ${norm(r).join(' | ')} |`),
+  ];
+  return lines.join('\n');
+}
+
+function normalizePlainTextToMarkdown(text: string): string {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const out: string[] = [];
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      continue;
+    }
+    if (/^[•▪◦●■◆]\s+/.test(trimmed)) {
+      out.push(`- ${trimmed.replace(/^[•▪◦●■◆]\s+/, '')}`);
+    } else if (/^[–—]\s+/.test(trimmed)) {
+      out.push(`- ${trimmed.replace(/^[–—]\s+/, '')}`);
+    } else {
+      out.push(trimmed);
+    }
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function htmlToMarkdown(html: string): string {
+  if (typeof DOMParser === 'undefined') {
+    const fallback = html
+      .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+      .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lvl: string, inner: string) => {
+        const clean = inner.replace(/<[^>]+>/g, '').trim();
+        return `\n\n${'#'.repeat(Math.min(6, Math.max(1, Number(lvl) || 1)))} ${clean}\n\n`;
+      })
+      .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_, inner: string) => `\n- ${inner.replace(/<[^>]+>/g, '').trim()}`)
+      .replace(/<hr\b[^>]*\/?>/gi, '\n\n---\n\n')
+      .replace(/<br\b[^>]*\/?>/gi, '\n')
+      .replace(/<\/(p|div|section|article|tr)>/gi, '\n\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"');
+    return fallback.replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('script, style, noscript').forEach((el) => el.remove());
+
+  const convertNode = (node: Node): string => {
+    if (node.nodeType === 3) {
+      return (node.textContent ?? '').replace(/\s+/g, ' ');
+    }
+    if (node.nodeType !== 1) return '';
+    const el = node as Element;
+    const tag = el.tagName.toLowerCase();
+    const childrenText = () => Array.from(el.childNodes).map(convertNode).join('');
+
+    if (/^h[1-6]$/.test(tag)) {
+      const lvl = Number(tag[1]);
+      const content = childrenText().trim();
+      return content ? `\n\n${'#'.repeat(lvl)} ${content}\n\n` : '';
+    }
+    if (tag === 'br') return '\n';
+    if (tag === 'hr') return '\n\n---\n\n';
+    if (tag === 'strong' || tag === 'b') {
+      const content = childrenText().trim();
+      return content ? `**${content}**` : '';
+    }
+    if (tag === 'em' || tag === 'i') {
+      const content = childrenText().trim();
+      return content ? `*${content}*` : '';
+    }
+    if (tag === 'code') {
+      if (el.parentElement?.tagName.toLowerCase() === 'pre') {
+        return el.textContent ?? '';
+      }
+      const content = (el.textContent ?? '').trim();
+      return content ? `\`${content}\`` : '';
+    }
+    if (tag === 'pre') {
+      const content = (el.textContent ?? '').replace(/^\n+|\n+$/g, '');
+      return content ? `\n\n\`\`\`\n${content}\n\`\`\`\n\n` : '';
+    }
+    if (tag === 'a') {
+      const label = childrenText().trim();
+      const href = (el.getAttribute('href') ?? '').trim();
+      if (label && /^(https?:|mailto:)/i.test(href)) {
+        return `[${label}](${href})`;
+      }
+      return label;
+    }
+    if (tag === 'blockquote') {
+      const inner = childrenText().trim();
+      if (!inner) return '';
+      const quoted = inner
+        .split('\n')
+        .map((l) => `> ${l.trim()}`)
+        .join('\n');
+      return `\n\n${quoted}\n\n`;
+    }
+    if (tag === 'ul' || tag === 'ol') {
+      const items = Array.from(el.children)
+        .filter((c) => c.tagName.toLowerCase() === 'li')
+        .map((li, idx) => {
+          const text = Array.from(li.childNodes).map(convertNode).join('').replace(/\s+/g, ' ').trim();
+          return text ? (tag === 'ol' ? `${idx + 1}. ${text}` : `- ${text}`) : '';
+        })
+        .filter(Boolean);
+      return items.length > 0 ? `\n\n${items.join('\n')}\n\n` : '';
+    }
+    if (tag === 'table') {
+      const trs = Array.from(el.querySelectorAll('tr'));
+      const rows = trs
+        .map((tr) =>
+          Array.from(tr.children)
+            .filter((c) => c.tagName.toLowerCase() === 'th' || c.tagName.toLowerCase() === 'td')
+            .map((cell) => (cell.textContent ?? '').replace(/\s+/g, ' ').trim())
+        )
+        .filter((r) => r.some((c) => c.length > 0));
+      return rows.length > 0 ? `\n\n${rowsToMarkdownTable(rows)}\n\n` : '';
+    }
+    if (tag === 'p' || tag === 'div' || tag === 'section' || tag === 'article' || tag === 'header' || tag === 'footer') {
+      const content = childrenText().trim();
+      return content ? `\n\n${content}\n\n` : '';
+    }
+    return childrenText();
+  };
+
+  const md = convertNode(doc.body || doc.documentElement);
+  return md
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/g, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+async function docxToMarkdown(file: Blob): Promise<string> {
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  const xmlEntry = zip.file('word/document.xml');
+  if (!xmlEntry) throw new Error('Geçersiz DOCX dosyası.');
+  const xml = await xmlEntry.async('text');
+
+  if (typeof DOMParser === 'undefined') {
+    const plain = xml
+      .replace(/<\/w:p>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .trim();
+    return normalizePlainTextToMarkdown(plain);
+  }
+
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const body = Array.from(doc.getElementsByTagName('*')).find((el) => el.localName === 'body');
+  if (!body) return '';
+
+  const readParagraphText = (pEl: Element): string => {
+    const parts: string[] = [];
+    const nodes = Array.from(pEl.getElementsByTagName('*'));
+    for (const node of nodes) {
+      if (node.localName === 't') {
+        parts.push(node.textContent ?? '');
+      } else if (node.localName === 'tab') {
+        parts.push(' ');
+      } else if (node.localName === 'br' || node.localName === 'cr') {
+        parts.push('\n');
+      }
+    }
+    return parts.join('').trim();
+  };
+
+  const blocks: string[] = [];
+  for (const child of Array.from(body.children)) {
+    if (child.localName === 'p') {
+      const text = readParagraphText(child);
+      if (!text) continue;
+
+      const pPr = Array.from(child.children).find((c) => c.localName === 'pPr');
+      const pStyle = pPr ? Array.from(pPr.children).find((c) => c.localName === 'pStyle') : undefined;
+      const styleVal = (pStyle?.getAttribute('w:val') ?? pStyle?.getAttribute('val') ?? '').toLowerCase();
+      const hasNumPr = Boolean(pPr && Array.from(pPr.children).some((c) => c.localName === 'numPr'));
+
+      const headingMatch = /^(?:heading|baslik|başlık)\s*(\d)$/.exec(styleVal);
+      if (headingMatch) {
+        const lvl = Math.min(6, Math.max(1, Number(headingMatch[1]) || 2));
+        blocks.push(`${'#'.repeat(lvl)} ${text}`);
+      } else if (styleVal === 'title') {
+        blocks.push(`# ${text}`);
+      } else if (styleVal === 'subtitle') {
+        blocks.push(`## ${text}`);
+      } else if (hasNumPr) {
+        blocks.push(`- ${text}`);
+      } else {
+        blocks.push(text);
+      }
+    } else if (child.localName === 'tbl') {
+      const trs = Array.from(child.children).filter((c) => c.localName === 'tr');
+      const tableRows: string[][] = [];
+      for (const tr of trs) {
+        const tcs = Array.from(tr.children).filter((c) => c.localName === 'tc');
+        const row = tcs.map((tc) => {
+          const ps = Array.from(tc.children).filter((c) => c.localName === 'p');
+          return ps.map(readParagraphText).filter(Boolean).join(' ').trim();
+        });
+        if (row.some((c) => c.length > 0)) tableRows.push(row);
+      }
+      if (tableRows.length > 0) {
+        blocks.push(rowsToMarkdownTable(tableRows));
+      }
+    }
+  }
+
+  return blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+export async function convertDocumentToMarkdown(
+  file: File | Blob,
+  fileName: string
+): Promise<{markdown: string; blob: Blob; fileName: string}> {
+  const safeName = (fileName || 'document').trim() || 'document';
+  const dot = safeName.lastIndexOf('.');
+  const baseName = dot > 0 ? safeName.slice(0, dot) : safeName;
+  const ext = dot > 0 ? safeName.slice(dot + 1).toLowerCase() : 'txt';
+  const outName = `${baseName}.md`;
+
+  let markdown = '';
+
+  if (ext === 'pdf') {
+    const pages = await extractPdfTextPages(file);
+    const sections = pages.map((pageText, idx) => {
+      const body = normalizePlainTextToMarkdown(pageText) || '*(No extractable text on this page)*';
+      return pages.length > 1 ? `## Page ${idx + 1}\n\n${body}` : body;
+    });
+    markdown = `# ${baseName}\n\n${sections.join('\n\n---\n\n')}`.trim();
+  } else if (ext === 'docx') {
+    const body = await docxToMarkdown(file);
+    markdown = body || `# ${baseName}`;
+  } else if (ext === 'html' || ext === 'htm') {
+    const raw = await file.text();
+    markdown = htmlToMarkdown(raw) || `# ${baseName}`;
+  } else if (ext === 'csv' || ext === 'tsv') {
+    const raw = await file.text();
+    const rows = parseCsvRows(raw, ext === 'tsv' ? '\t' : undefined);
+    markdown = rows.length > 0 ? `# ${baseName}\n\n${rowsToMarkdownTable(rows)}` : `# ${baseName}`;
+  } else if (ext === 'xlsx' || ext === 'ods') {
+    const rows = ext === 'xlsx' ? await extractXlsxRows(file) : await extractOdsRows(file);
+    markdown = rows.length > 0 ? `# ${baseName}\n\n${rowsToMarkdownTable(rows)}` : `# ${baseName}`;
+  } else if (ext === 'pptx') {
+    const {extractOrderedPptxSlides} = await import('./docOfficeExtras');
+    const slides = await extractOrderedPptxSlides(new Uint8Array(await file.arrayBuffer()));
+    const slideBlocks = slides.map((s) => {
+      const titleLine = `## Slide ${s.slideNumber}${s.title ? `: ${s.title}` : ''}`;
+      const bullets = s.paragraphs.filter((p) => p.trim().length > 0).map((p) => `- ${p.trim()}`);
+      return [titleLine, ...bullets].join('\n');
+    });
+    markdown =
+      slideBlocks.length > 0
+        ? `# ${baseName}\n\n${slideBlocks.join('\n\n---\n\n')}`
+        : `# ${baseName}`;
+  } else if (ext === 'md' || ext === 'markdown') {
+    markdown = (await file.text()).replace(/\r\n?/g, '\n').trim();
+  } else if (ext === 'json') {
+    const raw = await file.text();
+    try {
+      const pretty = JSON.stringify(JSON.parse(raw), null, 2);
+      markdown = `# ${baseName}\n\n\`\`\`json\n${pretty}\n\`\`\``;
+    } catch {
+      markdown = `# ${baseName}\n\n\`\`\`json\n${raw.trim()}\n\`\`\``;
+    }
+  } else {
+    const tempPicked: PickedFile = {
+      id: 'md-export',
+      file: file instanceof File ? file : new File([file], safeName, {type: file.type || 'text/plain'}),
+      name: safeName,
+      baseName,
+      ext,
+      size: file.size,
+      mime: file.type || 'text/plain',
+      kind: 'document',
+    };
+    const text = await extractDocumentText(tempPicked);
+    const normalized = normalizePlainTextToMarkdown(text);
+    markdown = normalized ? `# ${baseName}\n\n${normalized}` : `# ${baseName}`;
+  }
+
+  const blob = new Blob([markdown], {type: 'text/markdown;charset=utf-8'});
+  return {markdown, blob, fileName: outName};
 }

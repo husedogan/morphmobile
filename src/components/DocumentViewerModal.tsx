@@ -249,6 +249,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [copied, setCopied] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportingMd, setExportingMd] = useState(false);
   const [isTruncated, setIsTruncated] = useState(false);
   const [loadingFullText, setLoadingFullText] = useState(false);
   const [showSheetEditor, setShowSheetEditor] = useState(false);
@@ -596,6 +597,35 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     }
   };
 
+  const handleExportMarkdown = async () => {
+    if (!file || exportingMd) return;
+    setExportingMd(true);
+    try {
+      const {convertDocumentToMarkdown} = await import('../engine/officeOps');
+      const res = await convertDocumentToMarkdown(file, fileName);
+      const saved = await saveOrDownloadBlob(res.blob, res.fileName);
+      onShowToast?.(
+        saved === 'saved'
+          ? isTr
+            ? 'Markdown (.md) kaydedildi (Download/Morph)'
+            : 'Markdown (.md) saved (Download/Morph)'
+          : isTr
+            ? 'Markdown (.md) olarak indirildi'
+            : 'Exported as Markdown (.md)'
+      );
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Markdown dışa aktarılamadı'
+            : 'Markdown export failed'
+      );
+    } finally {
+      setExportingMd(false);
+    }
+  };
+
   if (!open || !file) return null;
 
   const lineList = (draftText || rawText).split('\n').slice(0, 1500);
@@ -682,6 +712,20 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {ext !== 'cube' && ext !== 'morph' && (
+              <button
+                type="button"
+                disabled={exportingMd}
+                onClick={() => void handleExportMarkdown()}
+                aria-label={isTr ? 'Markdown (.md) dışa aktar' : 'Export Markdown (.md)'}
+                title={isTr ? 'Markdown (.md) olarak dışa aktar' : 'Export as Markdown (.md)'}
+                className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-[11px] font-bold whitespace-nowrap text-[var(--accent-text)] hover:border-[var(--accent)] disabled:opacity-60"
+              >
+                {exportingMd ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">Markdown (.md)</span>
+                <span className="sm:hidden">.md</span>
+              </button>
+            )}
             {(isTextEditableExt(ext) || isQuickViewOfficeExt(ext) || isSpreadsheetExt(ext)) && (
               <button
                 type="button"

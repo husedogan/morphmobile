@@ -1,10 +1,14 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {MorphTabBar} from './MorphTabBar';
 import {
+  CheckCircle2,
   Copy,
   FolderPlus,
   Loader2,
+  MapPin,
   RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Tag,
   Trash2,
@@ -13,6 +17,7 @@ import {
 import {Lang} from '../data/i18n';
 import {ExportItem, formatBytes} from '../data/models';
 import {DuplicateGroup, DuplicateScanResult, findDuplicateFiles} from '../engine/duplicateFinder';
+import {ExifSummary, readImageExif} from '../engine/exifReader';
 import {
   SmartAlbum,
   deleteExportItem,
@@ -25,6 +30,7 @@ import {
   restoreExportItem,
   saveSmartAlbum,
   setItemTags,
+  updateExportItemBlob,
 } from '../engine/libraryDb';
 import {hashNativeFileStreaming} from '../engine/morphEnginesBridge';
 import {isNativeApp} from '../engine/nativeBridge';
@@ -41,7 +47,79 @@ export interface LibrarySmartDrawerProps {
   onClose: () => void;
 }
 
-type SmartTab = 'trash' | 'duplicates' | 'tags';
+type SmartTab = 'trash' | 'duplicates' | 'tags' | 'privacy';
+
+interface ExifAuditLeak {
+  item: ExportItem;
+  exif: ExifSummary;
+}
+
+interface ExifAuditResult {
+  scannedCount: number;
+  leaks: ExifAuditLeak[];
+  gpsCount: number;
+}
+
+/** D-07: Re-encodes an image blob through an offscreen canvas to strip all EXIF/GPS/IPTC metadata. */
+async function stripImageMetadataViaCanvas(blob: Blob, preferredMime?: string): Promise<Blob | null> {
+  const outputMime =
+    preferredMime && /^image\/(jpeg|png|webp)$/i.test(preferredMime)
+      ? preferredMime.toLowerCase()
+      : 'image/jpeg';
+  const quality = outputMime === 'image/png' ? undefined : 0.92;
+
+  if (typeof createImageBitmap === 'function') {
+    let bitmap: ImageBitmap | null = null;
+    try {
+      bitmap = await createImageBitmap(blob);
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(bitmap, 0, 0);
+      return await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob((out) => resolve(out), outputMime, quality);
+      });
+    } catch {
+      // Fallback to HTMLImageElement below
+    } finally {
+      try {
+        bitmap?.close();
+      } catch {
+        // Ignore close error
+      }
+    }
+  }
+
+  return await new Promise<Blob | null>((resolve) => {
+    const objectUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx || canvas.width <= 0 || canvas.height <= 0) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0);
+        canvas.toBlob((out) => resolve(out), outputMime, quality);
+      } catch {
+        resolve(null);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    };
+    img.src = objectUrl;
+  });
+}
 
 export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
   open,
@@ -75,6 +153,11 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
   const [albumMime, setAlbumMime] = useState('');
   const [tagTargetId, setTagTargetId] = useState('');
   const [tagInput, setTagInput] = useState('');
+
+  // D-07 Privacy / EXIF Audit
+  const [scanningExif, setScanningExif] = useState(false);
+  const [strippingExif, setStrippingExif] = useState(false);
+  const [exifAudit, setExifAudit] = useState<ExifAuditResult | null>(null);
 
   const reloadMeta = async () => {
     setLoadingTrash(true);
@@ -221,6 +304,77 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
     await reloadMeta();
   };
 
+  const imageItemsWithBlob = items.filter(
+    (it) => it.mime.startsWith('image/') && it.blob && it.blob.size > 0
+  );
+
+  const runExifPrivacyAudit = async () => {
+    setScanningExif(true);
+    try {
+      const leaks: ExifAuditLeak[] = [];
+      let gpsCount = 0;
+      for (const it of imageItemsWithBlob) {
+        const exif = await readImageExif(it.blob);
+        if (exif.hasExif) {
+          leaks.push({item: it, exif});
+          if (exif.gps) gpsCount += 1;
+        }
+      }
+      setExifAudit({
+        scannedCount: imageItemsWithBlob.length,
+        leaks,
+        gpsCount,
+      });
+    } finally {
+      setScanningExif(false);
+    }
+  };
+
+  const handleStripAllMetadata = async () => {
+    if (!exifAudit || exifAudit.leaks.length === 0) return;
+    setStrippingExif(true);
+    try {
+      let cleaned = 0;
+      const remaining: ExifAuditLeak[] = [];
+      for (const entry of exifAudit.leaks) {
+        const cleanBlob = await stripImageMetadataViaCanvas(entry.item.blob, entry.item.mime);
+        if (!cleanBlob || cleanBlob.size <= 0) {
+          remaining.push(entry);
+          continue;
+        }
+        const ok = await updateExportItemBlob(entry.item.id, cleanBlob, {
+          mime: cleanBlob.type || entry.item.mime,
+        });
+        if (ok) {
+          cleaned += 1;
+        } else {
+          remaining.push(entry);
+        }
+      }
+      setExifAudit({
+        scannedCount: exifAudit.scannedCount,
+        leaks: remaining,
+        gpsCount: remaining.filter((r) => Boolean(r.exif.gps)).length,
+      });
+      if (cleaned > 0) {
+        onChanged();
+        onToast?.(
+          isTr
+            ? `${cleaned} görselden EXIF/GPS üstverisi temizlendi.`
+            : `Stripped EXIF/GPS metadata from ${cleaned} image(s).`
+        );
+      } else {
+        onToast?.(
+          isTr
+            ? 'Görseller yeniden kodlanamadı.'
+            : 'Could not re-encode the selected image(s).'
+        );
+      }
+    } finally {
+      setStrippingExif(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-2 backdrop-blur-sm sm:items-center sm:p-4"
@@ -271,6 +425,12 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
               },
               {id: 'duplicates' as const, Icon: Copy, label: isTr ? 'Yinelenenler' : 'Duplicates'},
               {id: 'tags' as const, Icon: Tag, label: isTr ? 'Etiket / Albüm' : 'Tags / Albums'},
+              {
+                id: 'privacy' as const,
+                Icon: ShieldAlert,
+                label: isTr ? 'EXIF / Gizlilik' : 'EXIF / Privacy',
+                badge: exifAudit && exifAudit.leaks.length > 0 ? exifAudit.leaks.length : null,
+              },
             ]}
           />
         </div>
@@ -546,6 +706,143 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
                   </div>
                 );
               })}
+            </>
+          )}
+
+          {tab === 'privacy' && (
+            <>
+              <div className="space-y-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                <div className="flex items-start gap-2.5">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-extrabold text-[var(--ink)]">
+                      {isTr ? 'Gizlilik / EXIF Denetimi' : 'Privacy / EXIF Audit'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                      {isTr
+                        ? 'Kitaplıktaki görsellerde GPS konumu, kamera ve EXIF üstverisi tarar; ad, klasör, etiket ve yıldızları koruyarak tek dokunuşla temizler.'
+                        : 'Scans Library images for GPS coordinates, camera & EXIF metadata, and strips them in one tap while preserving name, folder, tags & starred state.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={scanningExif || strippingExif || imageItemsWithBlob.length === 0}
+                  onClick={() => void runExifPrivacyAudit()}
+                  className="morph-accent-btn flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl text-xs font-bold disabled:opacity-40"
+                >
+                  {scanningExif ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="h-4 w-4" />
+                  )}
+                  <span>
+                    {isTr
+                      ? `EXIF / GPS Denetimini Başlat (${imageItemsWithBlob.length} görsel)`
+                      : `Run EXIF / GPS Audit (${imageItemsWithBlob.length} images)`}
+                  </span>
+                </button>
+              </div>
+
+              {imageItemsWithBlob.length === 0 && (
+                <p className="rounded-xl border border-[var(--line)] bg-[var(--inset)] p-4 text-center text-xs text-[var(--muted)]">
+                  {isTr
+                    ? 'Kitaplıkta taranabilir görsel bulunamadı.'
+                    : 'No scannable images found in Library.'}
+                </p>
+              )}
+
+              {exifAudit && (
+                <div className="space-y-2">
+                  {exifAudit.leaks.length === 0 ? (
+                    <div className="flex items-center gap-2.5 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-800 dark:text-emerald-200">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span className="font-bold">
+                        {isTr
+                          ? `${exifAudit.scannedCount} görsel tarandı — EXIF veya GPS sızıntısı bulunamadı.`
+                          : `Scanned ${exifAudit.scannedCount} image(s) — no EXIF or GPS metadata leaks found.`}
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="space-y-2.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                              {isTr
+                                ? `${exifAudit.leaks.length} / ${exifAudit.scannedCount} görselde üstveri sızıntısı var`
+                                : `${exifAudit.leaks.length} of ${exifAudit.scannedCount} image(s) contain metadata`}
+                            </p>
+                            {exifAudit.gpsCount > 0 && (
+                              <p className="mt-0.5 flex items-center gap-1 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                                <span>
+                                  {isTr
+                                    ? `${exifAudit.gpsCount} görselde hassas GPS konumu tespit edildi!`
+                                    : `Sensitive GPS coordinates found in ${exifAudit.gpsCount} image(s)!`}
+                                </span>
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={strippingExif || scanningExif}
+                          onClick={() => void handleStripAllMetadata()}
+                          className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3 text-xs font-extrabold text-rose-800 transition-colors hover:bg-rose-500/25 disabled:opacity-45 dark:text-rose-200"
+                        >
+                          {strippingExif ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <ShieldCheck className="h-4 w-4" />
+                          )}
+                          <span>
+                            {strippingExif
+                              ? isTr
+                                ? 'Üstveriler temizleniyor…'
+                                : 'Stripping metadata…'
+                              : isTr
+                                ? `Tüm Üstverileri Temizle (${exifAudit.leaks.length})`
+                                : `Strip All Metadata (${exifAudit.leaks.length})`}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {exifAudit.leaks.map(({item, exif}) => (
+                          <div
+                            key={item.id}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-bold text-[var(--ink)]">{item.name}</p>
+                              <p className="truncate text-[10.5px] text-[var(--muted)]">
+                                {[
+                                  exif.camera,
+                                  exif.dateTaken,
+                                  `${exif.tagCount} EXIF`,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </p>
+                            </div>
+                            {exif.gps ? (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/12 px-2 py-0.5 text-[10px] font-extrabold text-rose-700 dark:text-rose-300">
+                                <MapPin className="h-3 w-3" />
+                                GPS
+                              </span>
+                            ) : (
+                              <span className="shrink-0 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                EXIF
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>

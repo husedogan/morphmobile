@@ -151,6 +151,42 @@ export function detectHashAlgoFromHex(hex: string): HashAlgo | null {
   return null;
 }
 
+/** D-01: Pure helper detecting hash algorithm from expected hex string length (32 -> MD5, 64 -> SHA-256, 128 -> SHA-512). */
+export function detectHashAlgorithm(expectedHash: string): 'SHA-256' | 'SHA-512' | 'MD5' | null {
+  return detectHashAlgoFromHex(expectedHash);
+}
+
+export interface BlobChecksumVerificationResult {
+  ok: boolean;
+  algorithm: HashAlgo | null;
+  expected: string;
+  actual: string;
+}
+
+/** D-01: Verifies a downloaded Blob or File against an expected hex digest (MD5 / SHA-256 / SHA-512). */
+export async function verifyBlobOrFileChecksum(
+  blob: Blob,
+  expectedHash: string
+): Promise<BlobChecksumVerificationResult> {
+  const expected = normalizeHexDigest(expectedHash);
+  const algorithm = detectHashAlgorithm(expected);
+  if (!algorithm) {
+    return {
+      ok: false,
+      algorithm: null,
+      expected,
+      actual: '',
+    };
+  }
+  const actual = await computeBlobHash(blob, algorithm);
+  return {
+    ok: actual === expected,
+    algorithm,
+    expected,
+    actual,
+  };
+}
+
 export function parseChecksumFromHeaders(
   headers: Headers | Record<string, string | undefined>
 ): ParsedHeaderChecksums {

@@ -1098,8 +1098,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             <button
               type="button"
               onClick={() => setShowSmartDrawer(true)}
-              aria-label={lang === 'tr' ? 'Çöp, Yinelenenler & Etiketler' : 'Trash, Duplicates & Tags'}
-              title={lang === 'tr' ? 'Çöp, Yinelenenler & Etiketler' : 'Trash, Duplicates & Tags'}
+              aria-label={lang === 'tr' ? 'Çöp, Yinelenenler, Etiketler & EXIF' : 'Trash, Duplicates, Tags & EXIF'}
+              title={lang === 'tr' ? 'Çöp, Yinelenenler, Etiketler & EXIF' : 'Trash, Duplicates, Tags & EXIF'}
               className="flex min-h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
             >
               <Sparkles className="h-4 w-4 text-[var(--accent-text)]" />

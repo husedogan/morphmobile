@@ -1326,6 +1326,80 @@ async function probeVideoDimensionsLite(blob: Blob): Promise<{width: number; hei
   });
 }
 
+async function probeVideoDurationLite(blob: Blob): Promise<number> {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) {
+    return 0;
+  }
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const video = document.createElement('video');
+    let settled = false;
+    const finish = (dur: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(dur) && dur > 0 ? dur : 0);
+    };
+    const timer = setTimeout(() => finish(video.duration || 0), 2500);
+    video.preload = 'metadata';
+    video.muted = true;
+    video.playsInline = true;
+    video.onloadedmetadata = () => finish(video.duration);
+    video.onerror = () => finish(0);
+    video.src = url;
+  });
+}
+
+export interface TargetMbVideoPlan {
+  targetMb: number;
+  durationSec: number;
+  totalKbps: number;
+  audioKbps: number;
+  videoKbps: number;
+  maxrateKbps: number;
+  bufsizeKbps: number;
+  autoScaleHeight: 720 | 480 | null;
+}
+
+export function computeTargetMbVideoPlan(
+  targetMb: number,
+  durationSec?: number
+): TargetMbVideoPlan {
+  const safeTargetMb = Math.max(0.5, Number.isFinite(targetMb) ? targetMb : 10);
+  const safeDuration =
+    typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 0.5
+      ? durationSec
+      : 60;
+  // Reserve ~6% muxing/container overhead so output stays safely within targetMb
+  const usableKilobits = safeTargetMb * 8192 * 0.94;
+  const totalKbps = Math.max(200, Math.floor(usableKilobits / safeDuration));
+  const audioKbps = totalKbps >= 900 ? 128 : 96;
+  const videoKbps = Math.max(150, Math.min(25000, Math.floor(totalKbps - audioKbps)));
+  const maxrateKbps = Math.max(videoKbps, Math.round(videoKbps * 1.15));
+  const bufsizeKbps = Math.max(videoKbps * 2, Math.round(videoKbps * 2));
+  let autoScaleHeight: 720 | 480 | null = null;
+  if (videoKbps < 450) {
+    autoScaleHeight = 480;
+  } else if (videoKbps < 900) {
+    autoScaleHeight = 720;
+  }
+  return {
+    targetMb: safeTargetMb,
+    durationSec: safeDuration,
+    totalKbps,
+    audioKbps,
+    videoKbps,
+    maxrateKbps,
+    bufsizeKbps,
+    autoScaleHeight,
+  };
+}
+
 async function probeVideoHasAudioLite(blob: Blob): Promise<{hasAudio: boolean; durationSec: number}> {
   if (typeof document === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) {
     return {hasAudio: true, durationSec: 0};
@@ -9779,6 +9853,27 @@ async function runLocalFfmpegToolInternal(
             '-y',
             outName,
           ];
+        } else if (targetFmt === 'webp') {
+          const webpDur = Math.max(1, Math.min(8, Number(options.duration || '8') || 8));
+          args = [
+            '-i',
+            curInName,
+            '-t',
+            String(webpDur),
+            '-vf',
+            "fps=12,scale='min(480,iw)':-2:flags=lanczos",
+            '-c:v',
+            'libwebp',
+            '-lossless',
+            '0',
+            '-q:v',
+            '70',
+            '-loop',
+            '0',
+            '-an',
+            '-y',
+            outName,
+          ];
         } else if (['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'].includes(targetFmt)) {
           args = buildAudioEncodeArgs(curInName, targetFmt, outName);
         } else if (targetFmt === 'webm') {
@@ -9869,9 +9964,67 @@ async function runLocalFfmpegToolInternal(
         break;
       }
       case 'video_compress': {
-        const crf = options.crf || options.quality || '28';
         const preset = options.preset || 'ultrafast';
         const resNum = Number(String(options.resolution || '').replace(/[^\d]/g, ''));
+        const targetMbNum = Number(options.targetMb);
+        if (Number.isFinite(targetMbNum) && targetMbNum > 0) {
+          let probedDur = await probeVideoDurationLite(curFile.file);
+          if (!(probedDur > 0) && ffmpegInstance && ffmpegInstance.loaded) {
+            try {
+              assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
+              await ffmpegInstance.writeFile(curInName, await fetchFile(curFile.file));
+              const info = await probeStreamInfo(
+                ffmpegInstance as unknown as StudioFfmpegLike,
+                curInName
+              );
+              probedDur = info.durationSec;
+            } catch {
+              // fallback to 60s inside computeTargetMbVideoPlan
+            } finally {
+              await ffmpegInstance.deleteFile(curInName).catch(() => {});
+            }
+          }
+          const plan = computeTargetMbVideoPlan(targetMbNum, probedDur);
+          const explicitRes =
+            Number.isFinite(resNum) && resNum >= 240 && resNum <= 2160 ? resNum : null;
+          const effectiveRes =
+            explicitRes && plan.autoScaleHeight
+              ? Math.min(explicitRes, plan.autoScaleHeight)
+              : (explicitRes ?? plan.autoScaleHeight ?? 0);
+          const scaleFilter =
+            effectiveRes >= 240 && effectiveRes <= 2160
+              ? `scale='if(gte(iw,ih),-2,min(iw,${effectiveRes}))':'if(gte(iw,ih),min(ih,${effectiveRes}),-2)',scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1`
+              : 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
+          outName = `${curFile.baseName}-${Math.round(plan.targetMb)}mb.mp4`;
+          args = [
+            '-i',
+            curInName,
+            '-vf',
+            scaleFilter,
+            '-pix_fmt',
+            'yuv420p',
+            '-c:v',
+            'libx264',
+            '-preset',
+            preset,
+            '-b:v',
+            `${plan.videoKbps}k`,
+            '-maxrate',
+            `${plan.maxrateKbps}k`,
+            '-bufsize',
+            `${plan.bufsizeKbps}k`,
+            '-c:a',
+            'aac',
+            '-b:a',
+            `${plan.audioKbps}k`,
+            '-movflags',
+            '+faststart',
+            '-y',
+            outName,
+          ];
+          break;
+        }
+        const crf = options.crf || options.quality || '28';
         const scaleFilter =
           Number.isFinite(resNum) && resNum >= 240 && resNum <= 2160
             ? `scale='if(gte(iw,ih),-2,min(iw,${resNum}))':'if(gte(iw,ih),min(ih,${resNum}),-2)',scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1`
@@ -9892,6 +10045,61 @@ async function runLocalFfmpegToolInternal(
           crf,
           '-c:a',
           'aac',
+          '-movflags',
+          '+faststart',
+          '-y',
+          outName,
+        ];
+        break;
+      }
+      case 'video_storyboard': {
+        const targetFmt = (options.format || 'jpg').toLowerCase() === 'png' ? 'png' : 'jpg';
+        const probedDur = await probeVideoDurationLite(curFile.file);
+        const sampleFps =
+          probedDur > 0 ? Math.max(0.05, Math.min(16, 16 / probedDur)) : 1;
+        outName = `${curFile.baseName}-storyboard.${targetFmt}`;
+        args = [
+          '-i',
+          curInName,
+          '-vf',
+          `fps=${sampleFps.toFixed(4)},scale=320:-1:flags=lanczos,tile=4x4`,
+          '-frames:v',
+          '1',
+          ...(targetFmt === 'jpg' ? ['-q:v', '3'] : []),
+          '-y',
+          outName,
+        ];
+        break;
+      }
+      case 'video_compat_fix': {
+        outName = `${curFile.baseName}-whatsapp-compat.mp4`;
+        args = [
+          '-i',
+          curInName,
+          '-map',
+          '0:v:0',
+          '-map',
+          '0:a:0?',
+          '-vf',
+          'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+          '-c:v',
+          'libx264',
+          '-profile:v',
+          'high',
+          '-level',
+          '4.0',
+          '-pix_fmt',
+          'yuv420p',
+          '-vsync',
+          'cfr',
+          '-r',
+          '30',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-ac',
+          '2',
           '-movflags',
           '+faststart',
           '-y',

@@ -21,6 +21,7 @@ import {
   ScanMode,
   SocialAspect,
   SocialFillMode,
+  StitchDirection,
   WatermarkPosition,
   collageImagesBlob,
   compressImageBlob,
@@ -38,6 +39,7 @@ import {
   scanDocImageBlob,
   socialFitImageBlob,
   splitImageGridBlobs,
+  stitchImagesBlob,
   watermarkImageBlob,
 } from './imaging';
 import {
@@ -103,6 +105,14 @@ export type ToolOptions =
       format: string;
       quality?: number;
       cellTransforms?: CollageCellTransform[];
+    }
+  | {
+      kind: 'stitchImages';
+      direction: StitchDirection;
+      gapPx: number;
+      bgHex?: string;
+      format?: string;
+      quality?: number;
     }
   | {
       kind: 'scanDoc';
@@ -364,6 +374,35 @@ export async function runLocalTool(
         (r) => onProgress(r, files[0].name)
       );
       outputs.push({name: `${files[0].baseName}-collage.${fmt}`, blob});
+      break;
+    }
+
+    case 'STITCH_IMAGES': {
+      const opts =
+        options.kind === 'stitchImages'
+          ? options
+          : {
+              kind: 'stitchImages' as const,
+              direction: 'vertical' as const,
+              gapPx: 0,
+              bgHex: '#000000',
+              format: 'png',
+              quality: 92,
+            };
+      const fmt = normalizeImageFormat(opts.format || 'png');
+      const blob = await stitchImagesBlob(
+        files.map((f) => f.file),
+        opts.direction,
+        opts.gapPx,
+        opts.bgHex ?? '#000000',
+        fmt,
+        opts.quality ?? 92,
+        (r) => onProgress(r, files[0].name)
+      );
+      outputs.push({
+        name: `${files[0].baseName}-stitched-${opts.direction === 'horizontal' ? 'h' : 'v'}.${fmt}`,
+        blob,
+      });
       break;
     }
 

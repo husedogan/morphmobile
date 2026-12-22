@@ -22,6 +22,7 @@ export type ToolId =
   | 'WATERMARK'
   | 'FRAME'
   | 'COLLAGE'
+  | 'STITCH_IMAGES'
   | 'SCAN_DOC'
   | 'SOCIAL_FIT'
   | 'REDACT'
@@ -55,6 +56,10 @@ export interface ToolDef {
   id: ToolId;
   titleKey: string;
   descKey: string;
+  titleTr?: string;
+  titleEn?: string;
+  descTr?: string;
+  descEn?: string;
 }
 
 export type ServerField =
@@ -1806,6 +1811,15 @@ export const ALL_TOOLS: Record<ToolId, ToolDef> = {
   WATERMARK: {id: 'WATERMARK', titleKey: 'ToolWatermark', descKey: 'ToolWatermarkDesc'},
   FRAME: {id: 'FRAME', titleKey: 'ToolFrame', descKey: 'ToolFrameDesc'},
   COLLAGE: {id: 'COLLAGE', titleKey: 'ToolCollage', descKey: 'ToolCollageDesc'},
+  STITCH_IMAGES: {
+    id: 'STITCH_IMAGES',
+    titleKey: 'Uzun Görsel Birleştir',
+    descKey: 'Birden fazla ekran görüntüsünü kırpmadan dikey veya yatay birleştir.',
+    titleTr: 'Uzun Görsel Birleştir',
+    titleEn: 'Stitch Images',
+    descTr: 'Birden fazla ekran görüntüsünü kırpmadan dikey veya yatay tek görselde birleştir.',
+    descEn: 'Join multiple screenshots seamlessly vertically or horizontally without cropping.',
+  },
   SCAN_DOC: {id: 'SCAN_DOC', titleKey: 'ToolScanDoc', descKey: 'ToolScanDocDesc'},
   SOCIAL_FIT: {id: 'SOCIAL_FIT', titleKey: 'ToolSocialFit', descKey: 'ToolSocialFitDesc'},
   REDACT: {id: 'REDACT', titleKey: 'ToolRedact', descKey: 'ToolRedactDesc'},
@@ -1851,21 +1865,41 @@ export const SERVER_TOOLS: ServerToolDef[] = [
     id: 'video_convert',
     titleTr: 'Video Dönüştür',
     titleEn: 'Convert Video',
-    descTr: 'MP4, WEBM, MOV, MKV, AVI, GIF veya ses formatına çevir.',
-    descEn: 'Convert video to MP4, WEBM, MOV, MKV, AVI, GIF, or audio.',
+    descTr: 'MP4, WEBM, MOV, MKV, AVI, GIF, Animasyonlu WebP veya ses formatına çevir.',
+    descEn: 'Convert video to MP4, WEBM, MOV, MKV, AVI, GIF, Animated WebP, or audio.',
     kinds: ['video'],
-    formats: ['mp4', 'webm', 'mov', 'mkv', 'avi', 'gif', 'mp3', 'm4a', 'wav'],
+    formats: ['mp4', 'webm', 'mov', 'mkv', 'avi', 'gif', 'webp', 'mp3', 'm4a', 'wav'],
     fields: ['format'],
   },
   {
     id: 'video_compress',
     titleTr: 'Video Sıkıştır',
     titleEn: 'Compress Video',
-    descTr: 'Kalite ön ayarıyla video dosya boyutunu düşür.',
-    descEn: 'Reduce video file size using FFmpeg quality presets.',
+    descTr: 'Kalite ön ayarı veya hedef MB bütçesiyle video dosya boyutunu düşür.',
+    descEn: 'Reduce video file size using FFmpeg quality presets or a target MB budget.',
     kinds: ['video'],
     formats: ['mp4'],
     fields: ['quality'],
+  },
+  {
+    id: 'video_compat_fix',
+    titleTr: 'WhatsApp / Mobil Uyumluluk Onar',
+    titleEn: 'WhatsApp / Mobile Compat Fix',
+    descTr: 'Oynatılamayan videoları tek dokunuşla H.264 High@4.0 + AAC 30fps MP4 formatına onar.',
+    descEn: '1-tap re-encode to universally playable H.264 High@4.0 + AAC 30fps MP4.',
+    kinds: ['video'],
+    formats: ['mp4'],
+    fields: [],
+  },
+  {
+    id: 'video_storyboard',
+    titleTr: '4×4 Önizleme Tablosu',
+    titleEn: '4×4 Storyboard Sheet',
+    descTr: 'Videodan 16 karelik 4×4 iletişim tablosu (JPG/PNG) üret.',
+    descEn: 'Generate a 4×4 contact sheet of 16 frames (JPG/PNG) from a video.',
+    kinds: ['video'],
+    formats: ['jpg', 'png'],
+    fields: ['format'],
   },
   {
     id: 'video_extract_audio',
@@ -2488,7 +2522,7 @@ export function toolsForSelection(files: PickedFile[]): ToolDef[] {
       if (files.length === 1) {
         result.push('EDIT', 'REDACT', 'FRAME', 'IMAGE_GRID_SPLIT', 'PASSPORT_GRID', 'ICON_PACK');
       } else {
-        result.push('COLLAGE', 'GIF_MAKE');
+        result.push('STITCH_IMAGES', 'COLLAGE', 'GIF_MAKE');
       }
       result.push('PDF_CREATE');
     } else if (k === 'pdf') {
@@ -2564,6 +2598,7 @@ const WHEEL_TOOL_LABELS: Record<string, {tr: string; en: string}> = {
   WATERMARK: {tr: 'Filigran', en: 'Watermark'},
   FRAME: {tr: 'Çerçeve', en: 'Frame'},
   COLLAGE: {tr: 'Kolaj', en: 'Collage'},
+  STITCH_IMAGES: {tr: 'Birleştir', en: 'Stitch'},
   SCAN_DOC: {tr: 'Belge Tara', en: 'Scan Doc'},
   SOCIAL_FIT: {tr: 'Sığdır', en: 'Social Fit'},
   REDACT: {tr: 'Sansürle', en: 'Redact'},
@@ -2595,6 +2630,8 @@ const WHEEL_TOOL_LABELS: Record<string, {tr: string; en: string}> = {
   video_studio: {tr: 'Video Düzenleyici', en: 'Video Editor'},
   video_convert: {tr: 'Video Çevir', en: 'Convert'},
   video_compress: {tr: 'V. Sıkıştır', en: 'Compress'},
+  video_compat_fix: {tr: 'Uyum Onar', en: 'Compat Fix'},
+  video_storyboard: {tr: '4×4 Tablo', en: 'Storyboard'},
   video_extract_audio: {tr: 'Ses Al', en: 'To Audio'},
   video_mute: {tr: 'Sessiz', en: 'Mute'},
   video_trim: {tr: 'Video Kes', en: 'Trim'},

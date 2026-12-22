@@ -3,6 +3,7 @@ import {LongPressTruncatedText} from './LongPressFullName';
 import {MorphTabBar} from './MorphTabBar';
 import {
   AlertTriangle,
+  Archive,
   ArrowLeft,
   Check,
   CheckSquare,
@@ -36,6 +37,7 @@ import {
   Scissors,
   Settings,
   Shield,
+  ShieldCheck,
   SlidersHorizontal,
   Smartphone,
   Square,
@@ -84,7 +86,16 @@ import {
   sniffMediaStreams,
   validateLinkInput,
 } from '../engine/linkMetadata';
-import {expandPlaylistLinks} from '../engine/linkDownloader';
+import {
+  CarouselMediaItem,
+  expandPlaylistLinks,
+  extractCarouselMediaItems,
+} from '../engine/linkDownloader';
+import {
+  BlobChecksumVerificationResult,
+  detectHashAlgorithm,
+  verifyBlobOrFileChecksum,
+} from '../engine/downloadIntegrity';
 import {MorphEnginesNative, PartialDownloadEntry} from '../engine/morphEnginesBridge';
 import {isNativeApp} from '../engine/nativeBridge';
 import {WebIdmBrowserModal} from './WebIdmBrowserModal';
@@ -659,6 +670,24 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
   const [playlistNotice, setPlaylistNotice] = useState<string | null>(null);
   const [playlistExpanding, setPlaylistExpanding] = useState(false);
+
+  // D-01: Optional Download Checksum Verification (SHA-256 / MD5 / SHA-512)
+  const [checksumOpen, setChecksumOpen] = useState(false);
+  const [expectedHashInput, setExpectedHashInput] = useState('');
+  const [checksumFileName, setChecksumFileName] = useState('');
+  const [checksumBusy, setChecksumBusy] = useState(false);
+  const [checksumResult, setChecksumResult] = useState<BlobChecksumVerificationResult | null>(null);
+  const checksumFileInputRef = useRef<HTMLInputElement | null>(null);
+  const checksumLastFileRef = useRef<File | null>(null);
+  const detectedHashAlgo = useMemo(() => detectHashAlgorithm(expectedHashInput), [expectedHashInput]);
+
+  // D-05: Multi-Image Gallery / Carousel Batch Picker + ZIP & Caption Export
+  const [carouselItems, setCarouselItems] = useState<CarouselMediaItem[]>([]);
+  const [carouselSelectedUrls, setCarouselSelectedUrls] = useState<Set<string>>(() => new Set());
+  const [carouselScanning, setCarouselScanning] = useState(false);
+  const [carouselZipping, setCarouselZipping] = useState(false);
+  const [carouselNotice, setCarouselNotice] = useState<string | null>(null);
+  const carouselAbortRef = useRef<AbortController | null>(null);
   const pasteFeedbackTimerRef = useRef<number | null>(null);
   const flashPasteFeedback = (msg: string) => {
     setPasteFeedback(msg);
@@ -740,6 +769,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     return () => {
       sniffAbortRef.current?.abort();
       probeAbortRef.current?.abort();
+      carouselAbortRef.current?.abort();
       // [Roadmap DL-01] Keep active background queue running when leaving LinkDownloaderPro
     };
   }, []);
@@ -788,6 +818,11 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   useEffect(() => {
     setMeta(null);
     setSbSegments([]);
+    carouselAbortRef.current?.abort();
+    setCarouselItems([]);
+    setCarouselSelectedUrls(new Set());
+    setCarouselNotice(null);
+    setCarouselScanning(false);
     trimUserEditedRef.current = false;
     if (prefs?.proDlLivePreview === false) {
       setMetaLoading(false);
@@ -833,6 +868,187 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     () => (smartDetectEnabled ? analyzeSmartLink(url) : null),
     [url, smartDetectEnabled]
   );
+
+  // D-05: Detect gallery/carousel candidate URLs (Instagram / Reddit / X / Pinterest / gallery)
+  const isGalleryCandidateUrl = useMemo(() => {
+    const trimmed = url.trim();
+    if (!inputValidation.valid || !trimmed) return false;
+    const pid = smartAnalysis?.platformId;
+    if (
+      pid === 'instagram' ||
+      pid === 'reddit' ||
+      pid === 'twitter' ||
+      pid === 'pinterest' ||
+      pid === 'facebook'
+    ) {
+      return true;
+    }
+    return /\/(gallery|carousel|album|photos?|p|status)\b|imgur\.com\/(a|gallery)\//i.test(trimmed);
+  }, [url, inputValidation.valid, smartAnalysis?.platformId]);
+
+  const handleRunChecksumVerify = async (file: File, hashStr: string) => {
+    setChecksumBusy(true);
+    setChecksumFileName(file.name);
+    checksumLastFileRef.current = file;
+    try {
+      const res = await verifyBlobOrFileChecksum(file, hashStr);
+      setChecksumResult(res);
+    } catch {
+      setChecksumResult({
+        ok: false,
+        algorithm: detectHashAlgorithm(hashStr),
+        expected: hashStr.trim().toLowerCase(),
+        actual: '',
+      });
+    } finally {
+      setChecksumBusy(false);
+    }
+  };
+
+  const handleScanCarousel = async () => {
+    const target = url.trim();
+    if (!target || !inputValidation.valid) return;
+    carouselAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    carouselAbortRef.current = ctrl;
+    setCarouselScanning(true);
+    setCarouselNotice(null);
+    try {
+      const found = await extractCarouselMediaItems(target, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      setCarouselItems(found);
+      setCarouselSelectedUrls(new Set(found.map((it) => it.url)));
+      if (found.length === 0) {
+        setCarouselNotice(
+          isTr
+            ? 'Bu bağlantıda indirilebilir galeri veya karusel medyası bulunamadı.'
+            : 'No downloadable gallery or carousel media found at this URL.'
+        );
+      }
+    } catch {
+      if (!ctrl.signal.aborted) {
+        setCarouselNotice(
+          isTr
+            ? 'Galeri taraması tamamlanamadı. Bağlantıyı veya çerezleri kontrol edin.'
+            : 'Gallery scan failed. Check the link or cookies and try again.'
+        );
+      }
+    } finally {
+      if (!ctrl.signal.aborted) setCarouselScanning(false);
+    }
+  };
+
+  const handleAddCarouselToQueue = async () => {
+    const picked = carouselItems.filter((it) => carouselSelectedUrls.has(it.url));
+    if (picked.length === 0) return;
+    const {addQueueItems} = await import('../engine/downloadQueueStore');
+    const platform = detectPlatformFromUrl(url.trim()).platform;
+    const now = Date.now();
+    const added = addQueueItems(
+      picked.map((item, idx) => ({
+        id: `carousel-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        url: item.url,
+        title: item.label || `${meta?.title || platform} #${idx + 1}`,
+        platform,
+        format: item.kind === 'video' ? 'video' : 'file',
+        quality: item.kind === 'video' ? quality || '1080p' : 'original',
+        status: 'pending' as const,
+        selected: true,
+        thumbnail: item.thumbnail,
+      }))
+    );
+    setCarouselNotice(
+      added > 0
+        ? isTr
+          ? `${added} medya kuyruğa eklendi.`
+          : `Added ${added} item(s) to queue.`
+        : isTr
+          ? 'Seçilen öğeler zaten kuyrukta.'
+          : 'Selected items are already in the queue.'
+    );
+  };
+
+  const handleDownloadCarouselZip = async () => {
+    const picked = carouselItems.filter((it) => carouselSelectedUrls.has(it.url));
+    if (picked.length === 0) return;
+    setCarouselZipping(true);
+    setCarouselNotice(null);
+    try {
+      const {default: JSZip} = await import('jszip');
+      const zip = new JSZip();
+      let fetchedCount = 0;
+      let skippedCount = 0;
+
+      for (let i = 0; i < picked.length; i++) {
+        const item = picked[i];
+        const pad = String(i + 1).padStart(2, '0');
+        try {
+          const resp = await fetch(item.url);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const blob = await resp.blob();
+          const mime = (blob.type || '').toLowerCase();
+          const extFromMime = mime.includes('png')
+            ? 'png'
+            : mime.includes('webp')
+              ? 'webp'
+              : mime.includes('gif')
+                ? 'gif'
+                : mime.includes('mp4')
+                  ? 'mp4'
+                  : mime.includes('webm')
+                    ? 'webm'
+                    : '';
+          const urlExtMatch = item.url.split('?')[0].match(/\.([a-z0-9]{2,5})$/i);
+          const ext = extFromMime || urlExtMatch?.[1]?.toLowerCase() || (item.kind === 'video' ? 'mp4' : 'jpg');
+          zip.file(`${pad}_${item.kind}.${ext}`, blob);
+          fetchedCount += 1;
+        } catch {
+          skippedCount += 1;
+        }
+      }
+
+      const captionLines = [
+        meta?.title ? `${isTr ? 'Başlık' : 'Title'}: ${meta.title}` : '',
+        meta?.author ? `${isTr ? 'Yazar' : 'Author'}: ${meta.author}` : '',
+        `${isTr ? 'Kaynak' : 'Source'}: ${url.trim()}`,
+        `${isTr ? 'Tarih' : 'Date'}: ${new Date().toISOString()}`,
+        '',
+        `${isTr ? 'Seçilen Medya Bağlantıları' : 'Selected Media URLs'} (${picked.length}):`,
+        ...picked.map((it, idx) => `${idx + 1}. [${it.kind.toUpperCase()}] ${it.url}`),
+      ].filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''));
+      zip.file('caption.txt', captionLines.join('\n'));
+
+      const zipBlob = await zip.generateAsync({type: 'blob'});
+      const slug = (meta?.title || smartAnalysis?.platformName || 'gallery')
+        .replace(/[^a-z0-9-_]+/gi, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 36) || 'gallery';
+      const objUrl = URL.createObjectURL(zipBlob);
+      const anchor = document.createElement('a');
+      anchor.href = objUrl;
+      anchor.download = `morph_${slug}_${picked.length}.zip`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      window.setTimeout(() => URL.revokeObjectURL(objUrl), 4000);
+
+      setCarouselNotice(
+        skippedCount > 0
+          ? isTr
+            ? `ZIP indirildi (${fetchedCount} medya + caption.txt). ${skippedCount} öğe CORS nedeniyle atlandı — Kuyruğa Ekle ile indirebilirsiniz.`
+            : `ZIP downloaded (${fetchedCount} media + caption.txt). ${skippedCount} item(s) blocked by CORS — use Add to Queue instead.`
+          : isTr
+            ? `ZIP indirildi (${fetchedCount} medya + caption.txt).`
+            : `ZIP downloaded (${fetchedCount} media + caption.txt).`
+      );
+    } catch {
+      setCarouselNotice(
+        isTr ? 'ZIP paketi oluşturulamadı.' : 'Failed to create ZIP archive.'
+      );
+    } finally {
+      setCarouselZipping(false);
+    }
+  };
 
   // Duplicate URL check against completed download history (normalized: strip hash, lowercase host, normalize trailing slash)
   const duplicateHistoryEntry = useMemo<DownloadHistoryEntry | null>(() => {
@@ -2778,6 +2994,172 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </div>
             )}
 
+            {/* D-05: Multi-Image Gallery / Carousel Batch Picker + ZIP & Caption Export */}
+            {isGalleryCandidateUrl && (
+              <div className="mt-2.5 space-y-2.5">
+                <button
+                  type="button"
+                  disabled={carouselScanning}
+                  onClick={() => void handleScanCarousel()}
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-50"
+                >
+                  {carouselScanning ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-text)]" />
+                  ) : (
+                    <ImageIcon className="h-4 w-4 text-[var(--accent-text)]" />
+                  )}
+                  <span>
+                    {carouselScanning
+                      ? isTr
+                        ? 'Galeri / Karusel taranıyor…'
+                        : 'Scanning Gallery / Carousel…'
+                      : carouselItems.length > 0
+                        ? isTr
+                          ? `Galeri / Karusel Yeniden Tara (${carouselItems.length})`
+                          : `Rescan Gallery / Carousel (${carouselItems.length})`
+                        : isTr
+                          ? 'Galeri / Karusel Tara'
+                          : 'Scan Gallery / Carousel'}
+                  </span>
+                </button>
+
+                {carouselNotice && (
+                  <p className="px-1 text-[11px] font-medium text-[var(--accent-text)]">
+                    {carouselNotice}
+                  </p>
+                )}
+
+                {carouselItems.length > 0 && (
+                  <div className="space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[var(--ink)]">
+                        {isTr
+                          ? `Galeri Seçici · ${carouselSelectedUrls.size}/${carouselItems.length}`
+                          : `Gallery Picker · ${carouselSelectedUrls.size}/${carouselItems.length}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (carouselSelectedUrls.size === carouselItems.length) {
+                            setCarouselSelectedUrls(new Set());
+                          } else {
+                            setCarouselSelectedUrls(new Set(carouselItems.map((it) => it.url)));
+                          }
+                        }}
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)] hover:border-[var(--accent)]"
+                      >
+                        {carouselSelectedUrls.size === carouselItems.length ? (
+                          <CheckSquare className="h-3.5 w-3.5 text-[var(--accent)]" />
+                        ) : (
+                          <Square className="h-3.5 w-3.5 text-[var(--muted)]" />
+                        )}
+                        <span>
+                          {carouselSelectedUrls.size === carouselItems.length
+                            ? isTr
+                              ? 'Seçimi Temizle'
+                              : 'Clear All'
+                            : isTr
+                              ? 'Tümünü Seç'
+                              : 'Select All'}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+                      {carouselItems.map((item, idx) => {
+                        const selected = carouselSelectedUrls.has(item.url);
+                        return (
+                          <button
+                            key={item.url}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              setCarouselSelectedUrls((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(item.url)) next.delete(item.url);
+                                else next.add(item.url);
+                                return next;
+                              })
+                            }
+                            className={`group relative aspect-square overflow-hidden rounded-xl border text-left transition-all ${
+                              selected
+                                ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/35'
+                                : 'border-[var(--line)] opacity-70 hover:opacity-100'
+                            }`}
+                          >
+                            {item.thumbnail ? (
+                              <img
+                                src={item.thumbnail}
+                                alt={item.label}
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full flex-col items-center justify-center bg-[var(--surface)] text-[var(--muted)]">
+                                {item.kind === 'video' ? (
+                                  <Film className="h-5 w-5" />
+                                ) : (
+                                  <ImageIcon className="h-5 w-5" />
+                                )}
+                                <span className="mt-1 text-[10px] font-bold">#{idx + 1}</span>
+                              </div>
+                            )}
+                            <span
+                              className={`absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-md border text-[10px] font-bold shadow-sm ${
+                                selected
+                                  ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                                  : 'border-white/50 bg-black/55 text-white'
+                              }`}
+                            >
+                              {selected ? <Check className="h-3 w-3" /> : idx + 1}
+                            </span>
+                            <span className="absolute bottom-1 left-1 rounded bg-black/65 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white">
+                              {item.kind === 'video' ? 'VID' : 'IMG'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        disabled={carouselSelectedUrls.size === 0}
+                        onClick={() => void handleAddCarouselToQueue()}
+                        className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-45"
+                      >
+                        <ListVideo className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                        <span className="break-normal">
+                          {isTr ? 'Seçilenleri Kuyruğa Ekle' : 'Add Selected to Queue'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={carouselSelectedUrls.size === 0 || carouselZipping}
+                        onClick={() => void handleDownloadCarouselZip()}
+                        className="morph-accent-btn flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold disabled:opacity-45"
+                      >
+                        {carouselZipping ? (
+                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                        ) : (
+                          <Archive className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span className="break-normal">
+                          {carouselZipping
+                            ? isTr
+                              ? 'ZIP Hazırlanıyor…'
+                              : 'Building ZIP…'
+                            : isTr
+                              ? 'ZIP + Açıklama (.txt) İndir'
+                              : 'Download ZIP + Caption (.txt)'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Fixed Format Selector Grid — Uniform button sizes with always-visible labels */}
             <div className="mt-3 grid w-full grid-cols-2 gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75 p-1 sm:grid-cols-4">
               {(
@@ -3858,6 +4240,199 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
               </button>
             );
           })()}
+
+          {/* D-01: Optional Collapsible Download Checksum Verifier (SHA-256 / MD5 / SHA-512) */}
+          <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)]">
+            <button
+              type="button"
+              aria-expanded={checksumOpen}
+              onClick={() => setChecksumOpen((v) => !v)}
+              className="flex min-h-[54px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <div
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                    checksumResult?.ok
+                      ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      : checksumResult && !checksumResult.ok
+                        ? 'border-rose-500/45 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--accent-text)]'
+                  }`}
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="break-normal text-xs font-extrabold text-[var(--ink)]">
+                      {isTr ? 'Doğrulama Hash (SHA-256 / MD5)' : 'Checksum Verifier (SHA-256 / MD5)'}
+                    </span>
+                    {checksumResult && (
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
+                          checksumResult.ok
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                        }`}
+                      >
+                        {checksumResult.ok
+                          ? isTr
+                            ? `${checksumResult.algorithm || 'Hash'} Eşleşti`
+                            : `${checksumResult.algorithm || 'Hash'} Match`
+                          : isTr
+                            ? 'Uyuşmuyor'
+                            : 'Mismatch'}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
+                    {isTr
+                      ? 'İndirilen dosyanın SHA-256, MD5 veya SHA-512 bütünlüğünü doğrula'
+                      : 'Verify downloaded file integrity against SHA-256, MD5 or SHA-512'}
+                  </p>
+                </div>
+              </div>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-[var(--muted)] transition-transform ${
+                  checksumOpen ? 'rotate-180 text-[var(--accent)]' : ''
+                }`}
+              />
+            </button>
+
+            {checksumOpen && (
+              <div className="space-y-2.5 border-t border-[var(--line)] px-4 pb-4 pt-3">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={expectedHashInput}
+                    onChange={(e) => {
+                      setExpectedHashInput(e.target.value);
+                      setChecksumResult(null);
+                    }}
+                    placeholder={
+                      isTr
+                        ? 'Beklenen SHA-256, MD5 veya SHA-512 hash yapıştır…'
+                        : 'Paste expected SHA-256, MD5 or SHA-512 hash…'
+                    }
+                    className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 font-mono text-[11.5px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                  {expectedHashInput.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpectedHashInput('');
+                        setChecksumResult(null);
+                      }}
+                      aria-label={isTr ? 'Hash temizle' : 'Clear hash'}
+                      className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)] hover:text-[var(--ink)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {expectedHashInput.trim().length > 0 && (
+                  <p className="text-[11px] font-medium text-[var(--muted)]">
+                    {detectedHashAlgo ? (
+                      <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                        {isTr
+                          ? `Algılanan algoritma: ${detectedHashAlgo}`
+                          : `Detected algorithm: ${detectedHashAlgo}`}
+                      </span>
+                    ) : (
+                      <span className="text-amber-700 dark:text-amber-300">
+                        {isTr
+                          ? 'Geçersiz uzunluk — 32 (MD5), 64 (SHA-256) veya 128 (SHA-512) hex karakter girin.'
+                          : 'Unrecognized digest — enter 32 (MD5), 64 (SHA-256), or 128 (SHA-512) hex chars.'}
+                      </span>
+                    )}
+                  </p>
+                )}
+
+                <input
+                  ref={checksumFileInputRef}
+                  type="file"
+                  className="hidden"
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0];
+                    if (picked && detectedHashAlgo) {
+                      void handleRunChecksumVerify(picked, expectedHashInput);
+                    }
+                    e.currentTarget.value = '';
+                  }}
+                />
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={!detectedHashAlgo || checksumBusy}
+                    onClick={() => checksumFileInputRef.current?.click()}
+                    className="morph-accent-btn flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold disabled:opacity-45"
+                  >
+                    {checksumBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {checksumBusy
+                        ? isTr
+                          ? 'Hesaplanıyor…'
+                          : 'Computing…'
+                        : isTr
+                          ? 'Dosya Seç & Doğrula'
+                          : 'Pick File & Verify'}
+                    </span>
+                  </button>
+                  {checksumLastFileRef.current && detectedHashAlgo && (
+                    <button
+                      type="button"
+                      disabled={checksumBusy}
+                      onClick={() => {
+                        if (checksumLastFileRef.current) {
+                          void handleRunChecksumVerify(checksumLastFileRef.current, expectedHashInput);
+                        }
+                      }}
+                      className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-45"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>{isTr ? 'Tekrar Doğrula' : 'Re-verify'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {checksumResult && (
+                  <div
+                    role="status"
+                    className={`rounded-2xl border p-3 text-xs ${
+                      checksumResult.ok
+                        ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-900 dark:text-emerald-200'
+                        : 'border-rose-500/45 bg-rose-500/12 text-rose-900 dark:text-rose-200'
+                    }`}
+                  >
+                    <p className="font-extrabold">
+                      {checksumResult.ok
+                        ? isTr
+                          ? `✓ ${checksumResult.algorithm} eşleşti — dosya sağlam.`
+                          : `✓ ${checksumResult.algorithm} matched — file integrity verified.`
+                        : isTr
+                          ? `✕ ${checksumResult.algorithm || 'Hash'} uyuşmuyor — dosya bozuk veya farklı olabilir!`
+                          : `✕ ${checksumResult.algorithm || 'Hash'} mismatch — file may be corrupted or altered!`}
+                    </p>
+                    {checksumFileName && (
+                      <p className="mt-1 truncate text-[11px] font-semibold opacity-90">
+                        {checksumFileName}
+                      </p>
+                    )}
+                    {checksumResult.actual && (
+                      <p className="mt-1 break-all font-mono text-[10px] opacity-85">
+                        {isTr ? 'Hesaplanan' : 'Actual'}: {checksumResult.actual}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

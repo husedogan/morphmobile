@@ -311,6 +311,8 @@ function wheelIconForLocalTool(id: ToolId) {
       return FileImage;
     case 'COLLAGE':
       return Grid;
+    case 'STITCH_IMAGES':
+      return Layers;
     case 'SCAN_DOC':
       return ScanLine;
     case 'SOCIAL_FIT':

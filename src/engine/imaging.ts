@@ -1936,3 +1936,118 @@ export async function convertImageDpiBlob(
     decoded.bitmap.close();
   }
 }
+
+export type StitchDirection = 'vertical' | 'horizontal';
+
+const MAX_STITCH_CANVAS_DIM = 8192;
+const MAX_STITCH_CANVAS_PIXELS = 48_000_000;
+
+export async function stitchImagesBlob(
+  files: Blob[],
+  direction: StitchDirection = 'vertical',
+  gapPx = 0,
+  bgHex = '#000000',
+  format = 'png',
+  quality = 92,
+  onProgress?: (ratio: number) => void
+): Promise<Blob> {
+  if (!files || files.length === 0) {
+    throw new Error('At least one image is required to stitch.');
+  }
+  const safeGap = Math.max(0, Math.min(128, Math.round(Number.isFinite(gapPx) ? gapPx : 0)));
+  const safeBg = typeof bgHex === 'string' && bgHex.trim() ? bgHex.trim() : '#000000';
+  const outFmt = normalizeImageFormat(format);
+
+  const decoded: DecodedImage[] = [];
+  let outCanvas: HTMLCanvasElement | null = null;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      onProgress?.((i / files.length) * 0.65);
+      decoded.push(await decodeImage(files[i], 4096));
+    }
+
+    onProgress?.(0.75);
+    const totalGap = safeGap * Math.max(0, decoded.length - 1);
+
+    if (direction === 'horizontal') {
+      let targetH = Math.min(MAX_STITCH_CANVAS_DIM, Math.max(...decoded.map((d) => d.height)));
+      let widths = decoded.map((d) => Math.max(1, Math.round((d.width * targetH) / Math.max(1, d.height))));
+      let totalW = widths.reduce((sum, w) => sum + w, 0) + totalGap;
+      let effGap = safeGap;
+
+      let scale = 1;
+      if (totalW > MAX_STITCH_CANVAS_DIM) {
+        scale = Math.min(scale, MAX_STITCH_CANVAS_DIM / totalW);
+      }
+      if (totalW * targetH * scale * scale > MAX_STITCH_CANVAS_PIXELS) {
+        scale = Math.min(scale, Math.sqrt(MAX_STITCH_CANVAS_PIXELS / Math.max(1, totalW * targetH)));
+      }
+      if (scale < 1) {
+        targetH = Math.max(1, Math.floor(targetH * scale));
+        effGap = Math.max(0, Math.round(safeGap * scale));
+        widths = decoded.map((d) => Math.max(1, Math.round((d.width * targetH) / Math.max(1, d.height))));
+        totalW = Math.min(
+          MAX_STITCH_CANVAS_DIM,
+          widths.reduce((sum, w) => sum + w, 0) + effGap * Math.max(0, decoded.length - 1)
+        );
+      }
+
+      const {canvas, ctx} = createCanvas(totalW, targetH, false);
+      outCanvas = canvas;
+      ctx.fillStyle = safeBg;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      let cursorX = 0;
+      for (let i = 0; i < decoded.length; i++) {
+        const w = widths[i];
+        ctx.drawImage(decoded[i].bitmap, cursorX, 0, w, targetH);
+        cursorX += w + effGap;
+      }
+      onProgress?.(0.9);
+      return await canvasToBlob(canvas, outFmt, quality);
+    }
+
+    // Vertical stitching (default)
+    let targetW = Math.min(MAX_STITCH_CANVAS_DIM, Math.max(...decoded.map((d) => d.width)));
+    let heights = decoded.map((d) => Math.max(1, Math.round((d.height * targetW) / Math.max(1, d.width))));
+    let totalH = heights.reduce((sum, h) => sum + h, 0) + totalGap;
+    let effGap = safeGap;
+
+    let scale = 1;
+    if (totalH > MAX_STITCH_CANVAS_DIM) {
+      scale = Math.min(scale, MAX_STITCH_CANVAS_DIM / totalH);
+    }
+    if (targetW * totalH * scale * scale > MAX_STITCH_CANVAS_PIXELS) {
+      scale = Math.min(scale, Math.sqrt(MAX_STITCH_CANVAS_PIXELS / Math.max(1, targetW * totalH)));
+    }
+    if (scale < 1) {
+      targetW = Math.max(1, Math.floor(targetW * scale));
+      effGap = Math.max(0, Math.round(safeGap * scale));
+      heights = decoded.map((d) => Math.max(1, Math.round((d.height * targetW) / Math.max(1, d.width))));
+      totalH = Math.min(
+        MAX_STITCH_CANVAS_DIM,
+        heights.reduce((sum, h) => sum + h, 0) + effGap * Math.max(0, decoded.length - 1)
+      );
+    }
+
+    const {canvas, ctx} = createCanvas(targetW, totalH, false);
+    outCanvas = canvas;
+    ctx.fillStyle = safeBg;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    let cursorY = 0;
+    for (let i = 0; i < decoded.length; i++) {
+      const h = heights[i];
+      ctx.drawImage(decoded[i].bitmap, 0, cursorY, targetW, h);
+      cursorY += h + effGap;
+    }
+    onProgress?.(0.9);
+    return await canvasToBlob(canvas, outFmt, quality);
+  } finally {
+    if (outCanvas) {
+      outCanvas.width = 0;
+      outCanvas.height = 0;
+    }
+    decoded.forEach((d) => d.bitmap.close());
+  }
+}

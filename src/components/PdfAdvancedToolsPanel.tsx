@@ -68,11 +68,12 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
   const [headerText, setHeaderText] = useState('');
   const [footerText, setFooterText] = useState('');
 
-  // Crop margins in pt (PDF-04)
+  // Crop margins in pt (PDF-04 & P-05)
   const [cropTop, setCropTop] = useState(20);
   const [cropRight, setCropRight] = useState(20);
   const [cropBottom, setCropBottom] = useState(20);
   const [cropLeft, setCropLeft] = useState(20);
+  const [autoCropPad, setAutoCropPad] = useState(12);
 
   // Metadata (PDF-05)
   const [meta, setMeta] = useState<Omit<PdfMetadataInfo, 'pageCount'>>({
@@ -213,6 +214,60 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
       onToast?.(isTr ? 'Sayfa kenarları kırpıldı' : 'Page margins cropped');
     } catch (err) {
       onToast?.(err instanceof Error ? err.message : isTr ? 'Kırpma başarısız' : 'Crop failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runAutoCrop = async () => {
+    setBusy(true);
+    try {
+      const mod = await import('../engine/pdfPostProcess');
+      const outBlob = await mod.autoCropPdfWhitespace(file, Math.max(0, autoCropPad));
+      onExportPdf(outBlob, `${baseName}_autocrop.pdf`, isTr ? 'Otomatik Kırpma' : 'Auto-Crop');
+      onToast?.(isTr ? 'Beyaz kenar boşlukları otomatik kırpıldı' : 'Whitespace margins auto-cropped');
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : isTr ? 'Otomatik kırpma başarısız' : 'Auto-crop failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runNormalizePageSize = async (preset: 'A4' | 'Letter') => {
+    setBusy(true);
+    try {
+      const mod = await import('../engine/pdfPostProcess');
+      const outBlob = await mod.normalizePdfPageSize(file, preset);
+      onExportPdf(outBlob, `${baseName}_${preset}.pdf`, `PDF ${preset}`);
+      onToast?.(
+        isTr
+          ? `Tüm sayfalar ${preset} boyutuna ölçeklendi`
+          : `All pages normalized to uniform ${preset}`
+      );
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : isTr ? 'Boyut eşitleme başarısız' : 'Page size normalization failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runRemoveBlankPages = async () => {
+    setBusy(true);
+    try {
+      const mod = await import('../engine/pdfPostProcess');
+      const res = await mod.removeBlankPdfPages(file);
+      if (res.removedPages.length === 0) {
+        onToast?.(isTr ? 'Boş sayfa bulunamadı' : 'No blank pages detected');
+        return;
+      }
+      onExportPdf(res.blob, `${baseName}_temiz.pdf`, isTr ? 'Boş Sayfa Temizle' : 'Remove Blank Pages');
+      onToast?.(
+        isTr
+          ? `${res.removedPages.length} boş sayfa kaldırıldı (${res.keptCount} sayfa kaldı)`
+          : `Removed ${res.removedPages.length} blank page(s) (${res.keptCount} kept)`
+      );
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : isTr ? 'Boş sayfalar temizlenemedi' : 'Blank page removal failed');
     } finally {
       setBusy(false);
     }
@@ -531,8 +586,77 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
 
           {tab === 'crop' && (
             <>
+              {/* [P-05] Auto-Crop Whitespace */}
+              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-2">
+                <p className="text-[11px] font-bold text-[var(--ink)]">
+                  {isTr ? 'Otomatik Boşluk Kırpma' : 'Auto-Crop Whitespace'}
+                </p>
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)]">
+                    <span>{isTr ? 'Pay (pt)' : 'Pad (pt)'}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={120}
+                      value={autoCropPad}
+                      onChange={(e) => setAutoCropPad(Math.max(0, Number(e.target.value) || 0))}
+                      className="h-9 w-16 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)]"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void runAutoCrop()}
+                    className="morph-accent-btn flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold disabled:opacity-45"
+                  >
+                    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Crop className="h-3.5 w-3.5" />}
+                    <span>{isTr ? 'Otomatik Kırp' : 'Auto-Crop'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* [P-05] Uniform Page Size (A4 / Letter) */}
+              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-2">
+                <p className="text-[11px] font-bold text-[var(--ink)]">
+                  {isTr ? 'Tek Tip Sayfa Boyutu (Ölçekle ve Ortala)' : 'Uniform Page Size (Scale & Center)'}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void runNormalizePageSize('A4')}
+                    className="flex h-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-45"
+                  >
+                    {isTr ? 'A4 Yap (595×842)' : 'Normalize A4'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void runNormalizePageSize('Letter')}
+                    className="flex h-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-45"
+                  >
+                    {isTr ? 'Letter Yap (612×792)' : 'Normalize Letter'}
+                  </button>
+                </div>
+              </div>
+
+              {/* [P-04] Blank-Page Remover */}
+              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 flex items-center justify-between gap-2">
+                <p className="text-[11px] font-bold text-[var(--ink)]">
+                  {isTr ? 'Boş Sayfaları Temizle' : 'Remove Blank Pages'}
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void runRemoveBlankPages()}
+                  className="flex h-9 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--accent-text)] hover:border-[var(--accent)] disabled:opacity-45"
+                >
+                  {isTr ? 'Boşları Sil' : 'Remove Blanks'}
+                </button>
+              </div>
+
               <p className="text-[11px] text-[var(--muted)]">
-                {isTr ? 'Her sayfadan kırpılacak kenar boşlukları (pt):' : 'Margins to trim from each page (pt):'}
+                {isTr ? 'Manuel kenar kırpma boşlukları (pt):' : 'Manual margins to trim from each page (pt):'}
               </p>
               <div className="grid grid-cols-2 gap-2">
                 {[

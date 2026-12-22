@@ -658,6 +658,48 @@ export async function renameExportItem(id: string, newName: string): Promise<boo
   }
 }
 
+/** D-07: Safely replaces an export item's blob & size while preserving name, folder, tags, starred, and all other metadata. */
+export async function updateExportItemBlob(
+  id: string,
+  nextBlob: Blob,
+  options?: {mime?: string}
+): Promise<boolean> {
+  if (!id || !nextBlob || nextBlob.size <= 0 || nextBlob.size > MAX_IDB_BLOB_BYTES) {
+    return false;
+  }
+  try {
+    const updated = await withDb(async (db) => {
+      return await new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readwrite');
+        const store = tx.objectStore(STORE_EXPORTS);
+        const getReq = store.get(id);
+        getReq.onsuccess = () => {
+          const rec = getReq.result as StoredExportRecord | undefined;
+          if (!rec) {
+            resolve(false);
+            return;
+          }
+          const nextRec: StoredExportRecord = {
+            ...rec,
+            blob: nextBlob,
+            size: nextBlob.size,
+            mime: options?.mime || nextBlob.type || rec.mime,
+          };
+          store.put(nextRec);
+          tx.oncomplete = () => resolve(true);
+        };
+        getReq.onerror = () => reject(getReq.error);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+    if (updated) notifyLibraryChanged();
+    return updated;
+  } catch {
+    return false;
+  }
+}
+
 export async function clearAllExports(): Promise<void> {
   try {
     await withDb(async (db) => {

@@ -794,6 +794,7 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [pages, setPages] = useState<PdfPageCard[]>([]);
   const [addPageNumbers, setAddPageNumbers] = useState(false);
+  const [targetSplitMb, setTargetSplitMb] = useState<number>(5);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [readerPage, setReaderPage] = useState<number | null>(null);
   const [directEditSession, setDirectEditSession] = useState<{
@@ -2638,6 +2639,89 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
     }
   };
 
+  // ---- [P-02 / P-04] PDF -> Markdown, Blank-Page Remover & Split by Target Size (MB) ----
+  const handleExportPdfMarkdown = async () => {
+    if (!pdfFile || busy) return;
+    setBusy(true);
+    try {
+      const {convertDocumentToMarkdown} = await import('../engine/officeOps');
+      const res = await convertDocumentToMarkdown(pdfFile, pdfFile.name);
+      onExportBlobs([{blob: res.blob, name: res.fileName}], isTr ? 'PDF → Markdown (.md)' : 'PDF to Markdown (.md)');
+      onShowToast?.(isTr ? 'Markdown (.md) oluşturuldu' : 'Markdown (.md) exported');
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Markdown dışa aktarılamadı.'
+            : 'Failed to export Markdown.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveBlankPages = async () => {
+    if (!pdfFile || busy) return;
+    setBusy(true);
+    try {
+      const {removeBlankPdfPages} = await import('../engine/pdfPostProcess');
+      const res = await removeBlankPdfPages(pdfFile);
+      if (res.removedPages.length === 0) {
+        onShowToast?.(isTr ? 'Boş sayfa bulunamadı.' : 'No blank pages detected.');
+        return;
+      }
+      const stem = pdfFile.name.replace(/\.pdf$/i, '') || 'document';
+      onExportBlobs(
+        [{blob: res.blob, name: `${stem}_temiz.pdf`}],
+        isTr ? 'Boş Sayfa Temizle' : 'Remove Blank Pages'
+      );
+      onShowToast?.(
+        isTr
+          ? `${res.removedPages.length} boş sayfa kaldırıldı (${res.keptCount} sayfa kaldı).`
+          : `Removed ${res.removedPages.length} blank page(s) (${res.keptCount} kept).`
+      );
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Boş sayfalar temizlenemedi.'
+            : 'Could not remove blank pages.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSplitPdfBySize = async () => {
+    if (!pdfFile || busy) return;
+    setBusy(true);
+    try {
+      const {splitPdfByTargetSizeMb} = await import('../engine/pdfOps');
+      const parts = await splitPdfByTargetSizeMb(pdfFile, targetSplitMb, pdfFile.name);
+      onExportBlobs(
+        parts.map((p) => ({blob: p.blob, name: p.name})),
+        isTr ? `PDF Böl (${targetSplitMb} MB)` : `Split PDF (${targetSplitMb} MB)`
+      );
+      onShowToast?.(
+        isTr
+          ? `PDF ${parts.length} parçaya bölündü (≤ ${targetSplitMb} MB).`
+          : `Split PDF into ${parts.length} part(s) (≤ ${targetSplitMb} MB).`
+      );
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'PDF boyuta göre bölünemedi.'
+            : 'Could not split PDF by size.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // ---- PDF Security Encrypt / Unlock ----
   const handleRunPdfSecurity = async () => {
     if (!pdfFile) {
@@ -2901,6 +2985,15 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                         <Sparkles className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                         <span>{isTr ? 'Bates / Üstveri' : 'Bates / Meta'}</span>
                       </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleExportPdfMarkdown()}
+                        className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--accent-text)] hover:border-[var(--accent)] disabled:opacity-45"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Markdown (.md)</span>
+                      </button>
                     </>
                   )}
                   <button
@@ -2982,6 +3075,43 @@ export const PdfAndArchiveProModal: React.FC<PdfAndArchiveProModalProps> = ({
                       >
                         <Plus className="h-3.5 w-3.5" />
                         <span>{isTr ? 'Başka PDF Ekle' : 'Merge PDF'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleRemoveBlankPages()}
+                        className="flex min-h-[36px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                        <span>{isTr ? 'Boş Sayfaları Sil' : 'Remove Blanks'}</span>
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--line)] pt-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                        {isTr ? 'Hedef Boyut Böl:' : 'Split Size:'}
+                      </span>
+                      {[2, 5, 10].map((mb) => (
+                        <button
+                          key={mb}
+                          type="button"
+                          onClick={() => setTargetSplitMb(mb)}
+                          className={`min-h-[34px] rounded-lg border px-2 text-[11px] font-bold ${
+                            targetSplitMb === mb
+                              ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                              : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
+                          }`}
+                        >
+                          {mb} MB
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSplitPdfBySize()}
+                        className="flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--accent)]/45 bg-[var(--accent)]/12 px-2.5 text-[11px] font-bold text-[var(--accent-text)] hover:border-[var(--accent)] disabled:opacity-40"
+                      >
+                        <Scissors className="h-3.5 w-3.5" />
+                        <span>{isTr ? `≤ ${targetSplitMb} MB Böl` : `Split ≤ ${targetSplitMb} MB`}</span>
                       </button>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--line)] pt-2">

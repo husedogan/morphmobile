@@ -1345,6 +1345,8 @@ function iconForTool(id: ToolId) {
       return FileImage;
     case 'COLLAGE':
       return Grid;
+    case 'STITCH_IMAGES':
+      return Layers;
     case 'SCAN_DOC':
       return ScanLine;
     case 'SOCIAL_FIT':
@@ -1397,6 +1399,18 @@ function iconForTool(id: ToolId) {
     case 'FILE_DECRYPT':
       return Unlock;
   }
+}
+
+function resolveToolTitle(def: ToolDef, lang: Lang): string {
+  if (lang === 'tr' && def.titleTr) return def.titleTr;
+  if (lang === 'en' && def.titleEn) return def.titleEn;
+  return t(def.titleKey, lang);
+}
+
+function resolveToolDesc(def: ToolDef, lang: Lang): string {
+  if (lang === 'tr' && def.descTr) return def.descTr;
+  if (lang === 'en' && def.descEn) return def.descEn;
+  return t(def.descKey, lang);
 }
 
 function categoryForLocalTool(id: ToolId, firstKind?: string): ToolCategory {
@@ -1468,6 +1482,10 @@ function iconForServerTool(id: string) {
       return Sparkles;
     case 'video_snapshots':
       return Camera;
+    case 'video_storyboard':
+      return LayoutGrid;
+    case 'video_compat_fix':
+      return ShieldCheck;
     case 'table_convert':
       return Table2;
     case 'doc_to_html':
@@ -1728,8 +1746,8 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
         return false;
       }
       if (!q) return true;
-      const title = t(tool.titleKey, lang).toLowerCase();
-      const desc = t(tool.descKey, lang).toLowerCase();
+      const title = resolveToolTitle(tool, lang).toLowerCase();
+      const desc = resolveToolDesc(tool, lang).toLowerCase();
       return title.includes(q) || desc.includes(q) || tool.id.toLowerCase().includes(q);
     });
   }, [localTools, activeCategory, searchQuery, lang, firstKind]);
@@ -2439,7 +2457,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
         onCustomError={setCustomError}
         onExport={(opts) => {
           const def = ALL_TOOLS[selectedTool];
-          const title = def ? t(def.titleKey, lang) : selectedTool;
+          const title = def ? resolveToolTitle(def, lang) : selectedTool;
           onRunLocal(selectedTool, title, opts);
         }}
       />
@@ -2688,9 +2706,9 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                                 <Icon className="h-5 w-5" />
                               </div>
                               <div className="min-w-0 flex-1">
-                                <p className="text-sm font-bold text-[var(--ink)]">{t(tool.titleKey, lang)}</p>
+                                <p className="text-sm font-bold text-[var(--ink)]">{resolveToolTitle(tool, lang)}</p>
                                 {!simpleMode && (
-                                  <p className="text-pretty text-xs leading-snug text-[var(--muted)]">{t(tool.descKey, lang)}</p>
+                                  <p className="text-pretty text-xs leading-snug text-[var(--muted)]">{resolveToolDesc(tool, lang)}</p>
                                 )}
                               </div>
                             </button>
@@ -2712,14 +2730,14 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                                   setSelectedTool(tool.id);
                                 }
                               }}
-                              title={`${t(tool.titleKey, lang)} — ${t(tool.descKey, lang)}`}
+                              title={`${resolveToolTitle(tool, lang)} — ${resolveToolDesc(tool, lang)}`}
                               className="flex min-h-[86px] flex-col items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-2 py-3 text-center transition-all hover:border-[var(--accent)]/60 hover:bg-[var(--inset)]/50 active:scale-[0.97]"
                             >
                               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent)]/12 text-[var(--accent)]">
                                 <Icon className="h-5 w-5" />
                               </div>
                               <span className="line-clamp-2 pb-[1px] text-[11px] font-bold leading-snug text-[var(--ink)]">
-                                {t(tool.titleKey, lang)}
+                                {resolveToolTitle(tool, lang)}
                               </span>
                             </button>
                           );
@@ -3818,6 +3836,10 @@ const LocalToolConfig: React.FC<{
         : files[0].ext
     : 'jpg';
   const [format, setFormat] = useState(toolId === 'METADATA' ? initialImgFmt : 'jpg');
+
+  // Long-Screenshot Stitcher (M-07)
+  const [stitchDirection, setStitchDirection] = useState<'vertical' | 'horizontal'>('vertical');
+  const [stitchGap, setStitchGap] = useState('0');
 
   // DPI Converter
   const [targetDpi, setTargetDpi] = useState(300);
@@ -5490,6 +5512,114 @@ const LocalToolConfig: React.FC<{
         {format !== 'png' && (
           <SliderField label={t('Quality', lang)} value={quality} min={50} max={100} onChange={setQuality} />
         )}
+      </ConfigShell>
+    );
+  }
+
+  if (toolId === 'STITCH_IMAGES') {
+    const stitchDef = ALL_TOOLS.STITCH_IMAGES;
+    const gapVal = Number(stitchGap) || 0;
+    return (
+      <ConfigShell
+        title={resolveToolTitle(stitchDef, lang)}
+        subtitle={`${files.length} ${t('FilesCount', lang)}`}
+        lang={lang}
+        showToolLabels={showToolLabels}
+        onToggleToolLabels={onToggleToolLabels}
+        onBack={onBack}
+        onExport={() =>
+          onExport({
+            kind: 'stitchImages',
+            direction: stitchDirection,
+            gapPx: gapVal,
+            bgHex: '#000000',
+            format: 'png',
+            quality: 92,
+          })
+        }
+      >
+        <div className="space-y-2 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+          <div className="flex items-center justify-between text-xs text-[var(--muted)]">
+            <span className="font-semibold text-[var(--ink)]">
+              {lang === 'tr' ? 'Birleştirme Önizlemesi' : 'Stitch Preview'}
+            </span>
+            <span className="font-mono-num">
+              {files.length} {lang === 'tr' ? 'görsel' : 'images'}
+            </span>
+          </div>
+          <div
+            className={`flex max-h-52 overflow-auto rounded-xl border border-[var(--line)]/60 bg-black/90 p-2 ${
+              stitchDirection === 'vertical' ? 'flex-col items-center' : 'flex-row items-center'
+            }`}
+            style={{gap: `${Math.min(12, Math.round(gapVal / 2))}px`}}
+          >
+            {files.map((f, idx) => (
+              <div
+                key={f.id}
+                className={`relative shrink-0 overflow-hidden rounded border border-white/15 bg-[var(--surface)] ${
+                  stitchDirection === 'vertical' ? 'w-28' : 'h-24'
+                }`}
+              >
+                {f.previewUrl ? (
+                  <img
+                    src={f.previewUrl}
+                    alt={f.name}
+                    className={stitchDirection === 'vertical' ? 'h-auto w-full object-contain' : 'h-full w-auto object-contain'}
+                  />
+                ) : (
+                  <div className="flex h-16 w-24 items-center justify-center text-xs font-bold text-[var(--muted)]">
+                    #{idx + 1}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+            {lang === 'tr' ? 'Yön' : 'Direction'}
+          </p>
+          <OptionPills
+            selected={stitchDirection}
+            onSelect={(v) => setStitchDirection(v === 'horizontal' ? 'horizontal' : 'vertical')}
+            options={[
+              {value: 'vertical', label: lang === 'tr' ? 'Dikey' : 'Vertical'},
+              {value: 'horizontal', label: lang === 'tr' ? 'Yatay' : 'Horizontal'},
+            ]}
+          />
+        </div>
+
+        <div>
+          <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+            {lang === 'tr' ? 'Boşluk' : 'Gap'}
+          </p>
+          <OptionPills
+            selected={stitchGap}
+            onSelect={setStitchGap}
+            options={[
+              {value: '0', label: '0px'},
+              {value: '8', label: '8px'},
+              {value: '16', label: '16px'},
+            ]}
+          />
+        </div>
+
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+          <span className="font-semibold text-[var(--ink)]">
+            {stitchDirection === 'vertical'
+              ? lang === 'tr'
+                ? 'Dikey uzun ekran görüntüsü'
+                : 'Vertical long screenshot'
+              : lang === 'tr'
+                ? 'Yatay kesintisiz şerit'
+                : 'Horizontal seamless strip'}
+          </span>
+          <span>
+            {' '}
+            · {gapVal}px · {lang === 'tr' ? 'Kırpmadan, otomatik ölçekli' : 'No crop, auto-aligned'}
+          </span>
+        </div>
       </ConfigShell>
     );
   }
@@ -8150,7 +8280,7 @@ const LocalToolConfig: React.FC<{
   const def = ALL_TOOLS[toolId];
   return (
     <ConfigShell
-      title={def ? t(def.titleKey, lang) : toolId}
+      title={def ? resolveToolTitle(def, lang) : toolId}
       subtitle={`${files.length} ${t('FilesCount', lang)}`}
       lang={lang}
       showToolLabels={showToolLabels}
@@ -8170,7 +8300,7 @@ const LocalToolConfig: React.FC<{
         </div>
       ) : def ? (
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
-          {t(def.descKey, lang)}
+          {resolveToolDesc(def, lang)}
         </div>
       ) : null}
       <div className="divide-y divide-[var(--line)] rounded-2xl border border-[var(--line)] bg-[var(--surface)]">
@@ -8211,6 +8341,7 @@ const ServerToolConfig: React.FC<{
   const [format, setFormat] = useState(tool.formats[0] ?? '');
   const [quality, setQuality] = useState('26');
   const [resolution, setResolution] = useState('');
+  const [targetMb, setTargetMb] = useState('');
   const [start, setStart] = useState('0');
   const [end, setEnd] = useState('');
   const [speed, setSpeed] = useState('1.5');
@@ -8257,6 +8388,12 @@ const ServerToolConfig: React.FC<{
         if (tool.fields.includes('format')) opts.format = format;
         if (tool.fields.includes('quality')) opts.quality = quality;
         if (tool.id === 'video_compress' && resolution) opts.resolution = resolution;
+        if (tool.id === 'video_compress' && targetMb) {
+          const parsedMb = Number(targetMb);
+          if (Number.isFinite(parsedMb) && parsedMb > 0) {
+            opts.targetMb = String(parsedMb);
+          }
+        }
         if (tool.fields.includes('time')) {
           opts.start = start;
           opts.end = end;
@@ -8357,6 +8494,42 @@ const ServerToolConfig: React.FC<{
         <div className="space-y-2.5">
           <div>
             <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
+              {lang === 'tr' ? 'Hedef Boyut (MB)' : 'Target Size (MB)'}
+            </p>
+            <OptionPills
+              selected={['', '10', '16', '25'].includes(targetMb) ? targetMb : ''}
+              onSelect={setTargetMb}
+              options={[
+                {value: '', label: lang === 'tr' ? 'Kapalı' : 'Off'},
+                {value: '10', label: '10 MB (Discord)'},
+                {value: '16', label: '16 MB (WhatsApp)'},
+                {value: '25', label: '25 MB'},
+              ]}
+            />
+            <div className="mt-2 flex items-center gap-2">
+              <input
+                type="number"
+                min={1}
+                max={500}
+                step={1}
+                value={targetMb}
+                onChange={(e) => setTargetMb(e.target.value)}
+                placeholder={lang === 'tr' ? 'Özel MB (örn. 15)' : 'Custom MB (e.g. 15)'}
+                className="min-h-[40px] flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              />
+              {targetMb && (
+                <button
+                  type="button"
+                  onClick={() => setTargetMb('')}
+                  className="min-h-[40px] rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  {lang === 'tr' ? 'Temizle' : 'Clear'}
+                </button>
+              )}
+            </div>
+          </div>
+          <div>
+            <p className="mb-2 text-xs font-semibold text-[var(--muted)]">
               {lang === 'tr' ? 'Çözünürlük' : 'Resolution'}
             </p>
             <OptionPills
@@ -8371,22 +8544,57 @@ const ServerToolConfig: React.FC<{
           </div>
           {(() => {
             const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+            const parsedTargetMb = Number(targetMb);
+            const hasTargetMb = Number.isFinite(parsedTargetMb) && parsedTargetMb > 0;
             const est = estimateVideoSizeRange(totalBytes, quality, resolution);
             const resLabel = resolution ? `${resolution}p` : lang === 'tr' ? 'Orijinal' : 'Original';
             return (
               <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
-                <span className="font-semibold text-[var(--ink)]">
-                  CRF {quality} · H.264 MP4 · {resLabel}
-                </span>
-                {est && <span className="font-mono-num text-[var(--accent-text)]"> · {est}</span>}
+                {hasTargetMb ? (
+                  <span className="font-semibold text-[var(--ink)]">
+                    {lang === 'tr'
+                      ? `Hedef ≤ ${parsedTargetMb} MB · Akıllı Bitrate · H.264 MP4 · ${resLabel}`
+                      : `Target ≤ ${parsedTargetMb} MB · Auto Bitrate · H.264 MP4 · ${resLabel}`}
+                  </span>
+                ) : (
+                  <>
+                    <span className="font-semibold text-[var(--ink)]">
+                      CRF {quality} · H.264 MP4 · {resLabel}
+                    </span>
+                    {est && <span className="font-mono-num text-[var(--accent-text)]"> · {est}</span>}
+                  </>
+                )}
               </div>
             );
           })()}
         </div>
       )}
+      {tool.id === 'video_storyboard' && (
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+          {lang === 'tr'
+            ? 'Videodan eşit aralıklı 16 kare alınır ve 4×4 önizleme tablosu (320px/kare) olarak kaydedilir.'
+            : 'Samples 16 evenly spaced frames into a 4×4 contact sheet (320px/tile).'}
+        </div>
+      )}
+      {tool.id === 'video_compat_fix' && (
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+          {lang === 'tr'
+            ? 'H.264 High@4.0 · YUV420p · 30 fps CFR · Stereo AAC 128k · faststart (WhatsApp, iOS & Android uyumlu).'
+            : 'H.264 High@4.0 · YUV420p · 30 fps CFR · Stereo AAC 128k · faststart (WhatsApp, iOS & Android ready).'}
+        </div>
+      )}
       {tool.id === 'video_convert' &&
         (() => {
           const fmtLower = format.toLowerCase();
+          if (fmtLower === 'webp') {
+            return (
+              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+                {lang === 'tr'
+                  ? 'İlk 8 sn · 12 FPS · maks. 480 px genişlik · Animasyonlu WebP (sessiz, döngülü).'
+                  : 'First 8 s · 12 FPS · max 480 px width · Animated WebP (muted, looping).'}
+              </div>
+            );
+          }
           if (fmtLower === 'gif') {
             return (
               <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">

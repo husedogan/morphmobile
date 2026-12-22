@@ -4,14 +4,18 @@ import {
   ArrowRightLeft,
   Download,
   FileCode2,
+  Film,
+  LayoutGrid,
   Loader2,
   Music,
   Scissors,
+  ShieldCheck,
   Subtitles,
   Upload,
   X,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
+import {PickedFile, mimeFromExt} from '../data/models';
 import {
   AUDIO_CONVERT_PROFILES,
   ExtendedAudioCodecId,
@@ -24,6 +28,7 @@ import {
 } from '../engine/audioExtras';
 import {StructuredDataFormat, convertStructuredData} from '../engine/dataConvert';
 import {checkExportMemoryRisk} from '../engine/deviceGuard';
+import {runLocalFfmpegTool} from '../engine/ffmpegOps';
 import {saveOrDownloadBlob} from '../engine/nativeBridge';
 import {SubtitleFormat, convertSubtitles, detectSubtitleFormat} from '../engine/subtitleToolkit';
 import {
@@ -274,6 +279,39 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
         );
         await emitBlob(blob, `${base}-new-audio.mp4`, 'video/mp4');
       }
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runVideoQuickWin = async (
+    toolId: 'video_convert' | 'video_storyboard' | 'video_compat_fix',
+    options: Record<string, string>
+  ) => {
+    if (!videoFile) return;
+    setBusy(true);
+    try {
+      const ext = (videoFile.name.split('.').pop() || 'mp4').toLowerCase();
+      const baseName = videoFile.name.replace(/\.[^.]+$/, '') || 'video';
+      const picked: PickedFile = {
+        id: `drawer-${Date.now()}`,
+        file: videoFile,
+        name: videoFile.name,
+        baseName,
+        ext,
+        size: videoFile.size,
+        mime: videoFile.type || mimeFromExt(ext),
+        kind: 'video',
+      };
+      const results = await runLocalFfmpegTool(toolId, [picked], options, () => {});
+      const first = results[0];
+      if (!first) {
+        throw new Error(isTr ? 'Çıktı üretilemedi.' : 'No output produced.');
+      }
+      const outExt = (first.name.split('.').pop() || 'mp4').toLowerCase();
+      await emitBlob(first.blob, first.name, first.blob.type || mimeFromExt(outExt));
     } catch (err) {
       onToast?.(err instanceof Error ? err.message : String(err));
     } finally {
@@ -546,7 +584,11 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
               <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--line)] bg-[var(--inset)] py-3 text-xs font-bold text-[var(--ink)]">
                 <Upload className="h-4 w-4 text-[var(--accent-text)]" />
                 <span className="truncate px-2">
-                  {videoFile ? videoFile.name : isTr ? 'Video Seç (Kayıpsız Kes / A/V Sync)' : 'Pick Video (Lossless Cut / Sync)'}
+                  {videoFile
+                    ? videoFile.name
+                    : isTr
+                      ? 'Video Seç (Kayıpsız Kes / WebP / Storyboard / Onar)'
+                      : 'Pick Video (Lossless Cut / WebP / Storyboard / Fix)'}
                 </span>
                 <input
                   type="file"
@@ -634,6 +676,57 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
                     {isTr ? 'Değiştir' : 'Replace'}
                   </button>
                 </div>
+              </div>
+
+              <div className="space-y-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                <p className="text-xs font-bold text-[var(--ink)]">
+                  {isTr ? 'M-09 · Animasyonlu WebP & 4×4 Storyboard' : 'M-09 · Animated WebP & 4×4 Storyboard'}
+                </p>
+                <p className="text-[11px] text-[var(--muted)]">
+                  {isTr
+                    ? 'İlk 8 sn 12 FPS animasyonlu WebP veya 16 karelik 4×4 önizleme tablosu üret.'
+                    : 'Create an 8s 12 FPS animated WebP or a 16-frame 4×4 contact sheet.'}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={busy || !videoFile}
+                    onClick={() => void runVideoQuickWin('video_convert', {format: 'webp'})}
+                    className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--ink)] disabled:opacity-40"
+                  >
+                    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Film className="h-3.5 w-3.5 text-[var(--accent-text)]" />}
+                    <span>{isTr ? 'Animasyonlu WebP' : 'Animated WebP'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || !videoFile}
+                    onClick={() => void runVideoQuickWin('video_storyboard', {format: 'jpg'})}
+                    className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--ink)] disabled:opacity-40"
+                  >
+                    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LayoutGrid className="h-3.5 w-3.5 text-[var(--accent-text)]" />}
+                    <span>{isTr ? '4×4 Storyboard' : '4×4 Storyboard'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                <p className="text-xs font-bold text-[var(--ink)]">
+                  {isTr ? 'M-11 · WhatsApp / Mobil Uyumluluk Onar' : 'M-11 · WhatsApp / Mobile Compat Fix'}
+                </p>
+                <p className="text-[11px] text-[var(--muted)]">
+                  {isTr
+                    ? 'H.264 High@4.0 · YUV420p · 30fps CFR · AAC 128k stereo · faststart.'
+                    : 'H.264 High@4.0 · YUV420p · 30fps CFR · AAC 128k stereo · faststart.'}
+                </p>
+                <button
+                  type="button"
+                  disabled={busy || !videoFile}
+                  onClick={() => void runVideoQuickWin('video_compat_fix', {})}
+                  className="morph-accent-btn flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-bold disabled:opacity-40"
+                >
+                  {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+                  <span>{isTr ? 'WhatsApp / Mobil Uyumluluk Onar' : 'WhatsApp / Mobile Compat Fix'}</span>
+                </button>
               </div>
             </>
           )}
