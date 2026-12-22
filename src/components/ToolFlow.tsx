@@ -3032,6 +3032,8 @@ const ConfigShell: React.FC<{
   );
 };
 
+let lastOptionRailPeekAt = 0;
+
 const OptionPills: React.FC<{
   options: Array<{value: string; label: string; icon?: React.ReactNode}>;
   selected: string;
@@ -3039,6 +3041,7 @@ const OptionPills: React.FC<{
   layout?: 'auto' | 'grid' | 'scroll';
 }> = ({options, selected, onSelect, layout = 'auto'}) => {
   const activeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const scrollRailRef = useRef<HTMLDivElement | null>(null);
   const count = options.length;
   const maxLabelLen = options.reduce((m, o) => Math.max(m, o.label.length), 0);
   const totalLabelLen = options.reduce((sum, o) => sum + o.label.length, 0);
@@ -3065,6 +3068,123 @@ const OptionPills: React.FC<{
       }
     }
   }, [selected, useGrid]);
+
+  useEffect(() => {
+    if (useGrid) return;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+    const rail = scrollRailRef.current;
+    if (!rail) return;
+
+    let rafId = 0;
+    let timerId = 0;
+    let userInteracted = false;
+    let unmounted = false;
+    let peekCount = 0;
+    let prevScrollBehavior = '';
+    let behaviorOverridden = false;
+
+    const cleanupBehavior = () => {
+      if (behaviorOverridden && rail) {
+        rail.style.scrollBehavior = prevScrollBehavior;
+        behaviorOverridden = false;
+      }
+    };
+
+    const stopCurrentAnim = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      cleanupBehavior();
+    };
+
+    const onUserInteract = () => {
+      userInteracted = true;
+      if (timerId) {
+        window.clearTimeout(timerId);
+        timerId = 0;
+      }
+      stopCurrentAnim();
+    };
+
+    rail.addEventListener('touchstart', onUserInteract, {passive: true});
+    rail.addEventListener('pointerdown', onUserInteract, {passive: true});
+    rail.addEventListener('wheel', onUserInteract, {passive: true});
+
+    const easeInOutSine = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * x);
+
+    const scheduleNext = (delayMs: number) => {
+      if (unmounted || userInteracted || peekCount >= 3) return;
+      timerId = window.setTimeout(() => {
+        timerId = 0;
+        if (unmounted || userInteracted) return;
+        if (typeof document !== 'undefined' && document.hidden) {
+          scheduleNext(10_000);
+          return;
+        }
+
+        const maxScroll = rail.scrollWidth - rail.clientWidth;
+        if (maxScroll <= 12) return;
+
+        const startLeft = rail.scrollLeft;
+        const peekSpan = Math.min(60, Math.max(30, Math.round(maxScroll * 0.45)));
+        const targetLeft =
+          maxScroll - startLeft > 12
+            ? Math.min(maxScroll, startLeft + peekSpan)
+            : Math.max(0, startLeft - peekSpan);
+        if (Math.abs(targetLeft - startLeft) < 8) return;
+
+        peekCount += 1;
+        lastOptionRailPeekAt = Date.now();
+        prevScrollBehavior = rail.style.scrollBehavior;
+        rail.style.scrollBehavior = 'auto';
+        behaviorOverridden = true;
+
+        const outMs = 640;
+        const holdMs = 260;
+        const backMs = 720;
+        const totalMs = outMs + holdMs + backMs;
+        const t0 = performance.now();
+
+        const step = (now: number) => {
+          if (unmounted || userInteracted) return;
+          const elapsed = now - t0;
+          if (elapsed < outMs) {
+            const p = easeInOutSine(elapsed / outMs);
+            rail.scrollLeft = startLeft + (targetLeft - startLeft) * p;
+          } else if (elapsed < outMs + holdMs) {
+            rail.scrollLeft = targetLeft;
+          } else if (elapsed < totalMs) {
+            const p = easeInOutSine((elapsed - outMs - holdMs) / backMs);
+            rail.scrollLeft = targetLeft + (startLeft - targetLeft) * p;
+          } else {
+            rail.scrollLeft = startLeft;
+            cleanupBehavior();
+            rafId = 0;
+            scheduleNext(11_000);
+            return;
+          }
+          rafId = requestAnimationFrame(step);
+        };
+        rafId = requestAnimationFrame(step);
+      }, delayMs);
+    };
+
+    const sinceLast = Date.now() - lastOptionRailPeekAt;
+    const initialDelay = lastOptionRailPeekAt === 0 || sinceLast > 30_000 ? 480 : 10_000;
+    scheduleNext(initialDelay);
+
+    return () => {
+      unmounted = true;
+      if (timerId) window.clearTimeout(timerId);
+      stopCurrentAnim();
+      rail.removeEventListener('touchstart', onUserInteract);
+      rail.removeEventListener('pointerdown', onUserInteract);
+      rail.removeEventListener('wheel', onUserInteract);
+    };
+  }, [useGrid]);
 
   const gridColsCls =
     count <= 2
@@ -3109,7 +3229,10 @@ const OptionPills: React.FC<{
       role="group"
       className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--inset)]/75"
     >
-      <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto scroll-smooth p-1 scroll-px-1">
+      <div
+        ref={scrollRailRef}
+        className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto scroll-smooth p-1 scroll-px-1"
+      >
         {options.map((opt) => {
           const active = opt.value === selected;
           return (
@@ -3593,18 +3716,6 @@ const VideoOutputEstimateCard: React.FC<{
             </p>
           </div>
         </div>
-      )}
-
-      {(details || hasTarget) && (
-        <p className="mt-2.5 border-t border-[var(--line)]/40 pt-2 text-[11px] leading-relaxed text-[var(--muted)]">
-          {hasTarget
-            ? isTr
-              ? `Bitrate, videoyu ${targetMb} MB sınırına sığacak şekilde otomatik ayarlar.`
-              : `Auto bitrate scales output to fit within the ${targetMb} MB limit.`
-            : isTr
-              ? 'Aralık, videodaki sahne hareketi ve detay yoğunluğuna göre değişir.'
-              : 'Range varies depending on scene motion and visual detail.'}
-        </p>
       )}
     </div>
   );
