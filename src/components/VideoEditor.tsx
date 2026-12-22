@@ -210,7 +210,7 @@ import {
   clearAudioClipBlobs,
   cloneAudioClipBlob,
   detectAudioSilences,
-  extractRealAudioWaveform,
+  extractRealAudioWaveformProgressive,
   getAudioClipBlob,
   registerAudioClipBlob,
   removeAudioClipBlob,
@@ -2045,12 +2045,20 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     };
   }, [videoUrl]);
 
-  // Extract real Web Audio API RMS waveform bars from source video (truthful silent state when audio is absent)
+  // Extract real waveform progressively:
+  // 1) Instant (~15-30ms) MP4 moov/stsz energy profile for immediate display (even on 5+ min / 250MB+ videos)
+  // 2) Low-RAM 8 kHz mono OfflineAudioContext PCM RMS refinement in the background
   useEffect(() => {
     let cancelled = false;
     setRealWaveformBars(null);
     setWaveformStatus('loading');
-    void extractRealAudioWaveform(getActiveSourceFile(), 88).then((bars) => {
+    void extractRealAudioWaveformProgressive(getActiveSourceFile(), 112, (quickBars) => {
+      if (cancelled) return;
+      if (quickBars.length > 0 && quickBars.some((b) => b > 0.015)) {
+        setRealWaveformBars(quickBars);
+        setWaveformStatus('ready');
+      }
+    }).then((bars) => {
       if (cancelled) return;
       if (bars && bars.length > 0 && bars.some((b) => b > 0.015)) {
         setRealWaveformBars(bars);

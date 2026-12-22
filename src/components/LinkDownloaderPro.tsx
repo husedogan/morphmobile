@@ -3688,13 +3688,6 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                 {isTr ? '· Önerilen' : '· Recommended'}
                               </span>
                             )}
-                            {suggestedEngineId && activeEngine !== suggestedEngineId && (
-                              <span className="ml-1 font-medium text-[var(--muted)]">
-                                {isTr
-                                  ? `(Önerilen: ${formatEngineDisplayName(suggestedEngineId)})`
-                                  : `(Rec: ${formatEngineDisplayName(suggestedEngineId)})`}
-                              </span>
-                            )}
                           </span>
                         </div>
                         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">

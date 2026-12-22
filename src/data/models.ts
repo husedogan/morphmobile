@@ -1448,7 +1448,7 @@ export function normalizeExpTimelineWaveformStyle(raw: unknown): ExpTimelineWave
   return 'mountain';
 }
 
-export const EXP_TIMELINE_WAVEFORM_STYLES: ReadonlyArray<{
+export interface TimelineWaveformStyleMeta {
   id: ExpTimelineWaveformStyle;
   labelTr: string;
   labelEn: string;
@@ -1456,62 +1456,110 @@ export const EXP_TIMELINE_WAVEFORM_STYLES: ReadonlyArray<{
   shortEn: string;
   descTr: string;
   descEn: string;
-}> = [
+  /** Signature primary color used in previews and live timeline strips */
+  accentHex: string;
+  /** Secondary luminous highlight tint */
+  glowHex: string;
+  /** Static Tailwind classes for the dark preview backdrop & border */
+  previewSurfaceCls: string;
+  /** Static Tailwind classes for the selected compact quick-switcher button */
+  selectedPillCls: string;
+  /** Static Tailwind text color class for active style indicator */
+  glowTextCls: string;
+}
+
+export const EXP_TIMELINE_WAVEFORM_STYLES: ReadonlyArray<TimelineWaveformStyleMeta> = [
   {
     id: 'bars',
-    labelTr: 'Klasik Çubuk',
-    labelEn: 'Classic Bars',
+    labelTr: 'Çubuk',
+    labelEn: 'Bars',
     shortTr: 'Çubuk',
     shortEn: 'Bars',
-    descTr: 'İnce dikey stüdyo çubukları.',
-    descEn: 'Crisp precision vertical studio bars.',
+    descTr: 'İnce dikey zümrüt stüdyo çubukları.',
+    descEn: 'Crisp vertical emerald studio bars.',
+    accentHex: '#34D399',
+    glowHex: '#6EE7B7',
+    previewSurfaceCls: 'bg-[#061813] border-emerald-400/30',
+    selectedPillCls: 'border-emerald-400 bg-[#061813] text-white shadow-sm',
+    glowTextCls: 'text-emerald-300',
   },
   {
     id: 'mountain',
-    labelTr: 'Stüdyo Tepe',
-    labelEn: 'Studio Mountain',
+    labelTr: 'Tepe',
+    labelEn: 'Mountain',
     shortTr: 'Tepe',
     shortEn: 'Mountain',
-    descTr: 'Tabana yaslı sürekli dolgulu dalga.',
-    descEn: 'Bottom-anchored filled continuous wave.',
+    descTr: 'Tabana yaslı gökyüzü mavisi dolgulu dalga.',
+    descEn: 'Bottom-anchored sky-blue filled wave.',
+    accentHex: '#38BDF8',
+    glowHex: '#7DD3FC',
+    previewSurfaceCls: 'bg-[#071422] border-sky-400/30',
+    selectedPillCls: 'border-sky-400 bg-[#071422] text-white shadow-sm',
+    glowTextCls: 'text-sky-300',
   },
   {
     id: 'mirror',
-    labelTr: 'Simetrik Ayna',
-    labelEn: 'Mirrored Wave',
+    labelTr: 'Ayna',
+    labelEn: 'Mirror',
     shortTr: 'Ayna',
     shortEn: 'Mirror',
-    descTr: 'Orta eksenden yukarı-aşağı açılan dalga.',
-    descEn: 'Symmetrical dual center-axis waveform.',
+    descTr: 'Orta eksenden açılan menekşe simetrik dalga.',
+    descEn: 'Symmetrical center-axis violet wave.',
+    accentHex: '#A78BFA',
+    glowHex: '#C4B5FD',
+    previewSurfaceCls: 'bg-[#120D24] border-violet-400/30',
+    selectedPillCls: 'border-violet-400 bg-[#120D24] text-white shadow-sm',
+    glowTextCls: 'text-violet-300',
   },
   {
     id: 'pulse',
-    labelTr: 'İnce Çizgi',
-    labelEn: 'Neon Pulse',
-    shortTr: 'Çizgi',
-    shortEn: 'Pulse',
-    descTr: 'Dolgusuz sade parlak tepe çizgisi.',
-    descEn: 'Minimal glowing peak contour line.',
+    labelTr: 'Spektrum',
+    labelEn: 'Spectrum',
+    shortTr: 'Spektrum',
+    shortEn: 'Spectrum',
+    descTr: 'Parlayan kehribar nokta matrisi ve frekans izleri.',
+    descEn: 'Luminous golden-amber dot-matrix spectrum.',
+    accentHex: '#FBBF24',
+    glowHex: '#FDE68A',
+    previewSurfaceCls: 'bg-[#1A1407] border-amber-400/30',
+    selectedPillCls: 'border-amber-400 bg-[#1A1407] text-white shadow-sm',
+    glowTextCls: 'text-amber-200',
   },
   {
     id: 'blocks',
-    labelTr: 'LED Blok',
-    labelEn: 'LED Meter',
+    labelTr: 'Blok',
+    labelEn: 'Blocks',
     shortTr: 'Blok',
     shortEn: 'Blocks',
-    descTr: 'Parçalı ekolayzer VU-metre blokları.',
-    descEn: 'Segmented hardware VU-meter blocks.',
+    descTr: 'Parçalı turuncu LED ekolayzer VU-metre blokları.',
+    descEn: 'Segmented orange LED equalizer VU-meter blocks.',
+    accentHex: '#FB923C',
+    glowHex: '#FDBA74',
+    previewSurfaceCls: 'bg-[#1C1008] border-orange-400/30',
+    selectedPillCls: 'border-orange-400 bg-[#1C1008] text-white shadow-sm',
+    glowTextCls: 'text-orange-300',
   },
   {
     id: 'ribbon',
-    labelTr: 'Akışkan Dalga',
-    labelEn: 'Smooth Ribbon',
-    shortTr: 'Akış',
-    shortEn: 'Flow',
-    descTr: 'Yumuşak kavisli çift katmanlı organik ses dalgası.',
-    descEn: 'Silky dual-layer smooth Bezier acoustic ribbon.',
+    labelTr: 'Aurora',
+    labelEn: 'Aurora',
+    shortTr: 'Aurora',
+    shortEn: 'Aurora',
+    descTr: 'Çok katmanlı parlayan ipek sinüs ses dalgaları.',
+    descEn: 'Multi-strand luminous silk sine audio waves.',
+    accentHex: '#F43F5E',
+    glowHex: '#FB7185',
+    previewSurfaceCls: 'bg-[#120D1A] border-rose-500/30',
+    selectedPillCls: 'border-rose-500 bg-[#120D1A] text-white shadow-sm',
+    glowTextCls: 'text-rose-300',
   },
 ];
+
+export function getTimelineWaveformStyleMeta(style: ExpTimelineWaveformStyle): TimelineWaveformStyleMeta {
+  return (
+    EXP_TIMELINE_WAVEFORM_STYLES.find((s) => s.id === style) ?? EXP_TIMELINE_WAVEFORM_STYLES[1]
+  );
+}
 
 export interface VideoEditorSizingPrefs {
   dockTabHeight: number;

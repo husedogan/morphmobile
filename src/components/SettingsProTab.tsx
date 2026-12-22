@@ -2080,8 +2080,8 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                   </p>
                   <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
                     {isTr
-                      ? 'Ses şeritleri için 6 yüksek çözünürlüklü dalga formu stilinden birini seçip canlı değiştir.'
-                      : 'Choose from 6 high-res audio waveform styles for timeline strips and switch them live.'}
+                      ? 'Ses şeritleri için yüksek çözünürlüklü dalga formu stilinden birini seçip canlı değiştir.'
+                      : 'Choose a high-res audio waveform style for timeline strips and switch it live.'}
                   </p>
                 </div>
               </div>
@@ -2098,7 +2098,7 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ink)]">
                     <Activity className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                    {isTr ? 'Ses Dalga Formu (6 Model)' : 'Audio Waveform (6 Styles)'}
+                    {isTr ? 'Ses Dalga Formu' : 'Audio Waveform'}
                   </span>
                   <span className="text-[10px] font-medium text-[var(--muted)]">
                     {isTr ? 'Gizli Öğeler (^) içinde' : 'Inside Hidden Tools (^)'}
@@ -2125,8 +2125,10 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                             : 'border-[var(--line)] bg-[var(--inset)] text-[var(--ink)] hover:border-[var(--accent)]/40'
                         }`}
                       >
-                        <div className="flex w-full items-center justify-center rounded-lg border border-emerald-500/25 bg-[#061813] px-1.5 py-1">
-                          <TimelineWaveformPreviewIcon style={opt.id} className="h-5 w-full" />
+                        <div
+                          className={`flex w-full items-center justify-center rounded-lg border px-1.5 py-1.5 ${opt.previewSurfaceCls}`}
+                        >
+                          <TimelineWaveformPreviewIcon style={opt.id} className="h-6 w-full" />
                         </div>
                         <div className="mt-1.5 w-full min-w-0">
                           <span className="block truncate break-normal py-[1px] text-[11px] font-bold leading-snug">

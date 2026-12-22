@@ -1,5 +1,16 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.14] - Pre-release
+
+### Added
+- **Signature Audio Waveform Styles & Animated Aurora (`models.ts`, `TimelineWaveformSvg.tsx`, `SettingsProTab.tsx`, `MultiTrackTimeline.tsx`):** Gave all 6 timeline waveform styles (**Çubuk, Tepe, Ayna, Spektrum, Blok, Aurora**) distinct signature colors across previews and live timeline strips, replaced **Akışkan** with a circular golden dot-matrix **Spektrum** renderer, added smooth 3-strand SVG phase animation to **Aurora**, and removed fixed style counts from headings.
+- **Instant Progressive MP4 Waveform Extraction (`audioEngine.ts`, `VideoEditor.tsx`):** Added an ultra-fast MP4/MOV `moov/stsz` audio energy pre-pass (~15–30ms even for 5+ min / 250MB+ videos) paired with zero-copy 8 kHz mono `OfflineAudioContext` PCM RMS refinement.
+- **Empty-Link Quality Row Mode (`models.ts`, `libraryDb.ts`, `prefsBackup.ts`, `SettingsScreen.tsx`, `LinkDownloaderPro.tsx`):** Added an experimental selector under **Ayarlar → Deneysel → Diğer** to choose between `Değiştir >` (default), minimal chevron, `Varsayılan >`, or hide-until-link.
+
+### Improved
+- **Video Compress Estimate Card & Smooth Scroll-Peek Hint (`ToolFlow.tsx`):** Stacked `Mevcut boyut` and `Tahmini çıktı` cleanly without footer clutter, and added a gentle periodic sine-eased horizontal scroll hint on overflowing option rails.
+- **Downloader & Backup Button Polish (`LinkDownloaderPro.tsx`, `SettingsScreen.tsx`):** Removed the redundant `(Önerilen: ...)` header suffix when another engine is active, and visually separated `Sıfırla` from `İndir`/`Yükle` across crimson/rose themes.
+
 ## [1.4.9-beta.13] - Pre-release
 
 ### Added (Grup A — Filtered Master Plan, 12 Upgrades)

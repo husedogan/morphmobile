@@ -8813,9 +8813,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 }}
                 title={lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
                 aria-label={lang === 'tr' ? 'Yedeği İndir' : 'Export JSON'}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 px-2 text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] active:scale-[0.99]"
+                className="flex min-h-[40px] items-center justify-center gap-1.5 px-2 text-[var(--ink)] transition-colors hover:bg-[var(--surface)]/70 active:scale-[0.99]"
               >
-                <Download className="h-3.5 w-3.5 shrink-0" />
+                <Download className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                 <span className="whitespace-nowrap text-[11px] font-bold">
                   {lang === 'tr' ? 'İndir' : 'Export'}
                 </span>
@@ -8828,9 +8828,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 }}
                 title={lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
                 aria-label={lang === 'tr' ? 'Yedekten Yükle' : 'Restore JSON'}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 px-2 text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] active:scale-[0.99]"
+                className="flex min-h-[40px] items-center justify-center gap-1.5 px-2 text-[var(--ink)] transition-colors hover:bg-[var(--surface)]/70 active:scale-[0.99]"
               >
-                <Upload className="h-3.5 w-3.5 shrink-0" />
+                <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                 <span className="whitespace-nowrap text-[11px] font-bold">
                   {lang === 'tr' ? 'Yükle' : 'Import'}
                 </span>
@@ -8843,8 +8843,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 aria-expanded={expandedBackupAction === 'reset'}
                 title={lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
                 aria-label={lang === 'tr' ? 'Ayarları Varsayılana Sıfırla' : 'Reset Settings to Defaults'}
-                className={`flex min-h-[40px] items-center justify-center gap-1.5 px-2 text-[var(--danger)] transition-colors hover:bg-rose-500/10 active:scale-[0.99] ${
-                  expandedBackupAction === 'reset' ? 'bg-rose-500/15' : ''
+                className={`flex min-h-[40px] items-center justify-center gap-1.5 px-2 text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/18 active:scale-[0.99] ${
+                  expandedBackupAction === 'reset' ? 'bg-[var(--danger)]/22' : 'bg-[var(--danger)]/10'
                 }`}
               >
                 <RotateCcw className="h-3.5 w-3.5 shrink-0" />

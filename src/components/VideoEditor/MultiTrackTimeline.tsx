@@ -2216,7 +2216,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                 color={aItem.muted || project.masterMuted ? '#FB7185' : '#34D399'}
                 muted={Boolean(aItem.muted || project.masterMuted)}
                 selected={isSelected}
-                className="pointer-events-none absolute inset-0 h-full w-full opacity-75"
+                className="pointer-events-none absolute inset-0 h-full w-full opacity-90"
               />
             )}
 
@@ -3255,18 +3255,18 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             )}
 
             {/* Experimental 6 Audio Waveform Styles Switcher (Inside Gizli Öğeler) */}
-            {expTimelineWaveformStyleEnabled && !trayEditMode && (
+            {expTimelineWaveformStyleEnabled && !trayEditMode && (() => {
+              const activeWaveMeta =
+                EXP_TIMELINE_WAVEFORM_STYLES.find((o) => o.id === activeWaveformStyle) ??
+                EXP_TIMELINE_WAVEFORM_STYLES[1];
+              return (
               <div className="mt-1.5 border-t border-white/[0.08] pt-1.5">
                 <div className="mb-1 flex items-center justify-between gap-1.5 px-0.5">
                   <span className="text-[9px] font-extrabold uppercase tracking-wider text-white/65">
                     {tr('Ses Dalga Formu', 'Audio Waveform')}
                   </span>
-                  <span className="text-[8.5px] font-bold text-[#6EE7B7]">
-                    {
-                      EXP_TIMELINE_WAVEFORM_STYLES.find((o) => o.id === activeWaveformStyle)?.[
-                        isTr ? 'shortTr' : 'shortEn'
-                      ]
-                    }
+                  <span className={`text-[8.5px] font-bold ${activeWaveMeta.glowTextCls}`}>
+                    {isTr ? activeWaveMeta.shortTr : activeWaveMeta.shortEn}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-1">
@@ -3284,14 +3284,14 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                         }}
                         className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1 text-center transition-all active:scale-[0.97] ${
                           isSel
-                            ? 'border-[#34D399]/70 bg-[#10B981]/18 text-white shadow-[0_0_8px_rgba(52,211,153,0.2)]'
+                            ? opt.selectedPillCls
                             : 'border-white/[0.07] bg-white/[0.03] text-white/75 hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white'
                         }`}
                       >
                         <TimelineWaveformPreviewIcon
                           style={opt.id}
-                          color={isSel ? '#6EE7B7' : '#34D399'}
-                          className="h-3 w-full"
+                          compact={true}
+                          className="h-3.5 w-full"
                         />
                         <span className="w-full whitespace-nowrap break-normal py-[1px] text-[8.5px] font-bold leading-[1.3] tracking-tight">
                           {isTr ? opt.shortTr : opt.shortEn}
@@ -3301,7 +3301,8 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
                   })}
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* Quick-Add Strip Visibility Toggle (+ Video / + PiP / + Ses / + Metin / Filigran) */}
             <div className="mt-1.5 border-t border-white/[0.08] pt-1.5">
@@ -3849,7 +3850,7 @@ const MultiTrackTimelineInner: React.FC<MultiTrackTimelineProps> = ({
             color={isClipMuted ? '#FB7185' : isA2PlusRow ? '#38BDF8' : '#34D399'}
             muted={isClipMuted}
             selected={isSelected}
-            className="pointer-events-none absolute inset-0 h-full w-full opacity-70"
+            className="pointer-events-none absolute inset-0 h-full w-full opacity-90"
           />
 
           {/* Inner-Left Audio Icon + Label */}
