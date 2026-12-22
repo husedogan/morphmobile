@@ -54,13 +54,16 @@ function buildSmoothPath(points: Array<{x: number; y: number}>): string {
 }
 
 /**
- * High-resolution peak-resampled SVG audio waveform renderer with signature color identities:
+ * High-resolution peak-resampled SVG audio waveform renderer with 9 signature styles:
  * - bars (Çubuk / Emerald): Precision vertical studio bars
  * - mountain (Tepe / Sky Blue): Bottom-anchored gradient mountain + glowing ridge
  * - mirror (Ayna / Violet): Symmetrical center-axis luminous dual waveform
- * - pulse (Spektrum / Golden Amber): Glowing multi-row dot-matrix frequency spectrum
- * - blocks (Blok / Vibrant Orange): Segmented LED hardware VU-meter blocks
- * - ribbon (Aurora / Crimson-Amber-Orchid): Multi-strand luminous silk sine waves
+ * - pulse (Nabız / Peach-Coral): Oscillating synth pulse trace with soft ghost echo
+ * - blocks (Kristal / Lavender-Ice-Rose): Frosted liquid-glass undulating ribbon + white specular ridge
+ * - silk (İpek / Mint-Aqua & Periwinkle): Twin intertwined animated pastel-neon silk ribbons
+ * - mist (Sis / Pastel Rose & Lilac): Depth-layered atmospheric cloud hills with base fade
+ * - halo (Hale / Ice-Sky-Aqua): Symmetrical airy aura radiating around an incandescent horizon beam
+ * - ribbon (Aurora / Crimson-Amber-Orchid): Multi-strand luminous silk sine waves (LAST)
  */
 export const TimelineWaveformSvg: React.FC<TimelineWaveformSvgProps> = ({
   bars,
@@ -78,13 +81,14 @@ export const TimelineWaveformSvg: React.FC<TimelineWaveformSvgProps> = ({
   const lineOpacity = muted ? 0.54 : selected ? 0.98 : 0.86;
 
   if (bars.length === 0) {
+    const emptyY = style === 'mountain' || style === 'mist' ? 21.5 : 12;
     return (
       <svg viewBox="0 0 200 24" preserveAspectRatio="none" aria-hidden="true" className={className}>
         <line
           x1="0"
-          y1={style === 'mirror' || style === 'ribbon' || style === 'bars' ? 12 : 21.5}
+          y1={emptyY}
           x2="200"
-          y2={style === 'mirror' || style === 'ribbon' || style === 'bars' ? 12 : 21.5}
+          y2={emptyY}
           stroke={strokeColor}
           strokeOpacity="0.28"
           strokeWidth="1"
@@ -220,137 +224,131 @@ export const TimelineWaveformSvg: React.FC<TimelineWaveformSvgProps> = ({
   }
 
   if (style === 'pulse') {
-    // Spektrum / Spectrum: Dense luminous golden-amber circular dot-matrix frequency spectrum
-    // Uses vectorEffect="non-scaling-stroke" + round caps on zero-length subpaths so every dot
-    // stays a crisp, mathematically perfect circle regardless of timeline zoom or card aspect ratio.
-    const colCount = compact
-      ? 22
-      : Math.min(88, Math.max(30, Math.round(widthPx / 3.9)));
-    const peaks = resamplePeaks(bars, colCount);
-    const padX = compact ? 5 : 4;
-    const usableW = 200 - padX * 2;
-    const stepX = colCount > 1 ? usableW / (colCount - 1) : 0;
-    const rows = compact ? 5 : 8;
-    const baseY = compact ? 21.0 : 21.8;
-    const topY = compact ? 3.0 : 2.2;
-    const rowStep = rows > 1 ? (baseY - topY) / (rows - 1) : 0;
-    const dotSize = compact ? 1.45 : 1.75;
+    // Nabız / Pulse: Crisp oscillating pastel peach → coral-rose synth pulse trace with soft ghost echo
+    const sampleCount = compact
+      ? 34
+      : Math.min(104, Math.max(38, Math.round(widthPx / 3.0)));
+    const peaks = resamplePeaks(bars, sampleCount);
+    const stepX = sampleCount > 1 ? 200 / (sampleCount - 1) : 200;
 
-    const auraPts: Array<{x: number; y: number}> = [];
-    const baseDots: string[] = [];
-    const midDots: string[] = [];
-    const crestDots: string[] = [];
-    const glowDots: string[] = [];
+    const mainSegs: string[] = [];
+    const echoSegs: string[] = [];
+    const echoShiftX = compact ? 3.2 : 2.3;
 
-    for (let ci = 0; ci < colCount; ci += 1) {
-      const amp = peaks[ci] ?? 0;
-      const lifted = amp < 0.03 ? 0 : Math.pow(amp, 0.78);
-      const litRows = lifted === 0 ? 1 : Math.max(1, Math.min(rows, Math.round(1 + lifted * (rows - 1))));
-      const cx = Number((padX + ci * stepX).toFixed(2));
-      const peakTopY = Number((baseY - (litRows - 1) * rowStep).toFixed(2));
-      auraPts.push({x: cx, y: Math.max(1, peakTopY - 1.5)});
+    for (let i = 0; i < sampleCount; i += 1) {
+      const t = sampleCount > 1 ? i / (sampleCount - 1) : 0;
+      const x = i * stepX;
+      const edgeTaper = Math.sin(Math.min(1, t * 7.5, (1 - t) * 7.5) * (Math.PI / 2));
+      const amp = peaks[i] ?? 0;
+      const lifted = amp < 0.03 ? 0 : Math.pow(amp, 0.72);
+      const polarity = i % 2 === 0 ? -1 : 1;
+      const harmonic = 0.78 + 0.22 * Math.abs(Math.cos(i * 0.72));
+      const swing = (lifted === 0 ? 0.25 : 1.0 + lifted * 8.9 * harmonic) * edgeTaper;
+      const y = Number((12 + polarity * swing).toFixed(2));
+      const cmd = i === 0 ? 'M' : 'L';
+      mainSegs.push(`${cmd} ${Number(x.toFixed(2))} ${y}`);
 
-      for (let ri = 0; ri < litRows; ri += 1) {
-        const cy = Number((baseY - ri * rowStep).toFixed(2));
-        const seg = `M ${cx} ${cy} l 0.001 0`;
-        const ratio = rows > 1 ? ri / (rows - 1) : 1;
-        const isCrest = litRows >= 3 && ri >= litRows - 1;
-        const isHotCore = litRows >= 5 && ri >= litRows - 2;
-
-        if (isCrest || isHotCore) {
-          crestDots.push(seg);
-        } else if (ratio >= 0.35 || ri === 0) {
-          midDots.push(seg);
-        } else {
-          baseDots.push(seg);
-        }
-
-        if (ri >= Math.max(1, litRows - 3) || (ri === 0 && ci % 2 === 0)) {
-          glowDots.push(seg);
-        }
-      }
+      const echoX = Math.min(200, x + echoShiftX);
+      const echoY = Number((12 + polarity * swing * 0.72).toFixed(2));
+      echoSegs.push(`${cmd} ${Number(echoX.toFixed(2))} ${echoY}`);
     }
 
-    const auraLine = buildSmoothPath(auraPts);
-    const auraArea = auraLine ? `${auraLine} L ${200 - padX} 24 L ${padX} 24 Z` : '';
-    const auraGradId = `mw-sp-${uid}`;
-    const deepAmber = muted ? '#E11D48' : '#F59E0B';
-    const richGold = muted ? '#FB7185' : '#FBBF24';
-    const hotGold = muted ? '#FDA4AF' : '#FEF08A';
+    const mainPath = mainSegs.join(' ');
+    const echoPath = echoSegs.join(' ');
+    const gradMainId = `mw-nb-${uid}`;
+    const gradEchoId = `mw-nbe-${uid}`;
+    const peach = muted ? '#FDA4AF' : '#FDBA74';
+    const coral = muted ? '#FB7185' : '#FB923C';
+    const rose = muted ? '#F43F5E' : '#FB7185';
+    const cream = muted ? '#FFE4E6' : '#FFEDD5';
 
     return (
       <svg viewBox="0 0 200 24" preserveAspectRatio="none" aria-hidden="true" className={className}>
         <defs>
-          <linearGradient id={auraGradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={richGold} stopOpacity={muted ? 0.14 : selected ? 0.28 : 0.2} />
-            <stop offset="55%" stopColor={deepAmber} stopOpacity={muted ? 0.1 : selected ? 0.18 : 0.13} />
-            <stop offset="100%" stopColor={deepAmber} stopOpacity="0.02" />
+          <linearGradient id={gradMainId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="200" y2="0">
+            <stop offset="0%" stopColor={peach} stopOpacity="0.15" />
+            <stop offset="10%" stopColor={peach} stopOpacity="1" />
+            <stop offset="52%" stopColor={coral} stopOpacity="1" />
+            <stop offset="90%" stopColor={rose} stopOpacity="1" />
+            <stop offset="100%" stopColor={rose} stopOpacity="0.15" />
+          </linearGradient>
+          <linearGradient id={gradEchoId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="200" y2="0">
+            <stop offset="0%" stopColor={rose} stopOpacity="0.08" />
+            <stop offset="15%" stopColor={rose} stopOpacity="0.95" />
+            <stop offset="85%" stopColor={peach} stopOpacity="0.95" />
+            <stop offset="100%" stopColor={peach} stopOpacity="0.08" />
           </linearGradient>
         </defs>
 
-        {/* Warm ambient luminescence hugging the spectrum mountain */}
-        {auraArea && <path d={auraArea} fill={`url(#${auraGradId})`} />}
+        {/* Faint horizontal synth baseline */}
+        <line
+          x1="0"
+          y1="12"
+          x2="200"
+          y2="12"
+          stroke={`url(#${gradMainId})`}
+          strokeOpacity="0.22"
+          strokeWidth="1"
+          vectorEffect="non-scaling-stroke"
+        />
 
-        {/* Soft outer golden bloom behind active matrix dots */}
-        {!muted && glowDots.length > 0 && (
+        {/* Soft translucent ghost echo trace shifted slightly ahead */}
+        <path
+          d={echoPath}
+          fill="none"
+          stroke={`url(#${gradEchoId})`}
+          strokeOpacity={muted ? 0.16 : selected ? 0.36 : 0.26}
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+
+        {/* Wide warm neon bloom */}
+        {!muted && (
           <path
-            d={glowDots.join(' ')}
+            d={mainPath}
             fill="none"
-            stroke={deepAmber}
-            strokeOpacity={selected ? 0.26 : 0.19}
-            strokeWidth={dotSize * 2.6}
+            stroke={`url(#${gradMainId})`}
+            strokeOpacity={selected ? 0.24 : 0.17}
+            strokeWidth="4.6"
+            strokeLinejoin="round"
             strokeLinecap="round"
             vectorEffect="non-scaling-stroke"
           />
         )}
 
-        {/* Inner halo around peak crests */}
-        {!muted && crestDots.length > 0 && (
-          <path
-            d={crestDots.join(' ')}
-            fill="none"
-            stroke={richGold}
-            strokeOpacity={selected ? 0.42 : 0.3}
-            strokeWidth={dotSize * 1.9}
-            strokeLinecap="round"
-            vectorEffect="non-scaling-stroke"
-          />
-        )}
+        {/* Inner coral halo */}
+        <path
+          d={mainPath}
+          fill="none"
+          stroke={`url(#${gradMainId})`}
+          strokeOpacity={muted ? 0.22 : selected ? 0.44 : 0.32}
+          strokeWidth="2.2"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
 
-        {/* Warm amber lower/outer dots */}
-        {baseDots.length > 0 && (
+        {/* Crisp incandescent synth pulse core */}
+        <path
+          d={mainPath}
+          fill="none"
+          stroke={`url(#${gradMainId})`}
+          strokeOpacity={lineOpacity}
+          strokeWidth="1.3"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+        {!muted && (
           <path
-            d={baseDots.join(' ')}
+            d={mainPath}
             fill="none"
-            stroke={deepAmber}
-            strokeOpacity={muted ? 0.42 : selected ? 0.88 : 0.76}
-            strokeWidth={dotSize}
-            strokeLinecap="round"
-            vectorEffect="non-scaling-stroke"
-          />
-        )}
-
-        {/* Vibrant golden body & baseline dots */}
-        {midDots.length > 0 && (
-          <path
-            d={midDots.join(' ')}
-            fill="none"
-            stroke={richGold}
-            strokeOpacity={muted ? 0.55 : selected ? 0.96 : 0.86}
-            strokeWidth={dotSize}
-            strokeLinecap="round"
-            vectorEffect="non-scaling-stroke"
-          />
-        )}
-
-        {/* Luminous champagne-gold peak crest dots */}
-        {crestDots.length > 0 && (
-          <path
-            d={crestDots.join(' ')}
-            fill="none"
-            stroke={hotGold}
-            strokeOpacity={muted ? 0.68 : selected ? 1 : 0.92}
-            strokeWidth={dotSize * 1.04}
+            stroke={cream}
+            strokeOpacity={selected ? 0.46 : 0.3}
+            strokeWidth="0.65"
+            strokeLinejoin="round"
             strokeLinecap="round"
             vectorEffect="non-scaling-stroke"
           />
@@ -360,50 +358,552 @@ export const TimelineWaveformSvg: React.FC<TimelineWaveformSvgProps> = ({
   }
 
   if (style === 'blocks') {
-    // Blok / Blocks: Vibrant orange segmented LED equalizer VU-meter with subtle unlit matrix slots
-    const colCount = Math.min(40, Math.max(12, Math.round(widthPx / 6.8)));
-    const peaks = resamplePeaks(bars, colCount);
-    const colSlot = 200 / colCount;
-    const blockW = Math.max(2, colSlot * 0.68);
-    const rows = 5;
-    const rowH = 2.75;
-    const rowGap = 1.45;
+    // Kristal / Crystal: Frosted liquid-glass undulating ribbon in lavender → ice-blue → soft-rose
+    // with luminous inset white specular highlight ridge
+    const sampleCount = compact
+      ? 24
+      : Math.min(72, Math.max(24, Math.round(widthPx / 3.9)));
+    const rawPeaks = resamplePeaks(bars, sampleCount);
+    const pass1 = rawPeaks.map((p, i) => {
+      const prev = rawPeaks[Math.max(0, i - 1)];
+      const next = rawPeaks[Math.min(rawPeaks.length - 1, i + 1)];
+      return prev * 0.24 + p * 0.52 + next * 0.24;
+    });
+    const smoothed = pass1.map((p, i) => {
+      const prev = pass1[Math.max(0, i - 1)];
+      const next = pass1[Math.min(pass1.length - 1, i + 1)];
+      return prev * 0.2 + p * 0.6 + next * 0.2;
+    });
+
+    const stepX = sampleCount > 1 ? 200 / (sampleCount - 1) : 200;
+    const topPts: Array<{x: number; y: number}> = [];
+    const botPts: Array<{x: number; y: number}> = [];
+    const innerTopPts: Array<{x: number; y: number}> = [];
+    const innerBotPts: Array<{x: number; y: number}> = [];
+    const specPts: Array<{x: number; y: number}> = [];
+
+    for (let i = 0; i < smoothed.length; i += 1) {
+      const t = sampleCount > 1 ? i / (sampleCount - 1) : 0;
+      const edgeTaper = Math.sin(Math.min(1, t * 6, (1 - t) * 6) * (Math.PI / 2));
+      const amp = smoothed[i];
+      const lifted = amp < 0.03 ? 0 : Math.pow(amp, 0.7);
+      const half = (lifted === 0 ? 0.9 : 1.7 + lifted * 7.8) * (0.35 + 0.65 * edgeTaper);
+      const x = Number((i * stepX).toFixed(2));
+      topPts.push({x, y: Number((12 - half).toFixed(2))});
+      botPts.push({x, y: Number((12 + half).toFixed(2))});
+      innerTopPts.push({x, y: Number((12 - half * 0.56).toFixed(2))});
+      innerBotPts.push({x, y: Number((12 + half * 0.56).toFixed(2))});
+      specPts.push({x, y: Number((12 - Math.max(0.4, half * 0.72)).toFixed(2))});
+    }
+
+    const closeSymmetric = (
+      upper: Array<{x: number; y: number}>,
+      lower: Array<{x: number; y: number}>
+    ): string => {
+      const upperPath = buildSmoothPath(upper);
+      const rev = [...lower].reverse();
+      if (rev.length <= 1) return `${upperPath} Z`;
+      let d = `${upperPath} L ${rev[0].x} ${rev[0].y}`;
+      for (let i = 1; i < rev.length - 1; i += 1) {
+        const midX = Number(((rev[i].x + rev[i + 1].x) / 2).toFixed(2));
+        const midY = Number(((rev[i].y + rev[i + 1].y) / 2).toFixed(2));
+        d += ` Q ${rev[i].x} ${rev[i].y} ${midX} ${midY}`;
+      }
+      const last = rev[rev.length - 1];
+      return `${d} L ${last.x} ${last.y} Z`;
+    };
+
+    const outerGlassPath = closeSymmetric(topPts, botPts);
+    const innerCorePath = closeSymmetric(innerTopPts, innerBotPts);
+    const specularPath = buildSmoothPath(specPts);
+
+    const fillGradId = `mw-krf-${uid}`;
+    const strokeGradId = `mw-krs-${uid}`;
+    const specGradId = `mw-krw-${uid}`;
+    const lav = muted ? '#FDA4AF' : '#C4B5FD';
+    const ice = muted ? '#FB7185' : '#93C5FD';
+    const rose = muted ? '#F43F5E' : '#F9A8D4';
+
     return (
       <svg viewBox="0 0 200 24" preserveAspectRatio="none" aria-hidden="true" className={className}>
-        {peaks.map((amp, ci) => {
-          const lifted = amp < 0.03 ? 0 : Math.pow(amp, 0.72);
-          const litRows = lifted === 0 ? 1 : Math.max(1, Math.min(rows, Math.ceil(lifted * rows)));
-          const x = Number((ci * colSlot + (colSlot - blockW) / 2).toFixed(2));
-          const w = Number(blockW.toFixed(2));
-          return Array.from({length: rows}, (_, ri) => {
-            const y = Number((22.2 - (ri + 1) * rowH - ri * rowGap).toFixed(2));
-            const isLit = ri < litRows;
-            const isBaseQuiet = lifted === 0 && ri === 0;
-            const isTopLit = isLit && !isBaseQuiet && ri === litRows - 1;
-            return (
-              <rect
-                key={`${ci}-${ri}`}
-                x={x}
-                y={y}
-                width={w}
-                height={rowH}
-                rx="0.85"
-                fill={isTopLit ? glowColor : strokeColor}
-                fillOpacity={
-                  !isLit
-                    ? 0.1
-                    : isBaseQuiet
-                      ? 0.28
-                      : muted
-                        ? 0.48
-                        : selected
-                          ? 0.68 + ri * 0.08
-                          : 0.56 + ri * 0.09
-                }
-              />
-            );
-          });
-        })}
+        <defs>
+          <linearGradient id={fillGradId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="200" y2="0">
+            <stop offset="0%" stopColor={lav} stopOpacity={muted ? 0.14 : selected ? 0.34 : 0.26} />
+            <stop offset="28%" stopColor={lav} stopOpacity={muted ? 0.24 : selected ? 0.56 : 0.44} />
+            <stop offset="56%" stopColor={ice} stopOpacity={muted ? 0.24 : selected ? 0.58 : 0.46} />
+            <stop offset="86%" stopColor={rose} stopOpacity={muted ? 0.22 : selected ? 0.52 : 0.42} />
+            <stop offset="100%" stopColor={rose} stopOpacity={muted ? 0.12 : selected ? 0.28 : 0.2} />
+          </linearGradient>
+          <linearGradient id={strokeGradId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="200" y2="0">
+            <stop offset="0%" stopColor={lav} stopOpacity="0.2" />
+            <stop offset="14%" stopColor={lav} stopOpacity="1" />
+            <stop offset="52%" stopColor={ice} stopOpacity="1" />
+            <stop offset="88%" stopColor={rose} stopOpacity="1" />
+            <stop offset="100%" stopColor={rose} stopOpacity="0.2" />
+          </linearGradient>
+          <linearGradient id={specGradId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="200" y2="0">
+            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0" />
+            <stop offset="16%" stopColor="#FFFFFF" stopOpacity="0.92" />
+            <stop offset="52%" stopColor="#E0F2FE" stopOpacity="1" />
+            <stop offset="84%" stopColor="#FCE7F3" stopOpacity="0.92" />
+            <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+
+        {/* Soft iridescent outer aura behind frosted glass */}
+        {!muted && (
+          <path
+            d={outerGlassPath}
+            fill="none"
+            stroke={`url(#${strokeGradId})`}
+            strokeOpacity={selected ? 0.26 : 0.18}
+            strokeWidth="4.2"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+
+        {/* Frosted translucent liquid-glass body */}
+        <path d={outerGlassPath} fill={`url(#${fillGradId})`} />
+
+        {/* Inner refracted core sheen */}
+        <path
+          d={innerCorePath}
+          fill="#FFFFFF"
+          fillOpacity={muted ? 0.08 : selected ? 0.2 : 0.14}
+        />
+
+        {/* Crisp glass perimeter outline */}
+        <path
+          d={outerGlassPath}
+          fill="none"
+          stroke={`url(#${strokeGradId})`}
+          strokeOpacity={lineOpacity}
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
+
+        {/* Luminous inset white specular glass highlight */}
+        <path
+          d={specularPath}
+          fill="none"
+          stroke={`url(#${specGradId})`}
+          strokeOpacity={muted ? 0.28 : selected ? 0.72 : 0.56}
+          strokeWidth="0.95"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    );
+  }
+
+  if (style === 'silk') {
+    // İpek / Silk: Twin intertwined flowing pastel mint-aqua & periwinkle neon ribbons
+    // Smooth native SVG <animate attributeName="d"> motion, paused when muted or prefers-reduced-motion.
+    const sampleCount = compact
+      ? 24
+      : Math.min(50, Math.max(26, Math.round(widthPx / 4.4)));
+    const rawPeaks = resamplePeaks(bars, sampleCount);
+    const smoothOnce = rawPeaks.map((p, i) => {
+      const prev = rawPeaks[Math.max(0, i - 1)];
+      const next = rawPeaks[Math.min(rawPeaks.length - 1, i + 1)];
+      return prev * 0.25 + p * 0.5 + next * 0.25;
+    });
+    const smoothed = smoothOnce.map((p, i) => {
+      const prev = smoothOnce[Math.max(0, i - 1)];
+      const next = smoothOnce[Math.min(smoothOnce.length - 1, i + 1)];
+      return prev * 0.22 + p * 0.56 + next * 0.22;
+    });
+
+    const stepX = sampleCount > 1 ? 200 / (sampleCount - 1) : 200;
+    const baseCycles = compact ? 1.85 : Math.max(1.9, Math.min(5.6, widthPx / 52));
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const shouldAnimate = !muted && !prefersReducedMotion;
+
+    const buildSilkWave = (
+      cycles: number,
+      phaseRad: number,
+      ampScale: number,
+      breathGain: number
+    ): string => {
+      const pts: Array<{x: number; y: number}> = [];
+      for (let i = 0; i < smoothed.length; i += 1) {
+        const t = sampleCount > 1 ? i / (sampleCount - 1) : 0;
+        const x = Number((i * stepX).toFixed(2));
+        const edgeTaper = Math.sin(Math.min(1, t * 4.5, (1 - t) * 4.5) * (Math.PI / 2));
+        const amp = smoothed[i];
+        const lifted = amp < 0.03 ? 0 : Math.pow(amp, 0.66);
+        const env = (lifted === 0 ? 0.55 : 2.2 + lifted * 7.2) * edgeTaper * breathGain;
+        const y = 12 + Math.sin(t * Math.PI * 2 * cycles + phaseRad) * (env * ampScale);
+        pts.push({x, y: Number(y.toFixed(2))});
+      }
+      return buildSmoothPath(pts);
+    };
+
+    const PHASE_STEPS = 8;
+    const buildSilkLoop = (
+      cycles: number,
+      basePhase: number,
+      direction: 1 | -1,
+      ampScale: number,
+      breathOffset: number
+    ): {initial: string; values: string} => {
+      const frames: string[] = [];
+      const count = shouldAnimate ? PHASE_STEPS : 1;
+      for (let k = 0; k < count; k += 1) {
+        const phi = (k / PHASE_STEPS) * Math.PI * 2;
+        const breath = shouldAnimate ? 0.87 + 0.13 * Math.sin(phi + breathOffset) : 1;
+        frames.push(buildSilkWave(cycles, basePhase + direction * phi, ampScale, breath));
+      }
+      if (shouldAnimate) frames.push(frames[0]);
+      return {initial: frames[0], values: frames.join(';')};
+    };
+
+    const mintLoop = buildSilkLoop(baseCycles, 0.2, -1, 0.96, 0);
+    const periLoop = buildSilkLoop(baseCycles * 0.88, 2.75, 1, 0.86, 2.1);
+
+    const mintA = muted ? '#FDA4AF' : '#5EEAD4';
+    const mintB = muted ? '#FB7185' : '#67E8F9';
+    const periA = muted ? '#F472B6' : '#818CF8';
+    const periB = muted ? '#FB7185' : '#C4B5FD';
+
+    const gradMintId = `mw-skm-${uid}`;
+    const gradPeriId = `mw-skp-${uid}`;
+    const gradSpineId = `mw-skw-${uid}`;
+
+    return (
+      <svg viewBox="0 0 200 24" preserveAspectRatio="none" aria-hidden="true" className={className}>
+        <defs>
+          <linearGradient id={gradMintId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="200" y2="0">
+            <stop offset="0%" stopColor={mintA} stopOpacity="0" />
+            <stop offset="12%" stopColor={mintA} stopOpacity="1" />
+            <stop offset="50%" stopColor={muted ? mintA : '#99F6E4'} stopOpacity="1" />
+            <stop offset="88%" stopColor={mintB} stopOpacity="1" />
+            <stop offset="100%" stopColor={mintB} stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id={gradPeriId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="200" y2="0">
+            <stop offset="0%" stopColor={periA} stopOpacity="0" />
+            <stop offset="12%" stopColor={periA} stopOpacity="1" />
+            <stop offset="50%" stopColor={muted ? periA : '#A5B4FC'} stopOpacity="1" />
+            <stop offset="88%" stopColor={periB} stopOpacity="1" />
+            <stop offset="100%" stopColor={periB} stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id={gradSpineId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="200" y2="0">
+            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0" />
+            <stop offset="18%" stopColor="#ECFEFF" stopOpacity="0.9" />
+            <stop offset="82%" stopColor="#EEF2FF" stopOpacity="0.9" />
+            <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+
+        {/* Ribbon 2 (back): Flowing pastel periwinkle silk band */}
+        <path
+          d={periLoop.initial}
+          fill="none"
+          stroke={`url(#${gradPeriId})`}
+          strokeOpacity={muted ? 0.14 : selected ? 0.28 : 0.2}
+          strokeWidth="6.0"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        >
+          {shouldAnimate && (
+            <animate attributeName="d" values={periLoop.values} dur="4.2s" repeatCount="indefinite" />
+          )}
+        </path>
+        <path
+          d={periLoop.initial}
+          fill="none"
+          stroke={`url(#${gradPeriId})`}
+          strokeOpacity={muted ? 0.34 : selected ? 0.72 : 0.58}
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        >
+          {shouldAnimate && (
+            <animate attributeName="d" values={periLoop.values} dur="4.2s" repeatCount="indefinite" />
+          )}
+        </path>
+        <path
+          d={periLoop.initial}
+          fill="none"
+          stroke={`url(#${gradSpineId})`}
+          strokeOpacity={muted ? 0.2 : selected ? 0.55 : 0.42}
+          strokeWidth="0.95"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        >
+          {shouldAnimate && (
+            <animate attributeName="d" values={periLoop.values} dur="4.2s" repeatCount="indefinite" />
+          )}
+        </path>
+
+        {/* Ribbon 1 (front): Luminous pastel mint-aqua silk band */}
+        <path
+          d={mintLoop.initial}
+          fill="none"
+          stroke={`url(#${gradMintId})`}
+          strokeOpacity={muted ? 0.16 : selected ? 0.3 : 0.22}
+          strokeWidth="6.2"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        >
+          {shouldAnimate && (
+            <animate attributeName="d" values={mintLoop.values} dur="3.2s" repeatCount="indefinite" />
+          )}
+        </path>
+        <path
+          d={mintLoop.initial}
+          fill="none"
+          stroke={`url(#${gradMintId})`}
+          strokeOpacity={muted ? 0.44 : selected ? 0.84 : 0.7}
+          strokeWidth="2.8"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        >
+          {shouldAnimate && (
+            <animate attributeName="d" values={mintLoop.values} dur="3.2s" repeatCount="indefinite" />
+          )}
+        </path>
+        <path
+          d={mintLoop.initial}
+          fill="none"
+          stroke={`url(#${gradSpineId})`}
+          strokeOpacity={muted ? 0.26 : selected ? 0.74 : 0.58}
+          strokeWidth="1.05"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        >
+          {shouldAnimate && (
+            <animate attributeName="d" values={mintLoop.values} dur="3.2s" repeatCount="indefinite" />
+          )}
+        </path>
+      </svg>
+    );
+  }
+
+  if (style === 'mist') {
+    // Sis / Mist: 3 overlapping depth-layered translucent pastel rose-lilac cloud hills with soft base fade
+    const sampleCount = compact
+      ? 22
+      : Math.min(68, Math.max(24, Math.round(widthPx / 4.2)));
+    const rawPeaks = resamplePeaks(bars, sampleCount);
+
+    const smoothArray = (arr: number[], passes: number): number[] => {
+      let cur = arr;
+      for (let p = 0; p < passes; p += 1) {
+        cur = cur.map((v, i) => {
+          const prev = cur[Math.max(0, i - 1)];
+          const next = cur[Math.min(cur.length - 1, i + 1)];
+          return prev * 0.26 + v * 0.48 + next * 0.26;
+        });
+      }
+      return cur;
+    };
+
+    const shiftPeaks = (arr: number[], offset: number): number[] =>
+      arr.map((_, i) => {
+        const idx = Math.max(0, Math.min(arr.length - 1, i + offset));
+        return arr[idx];
+      });
+
+    const backPeaks = smoothArray(shiftPeaks(rawPeaks, -2), 3);
+    const midPeaks = smoothArray(shiftPeaks(rawPeaks, 1), 2);
+    const frontPeaks = smoothArray(rawPeaks, 2);
+
+    const stepX = sampleCount > 1 ? 200 / (sampleCount - 1) : 200;
+    const buildHill = (peaks: number[], heightScale: number, baseLift: number) => {
+      const pts = peaks.map((amp, i) => {
+        const lifted = amp < 0.03 ? 0 : Math.pow(amp, 0.74);
+        const y = Number((22.6 - baseLift - lifted * 18.2 * heightScale).toFixed(2));
+        const x = Number((i * stepX).toFixed(2));
+        return {x, y: Math.max(1.5, Math.min(22.8, y))};
+      });
+      const ridge = buildSmoothPath(pts);
+      return {ridge, area: `${ridge} L 200 24 L 0 24 Z`};
+    };
+
+    const backHill = buildHill(backPeaks, 1.02, 0.8);
+    const midHill = buildHill(midPeaks, 0.82, 0.35);
+    const frontHill = buildHill(frontPeaks, 0.64, 0);
+
+    const backGradId = `mw-msb-${uid}`;
+    const midGradId = `mw-msm-${uid}`;
+    const frontGradId = `mw-msf-${uid}`;
+    const lilac = muted ? '#FB7185' : '#C084FC';
+    const orchid = muted ? '#FDA4AF' : '#E879F9';
+    const rose = muted ? '#FFE4E6' : '#F9A8D4';
+    const rimRose = muted ? '#FDA4AF' : '#FBCFE8';
+
+    return (
+      <svg viewBox="0 0 200 24" preserveAspectRatio="none" aria-hidden="true" className={className}>
+        <defs>
+          <linearGradient id={backGradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={lilac} stopOpacity={muted ? 0.24 : selected ? 0.44 : 0.34} />
+            <stop offset="68%" stopColor={lilac} stopOpacity={muted ? 0.1 : selected ? 0.18 : 0.13} />
+            <stop offset="100%" stopColor={lilac} stopOpacity="0.02" />
+          </linearGradient>
+          <linearGradient id={midGradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={orchid} stopOpacity={muted ? 0.26 : selected ? 0.5 : 0.38} />
+            <stop offset="72%" stopColor={orchid} stopOpacity={muted ? 0.1 : selected ? 0.2 : 0.14} />
+            <stop offset="100%" stopColor={orchid} stopOpacity="0.02" />
+          </linearGradient>
+          <linearGradient id={frontGradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={rose} stopOpacity={muted ? 0.32 : selected ? 0.64 : 0.5} />
+            <stop offset="70%" stopColor={rose} stopOpacity={muted ? 0.12 : selected ? 0.24 : 0.17} />
+            <stop offset="100%" stopColor={rose} stopOpacity="0.03" />
+          </linearGradient>
+        </defs>
+
+        {/* Layer 1 (Back): Tall diffused lilac cloud silhouette */}
+        <path d={backHill.area} fill={`url(#${backGradId})`} />
+        <path
+          d={backHill.ridge}
+          fill="none"
+          stroke={lilac}
+          strokeOpacity={muted ? 0.26 : selected ? 0.55 : 0.42}
+          strokeWidth="1"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+
+        {/* Layer 2 (Mid): Overlapping orchid atmospheric hill */}
+        <path d={midHill.area} fill={`url(#${midGradId})`} />
+        <path
+          d={midHill.ridge}
+          fill="none"
+          stroke={orchid}
+          strokeOpacity={muted ? 0.32 : selected ? 0.68 : 0.52}
+          strokeWidth="1.05"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+
+        {/* Layer 3 (Front): Luminous pastel rose foreground cloud + soft rim bloom */}
+        <path d={frontHill.area} fill={`url(#${frontGradId})`} />
+        {!muted && (
+          <path
+            d={frontHill.ridge}
+            fill="none"
+            stroke={rose}
+            strokeOpacity={selected ? 0.28 : 0.2}
+            strokeWidth="3.0"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+        <path
+          d={frontHill.ridge}
+          fill="none"
+          stroke={rimRose}
+          strokeOpacity={muted ? 0.46 : selected ? 0.92 : 0.78}
+          strokeWidth="1.2"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    );
+  }
+
+  if (style === 'halo') {
+    // Hale / Halo: Symmetrical airy ice-blue → sky → aqua aura radiating above & below an incandescent horizon beam
+    const sampleCount = compact
+      ? 26
+      : Math.min(78, Math.max(26, Math.round(widthPx / 3.7)));
+    const rawPeaks = resamplePeaks(bars, sampleCount);
+    const smoothed = rawPeaks.map((p, i) => {
+      const prev = rawPeaks[Math.max(0, i - 1)];
+      const next = rawPeaks[Math.min(rawPeaks.length - 1, i + 1)];
+      return prev * 0.24 + p * 0.52 + next * 0.24;
+    });
+
+    const stepX = sampleCount > 1 ? 200 / (sampleCount - 1) : 200;
+    const buildAuraLayer = (scale: number): string => {
+      const topPts: Array<{x: number; y: number}> = [];
+      const botPts: Array<{x: number; y: number}> = [];
+      for (let i = 0; i < smoothed.length; i += 1) {
+        const t = sampleCount > 1 ? i / (sampleCount - 1) : 0;
+        const edgeTaper = Math.sin(Math.min(1, t * 5.5, (1 - t) * 5.5) * (Math.PI / 2));
+        const amp = smoothed[i];
+        const lifted = amp < 0.03 ? 0 : Math.pow(amp, 0.72);
+        const half = (lifted === 0 ? 0.65 : 1.3 + lifted * 8.6) * scale * (0.28 + 0.72 * edgeTaper);
+        const x = Number((i * stepX).toFixed(2));
+        topPts.push({x, y: Number((12 - half).toFixed(2))});
+        botPts.push({x, y: Number((12 + half).toFixed(2))});
+      }
+      const upper = buildSmoothPath(topPts);
+      const rev = [...botPts].reverse();
+      if (rev.length <= 1) return `${upper} Z`;
+      let d = `${upper} L ${rev[0].x} ${rev[0].y}`;
+      for (let i = 1; i < rev.length - 1; i += 1) {
+        const midX = Number(((rev[i].x + rev[i + 1].x) / 2).toFixed(2));
+        const midY = Number(((rev[i].y + rev[i + 1].y) / 2).toFixed(2));
+        d += ` Q ${rev[i].x} ${rev[i].y} ${midX} ${midY}`;
+      }
+      const last = rev[rev.length - 1];
+      return `${d} L ${last.x} ${last.y} Z`;
+    };
+
+    const outerAura = buildAuraLayer(1.0);
+    const midAura = buildAuraLayer(0.66);
+    const coreAura = buildAuraLayer(0.36);
+
+    const auraGradId = `mw-hla-${uid}`;
+    const beamGradId = `mw-hlb-${uid}`;
+    const ice = muted ? '#FFE4E6' : '#BAE6FD';
+    const sky = muted ? '#FB7185' : '#38BDF8';
+    const aqua = muted ? '#FDA4AF' : '#5EEAD4';
+
+    return (
+      <svg viewBox="0 0 200 24" preserveAspectRatio="none" aria-hidden="true" className={className}>
+        <defs>
+          <linearGradient id={auraGradId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="200" y2="0">
+            <stop offset="0%" stopColor={ice} stopOpacity="0.1" />
+            <stop offset="16%" stopColor={ice} stopOpacity="1" />
+            <stop offset="52%" stopColor={sky} stopOpacity="1" />
+            <stop offset="86%" stopColor={aqua} stopOpacity="1" />
+            <stop offset="100%" stopColor={aqua} stopOpacity="0.1" />
+          </linearGradient>
+          <linearGradient id={beamGradId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="200" y2="0">
+            <stop offset="0%" stopColor={sky} stopOpacity="0" />
+            <stop offset="10%" stopColor="#F0F9FF" stopOpacity="0.96" />
+            <stop offset="50%" stopColor="#FFFFFF" stopOpacity="1" />
+            <stop offset="90%" stopColor="#CCFBF1" stopOpacity="0.96" />
+            <stop offset="100%" stopColor={aqua} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+
+        {/* Nested concentric atmospheric aura envelopes (smooth fade without filter cost) */}
+        <path d={outerAura} fill={`url(#${auraGradId})`} fillOpacity={muted ? 0.1 : selected ? 0.2 : 0.15} />
+        <path d={midAura} fill={`url(#${auraGradId})`} fillOpacity={muted ? 0.16 : selected ? 0.34 : 0.25} />
+        <path d={coreAura} fill={`url(#${auraGradId})`} fillOpacity={muted ? 0.22 : selected ? 0.48 : 0.36} />
+
+        {/* Soft glowing horizon halo around y=12 */}
+        <line
+          x1="0"
+          y1="12"
+          x2="200"
+          y2="12"
+          stroke={`url(#${auraGradId})`}
+          strokeOpacity={muted ? 0.26 : selected ? 0.56 : 0.42}
+          strokeWidth="3.6"
+          vectorEffect="non-scaling-stroke"
+        />
+
+        {/* Razor-sharp incandescent white-cyan horizon beam */}
+        <line
+          x1="0"
+          y1="12"
+          x2="200"
+          y2="12"
+          stroke={`url(#${beamGradId})`}
+          strokeOpacity={muted ? 0.56 : selected ? 0.98 : 0.88}
+          strokeWidth="1.15"
+          vectorEffect="non-scaling-stroke"
+        />
       </svg>
     );
   }

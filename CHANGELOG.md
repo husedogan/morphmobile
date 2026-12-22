@@ -3,9 +3,12 @@
 ## [1.4.9-beta.14] - Pre-release
 
 ### Added
-- **Signature Audio Waveform Styles & Animated Aurora (`models.ts`, `TimelineWaveformSvg.tsx`, `SettingsProTab.tsx`, `MultiTrackTimeline.tsx`):** Gave all 6 timeline waveform styles (**Çubuk, Tepe, Ayna, Spektrum, Blok, Aurora**) distinct signature colors across previews and live timeline strips, replaced **Akışkan** with a circular golden dot-matrix **Spektrum** renderer, added smooth 3-strand SVG phase animation to **Aurora**, and removed fixed style counts from headings.
+- **9 Signature Pastel-Neon Audio Waveform Styles (`models.ts`, `TimelineWaveformSvg.tsx`, `SettingsProTab.tsx`, `MultiTrackTimeline.tsx`):** Replaced **Spektrum** and **Blok** with **Nabız** (peach-coral synth pulse with echo) and **Kristal** (iridescent liquid-glass ribbon), added **İpek** (animated twin mint-periwinkle silk ribbons), **Sis** (depth-layered pastel rose-lilac cloud hills), and **Hale** (symmetrical ice-aqua aura + horizon beam), keeping **Çubuk**, **Tepe**, **Ayna**, and animated **Aurora** (last) in a clean 3×3 picker.
 - **Instant Progressive MP4 Waveform Extraction (`audioEngine.ts`, `VideoEditor.tsx`):** Added an ultra-fast MP4/MOV `moov/stsz` audio energy pre-pass (~15–30ms even for 5+ min / 250MB+ videos) paired with zero-copy 8 kHz mono `OfflineAudioContext` PCM RMS refinement.
 - **Empty-Link Quality Row Mode (`models.ts`, `libraryDb.ts`, `prefsBackup.ts`, `SettingsScreen.tsx`, `LinkDownloaderPro.tsx`):** Added an experimental selector under **Ayarlar → Deneysel → Diğer** to choose between `Değiştir >` (default), minimal chevron, `Varsayılan >`, or hide-until-link.
+
+### Fixed
+- **Settings Persistence Across Updates & Restarts (`libraryDb.ts`, `prefsBackup.ts`, `SettingsProTab.tsx`, `SettingsScreen.tsx`, `ToolFlow.tsx`):** Synchronized canonical and `exp*` preference aliases during save, load, and backup restore so Waveform Style, Audio Track Layout, Smart Inspector Preview, Job Overlay mode/detail, and Downloader Engine Glow never reset after restarts or app updates.
 
 ### Improved
 - **Video Compress Estimate Card & Smooth Scroll-Peek Hint (`ToolFlow.tsx`):** Stacked `Mevcut boyut` and `Tahmini çıktı` cleanly without footer clutter, and added a gentle periodic sine-eased horizontal scroll hint on overflowing option rails.

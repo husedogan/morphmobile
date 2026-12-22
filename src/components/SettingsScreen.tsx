@@ -3665,6 +3665,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       onClick={() =>
                         onChangePrefs((p) => ({
                           ...p,
+                          jobFloatingDefault: opt.isFloating,
                           expJobFloatingDefault: opt.isFloating,
                         }))
                       }
@@ -3753,7 +3754,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           onClick={() =>
                             onChangePrefs((p) => ({
                               ...p,
+                              jobDetailLevel: lvl.id,
                               expJobDetailLevel: lvl.id,
+                              jobDetailedMetrics: lvl.id !== 'standard',
                               expJobDetailedMetrics: lvl.id !== 'standard',
                             }))
                           }

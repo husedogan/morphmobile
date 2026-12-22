@@ -189,18 +189,48 @@ export function validateImportedPrefsPatch(
   if (obj.veUtilityDockAlign === 'left' || obj.veUtilityDockAlign === 'center' || obj.veUtilityDockAlign === 'right') {
     setField('veUtilityDockAlign', obj.veUtilityDockAlign);
   }
+  const rawAudioLayoutMode = includeAdminOnly
+    ? (obj.expTimelineAudioLayoutMode ?? obj.timelineAudioLayoutMode)
+    : obj.timelineAudioLayoutMode;
   if (
-    obj.timelineAudioLayoutMode === 'classic' ||
-    obj.timelineAudioLayoutMode === 'paired' ||
-    obj.timelineAudioLayoutMode === 'embedded'
+    rawAudioLayoutMode === 'classic' ||
+    rawAudioLayoutMode === 'paired' ||
+    rawAudioLayoutMode === 'embedded'
   ) {
-    setField('timelineAudioLayoutMode', obj.timelineAudioLayoutMode);
+    patch.timelineAudioLayoutMode = rawAudioLayoutMode;
+    patch.expTimelineAudioLayoutMode = rawAudioLayoutMode;
   }
-  if (typeof obj.timelineWaveformStyle === 'string' && obj.timelineWaveformStyle.length <= 40) {
-    setField('timelineWaveformStyle', obj.timelineWaveformStyle as Prefs['timelineWaveformStyle']);
+  const rawWaveformStyle = includeAdminOnly
+    ? (obj.expTimelineWaveformStyle ?? obj.timelineWaveformStyle)
+    : obj.timelineWaveformStyle;
+  if (typeof rawWaveformStyle === 'string' && rawWaveformStyle.length <= 40) {
+    patch.timelineWaveformStyle = rawWaveformStyle as Prefs['timelineWaveformStyle'];
+    patch.expTimelineWaveformStyle = rawWaveformStyle as Prefs['expTimelineWaveformStyle'];
   }
-  if (obj.jobDetailLevel === 'standard' || obj.jobDetailLevel === 'detailed' || obj.jobDetailLevel === 'technical') {
-    setField('jobDetailLevel', obj.jobDetailLevel);
+  const rawJobDetail = includeAdminOnly
+    ? (obj.expJobDetailLevel ?? obj.jobDetailLevel)
+    : obj.jobDetailLevel;
+  if (rawJobDetail === 'standard' || rawJobDetail === 'detailed' || rawJobDetail === 'technical') {
+    patch.jobDetailLevel = rawJobDetail;
+    patch.expJobDetailLevel = rawJobDetail;
+  }
+  // Keep paired canonical boolean preferences mirrored onto their exp* runtime aliases on restore
+  const pairedBoolAliases: Array<[keyof Prefs, keyof Prefs]> = [
+    ['timelineWaveformStyleEnabled', 'expTimelineWaveformStyleEnabled'],
+    ['timelineAudioLayoutEnabled', 'expTimelineAudioLayoutEnabled'],
+    ['veSmartInspectorPreview', 'expVeSmartInspectorPreview'],
+    ['jobFloatingDefault', 'expJobFloatingDefault'],
+    ['jobDetailedMetrics', 'expJobDetailedMetrics'],
+    ['dlRecommendedEngineGlow', 'expDlRecommendedEngineGlow'],
+  ];
+  for (const [canonKey, expKey] of pairedBoolAliases) {
+    const val = includeAdminOnly
+      ? (typeof obj[expKey] === 'boolean' ? obj[expKey] : obj[canonKey])
+      : obj[canonKey];
+    if (typeof val === 'boolean') {
+      (patch as Record<string, unknown>)[canonKey] = val;
+      (patch as Record<string, unknown>)[expKey] = val;
+    }
   }
   if (obj.uiScale === 'compact' || obj.uiScale === 'default' || obj.uiScale === 'large') {
     setField('uiScale', obj.uiScale);

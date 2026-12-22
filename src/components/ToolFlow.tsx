@@ -2221,7 +2221,9 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
               ? (mode) =>
                   onChangePrefs((prev) => ({
                     ...prev,
+                    timelineAudioLayoutEnabled: true,
                     expTimelineAudioLayoutEnabled: true,
+                    timelineAudioLayoutMode: mode,
                     expTimelineAudioLayoutMode: mode,
                   }))
               : undefined
@@ -2235,7 +2237,9 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
               ? (style) =>
                   onChangePrefs((prev) => ({
                     ...prev,
+                    timelineWaveformStyleEnabled: true,
                     expTimelineWaveformStyleEnabled: true,
+                    timelineWaveformStyle: style,
                     expTimelineWaveformStyle: style,
                   }))
               : undefined

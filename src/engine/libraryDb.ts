@@ -210,36 +210,38 @@ export function loadPrefs(): Prefs {
         : 'right';
     const proShowClipboardBanner = studioMigrated ? Boolean(parsed.proShowClipboardBanner) : false;
     const jobFloatingDefault =
-      typeof parsed.jobFloatingDefault === 'boolean'
-        ? parsed.jobFloatingDefault
-        : parsed.jobFloatingDefaultOffV1
-          ? Boolean(parsed.expJobFloatingDefault)
+      typeof parsed.expJobFloatingDefault === 'boolean'
+        ? parsed.expJobFloatingDefault
+        : typeof parsed.jobFloatingDefault === 'boolean'
+          ? parsed.jobFloatingDefault
           : false;
     const jobDetailedMetrics =
-      typeof parsed.jobDetailedMetrics === 'boolean'
-        ? parsed.jobDetailedMetrics
-        : Boolean(parsed.expJobDetailedMetrics);
-    const jobDetailLevel = parsed.jobDetailLevel ?? parsed.expJobDetailLevel ?? 'standard';
+      typeof parsed.expJobDetailedMetrics === 'boolean'
+        ? parsed.expJobDetailedMetrics
+        : Boolean(parsed.jobDetailedMetrics);
+    const jobDetailLevel = parsed.expJobDetailLevel ?? parsed.jobDetailLevel ?? 'standard';
     const veSmartInspectorPreview =
-      typeof parsed.veSmartInspectorPreview === 'boolean'
-        ? parsed.veSmartInspectorPreview
-        : Boolean(parsed.expVeSmartInspectorPreview);
+      typeof parsed.expVeSmartInspectorPreview === 'boolean'
+        ? parsed.expVeSmartInspectorPreview
+        : Boolean(parsed.veSmartInspectorPreview);
     const timelineAudioLayoutEnabled =
-      typeof parsed.timelineAudioLayoutEnabled === 'boolean'
-        ? parsed.timelineAudioLayoutEnabled
-        : Boolean(parsed.expTimelineAudioLayoutEnabled);
+      typeof parsed.expTimelineAudioLayoutEnabled === 'boolean'
+        ? parsed.expTimelineAudioLayoutEnabled
+        : Boolean(parsed.timelineAudioLayoutEnabled);
     const timelineAudioLayoutMode =
-      parsed.timelineAudioLayoutMode ?? parsed.expTimelineAudioLayoutMode ?? 'classic';
+      parsed.expTimelineAudioLayoutMode ?? parsed.timelineAudioLayoutMode ?? 'classic';
     const timelineWaveformStyleEnabled =
-      typeof parsed.timelineWaveformStyleEnabled === 'boolean'
-        ? parsed.timelineWaveformStyleEnabled
-        : Boolean(parsed.expTimelineWaveformStyleEnabled);
+      typeof parsed.expTimelineWaveformStyleEnabled === 'boolean'
+        ? parsed.expTimelineWaveformStyleEnabled
+        : Boolean(parsed.timelineWaveformStyleEnabled);
     const timelineWaveformStyle =
-      parsed.timelineWaveformStyle ?? parsed.expTimelineWaveformStyle ?? 'bars';
+      parsed.expTimelineWaveformStyle ?? parsed.timelineWaveformStyle ?? 'bars';
     const dlRecommendedEngineGlow = parsed.dlRecommendedGlowDefaultOnV1
-      ? typeof parsed.dlRecommendedEngineGlow === 'boolean'
-        ? parsed.dlRecommendedEngineGlow
-        : Boolean(parsed.expDlRecommendedEngineGlow)
+      ? typeof parsed.expDlRecommendedEngineGlow === 'boolean'
+        ? parsed.expDlRecommendedEngineGlow
+        : typeof parsed.dlRecommendedEngineGlow === 'boolean'
+          ? parsed.dlRecommendedEngineGlow
+          : true
       : true;
     const expJobFloatingDefault = jobFloatingDefault;
     const expSettingsSearch = parsed.expSettingsSearch !== false;
@@ -326,10 +328,62 @@ export function loadPrefs(): Prefs {
 
 export function savePrefs(prefs: Prefs): void {
   try {
+    // Keep paired legacy/exp preference aliases strictly synchronized so updates and restarts
+    // never overwrite active user choices with stale defaults.
+    const syncedJobFloatingDefault =
+      typeof prefs.expJobFloatingDefault === 'boolean'
+        ? prefs.expJobFloatingDefault
+        : Boolean(prefs.jobFloatingDefault);
+    const syncedJobDetailedMetrics =
+      typeof prefs.expJobDetailedMetrics === 'boolean'
+        ? prefs.expJobDetailedMetrics
+        : Boolean(prefs.jobDetailedMetrics);
+    const syncedJobDetailLevel = prefs.expJobDetailLevel ?? prefs.jobDetailLevel ?? 'standard';
+    const syncedVeSmartInspectorPreview =
+      typeof prefs.expVeSmartInspectorPreview === 'boolean'
+        ? prefs.expVeSmartInspectorPreview
+        : Boolean(prefs.veSmartInspectorPreview);
+    const syncedTimelineAudioLayoutEnabled =
+      typeof prefs.expTimelineAudioLayoutEnabled === 'boolean'
+        ? prefs.expTimelineAudioLayoutEnabled
+        : Boolean(prefs.timelineAudioLayoutEnabled);
+    const syncedTimelineAudioLayoutMode =
+      prefs.expTimelineAudioLayoutMode ?? prefs.timelineAudioLayoutMode ?? 'classic';
+    const syncedTimelineWaveformStyleEnabled =
+      typeof prefs.expTimelineWaveformStyleEnabled === 'boolean'
+        ? prefs.expTimelineWaveformStyleEnabled
+        : Boolean(prefs.timelineWaveformStyleEnabled);
+    const syncedTimelineWaveformStyle =
+      prefs.expTimelineWaveformStyle ?? prefs.timelineWaveformStyle ?? 'bars';
+    const syncedDlRecommendedEngineGlow =
+      typeof prefs.expDlRecommendedEngineGlow === 'boolean'
+        ? prefs.expDlRecommendedEngineGlow
+        : typeof prefs.dlRecommendedEngineGlow === 'boolean'
+          ? prefs.dlRecommendedEngineGlow
+          : true;
+
     localStorage.setItem(
       PREFS_KEY,
       JSON.stringify({
         ...prefs,
+        jobFloatingDefault: syncedJobFloatingDefault,
+        expJobFloatingDefault: syncedJobFloatingDefault,
+        jobDetailedMetrics: syncedJobDetailedMetrics,
+        expJobDetailedMetrics: syncedJobDetailedMetrics,
+        jobDetailLevel: syncedJobDetailLevel,
+        expJobDetailLevel: syncedJobDetailLevel,
+        veSmartInspectorPreview: syncedVeSmartInspectorPreview,
+        expVeSmartInspectorPreview: syncedVeSmartInspectorPreview,
+        timelineAudioLayoutEnabled: syncedTimelineAudioLayoutEnabled,
+        expTimelineAudioLayoutEnabled: syncedTimelineAudioLayoutEnabled,
+        timelineAudioLayoutMode: syncedTimelineAudioLayoutMode,
+        expTimelineAudioLayoutMode: syncedTimelineAudioLayoutMode,
+        timelineWaveformStyleEnabled: syncedTimelineWaveformStyleEnabled,
+        expTimelineWaveformStyleEnabled: syncedTimelineWaveformStyleEnabled,
+        timelineWaveformStyle: syncedTimelineWaveformStyle,
+        expTimelineWaveformStyle: syncedTimelineWaveformStyle,
+        dlRecommendedEngineGlow: syncedDlRecommendedEngineGlow,
+        expDlRecommendedEngineGlow: syncedDlRecommendedEngineGlow,
         enginesDefaultV2: true,
         studioLayoutDefaultOffV1: true,
         resultChainDefaultOffV1: true,

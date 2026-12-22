@@ -1461,10 +1461,15 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
       proImageBgTolerance: 34,
       videoEditorSizing: DEFAULT_VE_SIZING,
       videoEditorAutoSizing: false,
+      veSmartInspectorPreview: false,
       expVeSmartInspectorPreview: false,
+      timelineAudioLayoutEnabled: false,
       expTimelineAudioLayoutEnabled: false,
+      timelineAudioLayoutMode: 'classic',
       expTimelineAudioLayoutMode: 'classic',
+      timelineWaveformStyleEnabled: false,
       expTimelineWaveformStyleEnabled: false,
+      timelineWaveformStyle: 'mountain',
       expTimelineWaveformStyle: 'mountain',
       studioCompactTimeline: false,
     }));
@@ -1868,10 +1873,14 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               aria-checked={Boolean(prefs.expVeSmartInspectorPreview)}
               data-active={prefs.expVeSmartInspectorPreview ? 'true' : 'false'}
               onClick={() =>
-                onChangePrefs((prev) => ({
-                  ...prev,
-                  expVeSmartInspectorPreview: !prev.expVeSmartInspectorPreview,
-                }))
+                onChangePrefs((prev) => {
+                  const next = !prev.expVeSmartInspectorPreview;
+                  return {
+                    ...prev,
+                    veSmartInspectorPreview: next,
+                    expVeSmartInspectorPreview: next,
+                  };
+                })
               }
               className="morph-setting-row flex min-h-[58px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
             >
@@ -1950,10 +1959,14 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               aria-checked={Boolean(prefs.expTimelineAudioLayoutEnabled)}
               data-active={prefs.expTimelineAudioLayoutEnabled ? 'true' : 'false'}
               onClick={() =>
-                onChangePrefs((p) => ({
-                  ...p,
-                  expTimelineAudioLayoutEnabled: !p.expTimelineAudioLayoutEnabled,
-                }))
+                onChangePrefs((p) => {
+                  const next = !p.expTimelineAudioLayoutEnabled;
+                  return {
+                    ...p,
+                    timelineAudioLayoutEnabled: next,
+                    expTimelineAudioLayoutEnabled: next,
+                  };
+                })
               }
               className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
             >
@@ -2010,7 +2023,9 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                         onClick={() =>
                           onChangePrefs((p) => ({
                             ...p,
+                            timelineAudioLayoutEnabled: true,
                             expTimelineAudioLayoutEnabled: true,
+                            timelineAudioLayoutMode: opt.id,
                             expTimelineAudioLayoutMode: opt.id,
                           }))
                         }
@@ -2057,10 +2072,14 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
               aria-checked={Boolean(prefs.expTimelineWaveformStyleEnabled)}
               data-active={prefs.expTimelineWaveformStyleEnabled ? 'true' : 'false'}
               onClick={() =>
-                onChangePrefs((p) => ({
-                  ...p,
-                  expTimelineWaveformStyleEnabled: !p.expTimelineWaveformStyleEnabled,
-                }))
+                onChangePrefs((p) => {
+                  const next = !p.expTimelineWaveformStyleEnabled;
+                  return {
+                    ...p,
+                    timelineWaveformStyleEnabled: next,
+                    expTimelineWaveformStyleEnabled: next,
+                  };
+                })
               }
               className="morph-setting-row flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-3 text-left"
             >
@@ -2115,7 +2134,9 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
                         onClick={() =>
                           onChangePrefs((p) => ({
                             ...p,
+                            timelineWaveformStyleEnabled: true,
                             expTimelineWaveformStyleEnabled: true,
+                            timelineWaveformStyle: opt.id,
                             expTimelineWaveformStyle: opt.id,
                           }))
                         }

@@ -1432,6 +1432,9 @@ export type ExpTimelineWaveformStyle =
   | 'mirror'
   | 'pulse'
   | 'blocks'
+  | 'silk'
+  | 'mist'
+  | 'halo'
   | 'ribbon';
 
 export function normalizeExpTimelineWaveformStyle(raw: unknown): ExpTimelineWaveformStyle {
@@ -1441,6 +1444,9 @@ export function normalizeExpTimelineWaveformStyle(raw: unknown): ExpTimelineWave
     raw === 'mirror' ||
     raw === 'pulse' ||
     raw === 'blocks' ||
+    raw === 'silk' ||
+    raw === 'mist' ||
+    raw === 'halo' ||
     raw === 'ribbon'
   ) {
     return raw;
@@ -1513,31 +1519,73 @@ export const EXP_TIMELINE_WAVEFORM_STYLES: ReadonlyArray<TimelineWaveformStyleMe
   },
   {
     id: 'pulse',
-    labelTr: 'Spektrum',
-    labelEn: 'Spectrum',
-    shortTr: 'Spektrum',
-    shortEn: 'Spectrum',
-    descTr: 'Parlayan kehribar nokta matrisi ve frekans izleri.',
-    descEn: 'Luminous golden-amber dot-matrix spectrum.',
-    accentHex: '#FBBF24',
-    glowHex: '#FDE68A',
-    previewSurfaceCls: 'bg-[#1A1407] border-amber-400/30',
-    selectedPillCls: 'border-amber-400 bg-[#1A1407] text-white shadow-sm',
-    glowTextCls: 'text-amber-200',
+    labelTr: 'Nabız',
+    labelEn: 'Pulse',
+    shortTr: 'Nabız',
+    shortEn: 'Pulse',
+    descTr: 'Şeftali-mercan çift yankılı synth darbe izi.',
+    descEn: 'Peach-to-coral dual-echo synth pulse trace.',
+    accentHex: '#FB7185',
+    glowHex: '#FDBA74',
+    previewSurfaceCls: 'bg-[#180D14] border-rose-300/30',
+    selectedPillCls: 'border-rose-300 bg-[#180D14] text-white shadow-sm',
+    glowTextCls: 'text-orange-200',
   },
   {
     id: 'blocks',
-    labelTr: 'Blok',
-    labelEn: 'Blocks',
-    shortTr: 'Blok',
-    shortEn: 'Blocks',
-    descTr: 'Parçalı turuncu LED ekolayzer VU-metre blokları.',
-    descEn: 'Segmented orange LED equalizer VU-meter blocks.',
-    accentHex: '#FB923C',
-    glowHex: '#FDBA74',
-    previewSurfaceCls: 'bg-[#1C1008] border-orange-400/30',
-    selectedPillCls: 'border-orange-400 bg-[#1C1008] text-white shadow-sm',
-    glowTextCls: 'text-orange-300',
+    labelTr: 'Kristal',
+    labelEn: 'Crystal',
+    shortTr: 'Kristal',
+    shortEn: 'Crystal',
+    descTr: 'Lavanta-buz mavisi yanardöner sıvı cam dalgası.',
+    descEn: 'Iridescent frosted liquid-glass wave ribbon.',
+    accentHex: '#93C5FD',
+    glowHex: '#C4B5FD',
+    previewSurfaceCls: 'bg-[#0E1024] border-indigo-300/30',
+    selectedPillCls: 'border-indigo-300 bg-[#0E1024] text-white shadow-sm',
+    glowTextCls: 'text-indigo-200',
+  },
+  {
+    id: 'silk',
+    labelTr: 'İpek',
+    labelEn: 'Silk',
+    shortTr: 'İpek',
+    shortEn: 'Silk',
+    descTr: 'Nane-çivit süzülen ikiz pastel neon şeritler.',
+    descEn: 'Flowing twin mint-to-periwinkle neon ribbons.',
+    accentHex: '#5EEAD4',
+    glowHex: '#A5B4FC',
+    previewSurfaceCls: 'bg-[#08161E] border-teal-300/30',
+    selectedPillCls: 'border-teal-300 bg-[#08161E] text-white shadow-sm',
+    glowTextCls: 'text-teal-200',
+  },
+  {
+    id: 'mist',
+    labelTr: 'Sis',
+    labelEn: 'Mist',
+    shortTr: 'Sis',
+    shortEn: 'Mist',
+    descTr: 'Gül-lila katmanlı yarı saydam bulut tepeleri.',
+    descEn: 'Layered translucent rose-to-lilac cloud hills.',
+    accentHex: '#F9A8D4',
+    glowHex: '#D8B4FE',
+    previewSurfaceCls: 'bg-[#140D1E] border-pink-300/30',
+    selectedPillCls: 'border-pink-300 bg-[#140D1E] text-white shadow-sm',
+    glowTextCls: 'text-pink-200',
+  },
+  {
+    id: 'halo',
+    labelTr: 'Hale',
+    labelEn: 'Halo',
+    shortTr: 'Hale',
+    shortEn: 'Halo',
+    descTr: 'Parlak ufuk çizgisinden yayılan buz mavisi aura.',
+    descEn: 'Luminous ice-aqua aura around a bright horizon beam.',
+    accentHex: '#38BDF8',
+    glowHex: '#BAE6FD',
+    previewSurfaceCls: 'bg-[#071220] border-cyan-300/30',
+    selectedPillCls: 'border-cyan-300 bg-[#071220] text-white shadow-sm',
+    glowTextCls: 'text-cyan-200',
   },
   {
     id: 'ribbon',
