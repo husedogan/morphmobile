@@ -3,9 +3,9 @@ import {PDFDocument} from 'pdf-lib';
 import {PickedFile, formatBytes} from '../data/models';
 import {
   detectArchiveFormat,
-  extractSevenZipArchive,
   gunzipBytes,
   listRarEntries,
+  listSevenZipEntries,
   listTarEntries,
 } from './archiveExtras';
 
@@ -429,15 +429,20 @@ async function describeFileDetails(item: PickedFile): Promise<string> {
         return `${count} arşiv içi dosya (TAR)`;
       }
       if (fmt === 'tgz') {
-        if (item.size > 48 * 1024 * 1024) {
-          return `TAR.GZ arşivi (${formatBytes(item.size)} · büyük arşiv)`;
+        const MAX_TGZ_INSPECT_COMPRESSED = 8 * 1024 * 1024;
+        const MAX_TGZ_INSPECT_DECOMPRESSED = 24 * 1024 * 1024;
+        if (item.size > MAX_TGZ_INSPECT_COMPRESSED) {
+          return `TAR.GZ arşivi (${formatBytes(item.size)} · hızlı özet)`;
         }
         try {
           const gzBytes = new Uint8Array(await item.file.arrayBuffer());
-          const tarBytes = await gunzipBytes(gzBytes);
+          const tarBytes = await gunzipBytes(gzBytes, MAX_TGZ_INSPECT_DECOMPRESSED);
           const count = listTarEntries(tarBytes).filter((e) => !e.isDir).length;
           return `${count} arşiv içi dosya (TAR.GZ)`;
-        } catch {
+        } catch (err) {
+          if (err instanceof Error && /safety limit/i.test(err.message)) {
+            return `TAR.GZ arşivi (${formatBytes(item.size)} · hızlı özet)`;
+          }
           return 'TAR.GZ arşivi (içerik okunamadı)';
         }
       }
@@ -464,8 +469,10 @@ async function describeFileDetails(item: PickedFile): Promise<string> {
         }
         try {
           const bytes = new Uint8Array(await item.file.arrayBuffer());
-          const extracted = await extractSevenZipArchive(bytes);
-          return `${extracted.entries.length} arşiv içi dosya (7Z)`;
+          const entries = await listSevenZipEntries(bytes);
+          const files = entries.filter((e) => !e.isDir);
+          const hasEnc = files.some((e) => e.encrypted);
+          return `${files.length} arşiv içi dosya (7Z${hasEnc ? ' · şifreli' : ''})`;
         } catch {
           return '7-Zip arşivi (şifreli veya okunamadı)';
         }

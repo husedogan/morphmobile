@@ -4145,7 +4145,7 @@ export function exportProjectToOtioJson(project: NleProjectState): string {
     name: project.projectName || 'Morph Project',
     global_start_time: rt(0),
     metadata: {
-      morphVersion: '1.4.9-beta.17',
+      morphVersion: '1.4.9-beta.18',
       aspectRatio: project.aspectRatio,
       fps: rate,
     },
@@ -4252,9 +4252,6 @@ export function resolveMotionTrackTargetLayer(params: {
   };
 
   if (priority === 'shape_first') {
-    if (selectedLayerType === 'video') {
-      return resolveShape() ?? resolvePip();
-    }
     return resolveShape() ?? resolvePip();
   }
 

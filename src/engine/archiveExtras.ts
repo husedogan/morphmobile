@@ -254,7 +254,7 @@ export async function listRarEntries(
 /**
  * Lazily initializes a fresh `7z-wasm` instance with in-memory Emscripten FS.
  */
-async function createSevenZipInstance() {
+async function createSevenZipInstance(captureStdout = false) {
   const [sevenZipMod, wasmBinary] = await Promise.all([
     import('7z-wasm'),
     loadWasmBinary(
@@ -269,16 +269,103 @@ async function createSevenZipInstance() {
     printErr?: (line: string) => void;
   }) => Promise<import('7z-wasm').SevenZipModule>;
 
+  const stdoutLines: string[] = [];
   const stderrLines: string[] = [];
   const mod = await factory({
     wasmBinary,
     locateFile: (p: string) => p,
-    print: () => {},
+    print: (line: string) => {
+      if (captureStdout && typeof line === 'string') stdoutLines.push(line);
+    },
     printErr: (line: string) => {
       if (line) stderrLines.push(line);
     },
   });
-  return {mod, stderrLines};
+  return {mod, stdoutLines, stderrLines};
+}
+
+/**
+ * Lists file headers inside a `.7z` archive using `7z l -slt` without extracting payloads into RAM.
+ */
+export async function listSevenZipEntries(
+  bytes: Uint8Array,
+  password?: string
+): Promise<Array<{path: string; size: number; isDir: boolean; encrypted: boolean}>> {
+  const {mod, stdoutLines, stderrLines} = await createSevenZipInstance(true);
+  const inPath = '/morph_list_in.7z';
+
+  try {
+    mod.FS.writeFile(inPath, bytes);
+    const args = ['l', '-slt', inPath, password ? `-p${password}` : '-p'];
+    try {
+      mod.callMain(args);
+    } catch (err) {
+      const errText = stderrLines.join(' ') || (err instanceof Error ? err.message : String(err));
+      if (/wrong password|encrypted|can not open encrypted/i.test(errText)) {
+        throw new Error('Archive is password-protected or wrong password provided.');
+      }
+      throw new Error(errText || 'Failed to list 7z archive.');
+    }
+
+    const entries: Array<{path: string; size: number; isDir: boolean; encrypted: boolean}> = [];
+    let inEntries = false;
+    let curPath = '';
+    let curSize = 0;
+    let curIsDir = false;
+    let curEncrypted = false;
+
+    const flushCurrent = () => {
+      if (!curPath) return;
+      if (entries.length < MAX_ARCHIVE_ENTRIES) {
+        entries.push({
+          path: curPath,
+          size: curIsDir ? 0 : curSize,
+          isDir: curIsDir,
+          encrypted: curEncrypted,
+        });
+      }
+      curPath = '';
+      curSize = 0;
+      curIsDir = false;
+      curEncrypted = false;
+    };
+
+    for (const rawLine of stdoutLines) {
+      const line = rawLine.trim();
+      if (!inEntries) {
+        if (line === '----------') {
+          inEntries = true;
+        }
+        continue;
+      }
+      if (!line) {
+        flushCurrent();
+        continue;
+      }
+      if (line.startsWith('Path = ')) {
+        flushCurrent();
+        curPath = line.slice('Path = '.length).trim();
+      } else if (line.startsWith('Size = ')) {
+        const parsed = Number(line.slice('Size = '.length).trim());
+        curSize = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+      } else if (line.startsWith('Folder = ')) {
+        curIsDir = line.slice('Folder = '.length).trim() === '+';
+      } else if (line.startsWith('Attributes = ')) {
+        const attrs = line.slice('Attributes = '.length).trim().toUpperCase();
+        if (attrs.startsWith('D')) curIsDir = true;
+      } else if (line.startsWith('Encrypted = ')) {
+        curEncrypted = line.slice('Encrypted = '.length).trim() === '+';
+      }
+    }
+    flushCurrent();
+    return entries;
+  } finally {
+    try {
+      mod.FS.unlink(inPath);
+    } catch {
+      // ignore cleanup errors
+    }
+  }
 }
 
 /**
@@ -679,7 +766,10 @@ export async function gzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
 /**
  * Decompresses gzip bytes using Web-standard `DecompressionStream` with safety byte cap.
  */
-export async function gunzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
+export async function gunzipBytes(
+  bytes: Uint8Array,
+  maxDecompressedBytes: number = MAX_ARCHIVE_TOTAL_BYTES
+): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('DecompressionStream is not supported in this runtime.');
   }
@@ -687,5 +777,5 @@ export async function gunzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
   copy.set(bytes);
   const ds = new DecompressionStream('gzip');
   const stream = new Blob([copy]).stream().pipeThrough(ds);
-  return readStreamToUint8Array(stream, MAX_ARCHIVE_TOTAL_BYTES);
+  return readStreamToUint8Array(stream, maxDecompressedBytes);
 }

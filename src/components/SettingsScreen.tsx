@@ -613,6 +613,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       return false;
     }
   });
+  const [showDlPoToken, setShowDlPoToken] = useState(false);
+  const [showDlProxyUrl, setShowDlProxyUrl] = useState(false);
   const [expOtherPinInput, setExpOtherPinInput] = useState('');
   const [expOtherPinError, setExpOtherPinError] = useState(false);
   const [expTabVisible, setExpTabVisible] = useState<boolean>(() => {
@@ -1029,6 +1031,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     setExpOtherUnlocked(false);
     setExpOtherPinInput('');
     setExpOtherPinError(false);
+    setShowDlPoToken(false);
+    setShowDlProxyUrl(false);
     try {
       window.localStorage.removeItem(EXP_OTHER_UNLOCK_KEY);
     } catch {
@@ -8473,15 +8477,34 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             </button>
                           )}
                         </div>
-                        <input
-                          type="password"
-                          autoComplete="off"
-                          value={prefs.dlPoToken ?? ''}
-                          onChange={(e) => onChangePrefs((p) => ({...p, dlPoToken: e.target.value}))}
-                          placeholder={lang === 'tr' ? 'İsteğe bağlı web+... PO token' : 'Optional web+... PO token'}
-                          aria-label="YouTube PO Token"
-                          className="min-h-[40px] w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                        />
+                        <div className="relative">
+                          <input
+                            type={showDlPoToken ? 'text' : 'password'}
+                            autoComplete="off"
+                            value={prefs.dlPoToken ?? ''}
+                            onChange={(e) => onChangePrefs((p) => ({...p, dlPoToken: e.target.value}))}
+                            placeholder={lang === 'tr' ? 'İsteğe bağlı web+... PO token' : 'Optional web+... PO token'}
+                            aria-label="YouTube PO Token"
+                            className="min-h-[40px] w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] pl-3 pr-10 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                          />
+                          <button
+                            type="button"
+                            aria-pressed={showDlPoToken}
+                            aria-label={
+                              showDlPoToken
+                                ? lang === 'tr'
+                                  ? 'PO Token gizle'
+                                  : 'Hide PO Token'
+                                : lang === 'tr'
+                                  ? 'PO Token göster'
+                                  : 'Show PO Token'
+                            }
+                            onClick={() => setShowDlPoToken((prev) => !prev)}
+                            className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                          >
+                            {showDlPoToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
                       </div>
 
                       <div className="space-y-1">
@@ -8499,15 +8522,34 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             </button>
                           )}
                         </div>
-                        <input
-                          type="url"
-                          autoComplete="off"
-                          value={prefs.dlProxyUrl ?? ''}
-                          onChange={(e) => onChangePrefs((p) => ({...p, dlProxyUrl: e.target.value}))}
-                          placeholder="http://127.0.0.1:8080 veya socks5://..."
-                          aria-label="Downloader Proxy URL"
-                          className="min-h-[40px] w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                        />
+                        <div className="relative">
+                          <input
+                            type={showDlProxyUrl ? 'url' : 'password'}
+                            autoComplete="off"
+                            value={prefs.dlProxyUrl ?? ''}
+                            onChange={(e) => onChangePrefs((p) => ({...p, dlProxyUrl: e.target.value}))}
+                            placeholder="http://127.0.0.1:8080 veya socks5://..."
+                            aria-label="Downloader Proxy URL"
+                            className="min-h-[40px] w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] pl-3 pr-10 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                          />
+                          <button
+                            type="button"
+                            aria-pressed={showDlProxyUrl}
+                            aria-label={
+                              showDlProxyUrl
+                                ? lang === 'tr'
+                                  ? 'Proxy adresini gizle'
+                                  : 'Hide Proxy URL'
+                                : lang === 'tr'
+                                  ? 'Proxy adresini göster'
+                                  : 'Show Proxy URL'
+                            }
+                            onClick={() => setShowDlProxyUrl((prev) => !prev)}
+                            className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
+                          >
+                            {showDlProxyUrl ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
                       </div>
 
                       <button

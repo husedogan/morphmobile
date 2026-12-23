@@ -1,5 +1,12 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.18] - Pre-release
+
+### Fixed
+- **Memory-Safe `.7z` & `.tar.gz` Archive Inspection (`archiveExtras.ts`, `fileInspector.ts`):** Added header-only `listSevenZipEntries()` (`7z l -slt`) so inspecting `.7z` archives never extracts file payloads into RAM, and enforced strict 8 MB compressed / 24 MB decompressed ceilings on `.tgz`/`.tar.gz` inspection with clean fast-summary fallback.
+- **Masked Proxy URL & PO Token Toggle (`SettingsScreen.tsx`):** Masked `dlProxyUrl` by default (`type="password"`) to protect embedded `user:pass@` credentials on screen, added show/hide eye buttons for both `dlProxyUrl` and `dlPoToken`, and automatically re-masked both inputs when locking the `Diğer` section.
+- **Motion Tracking Priority Branch Cleanup (`videoTimelineEngine.ts`):** Simplified the redundant conditional inside the `shape_first` branch of `resolveMotionTrackTargetLayer()`.
+
 ## [1.4.9-beta.17] - Pre-release
 
 ### Added
