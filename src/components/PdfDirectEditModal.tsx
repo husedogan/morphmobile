@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Check,
   CheckSquare,
@@ -9,6 +10,7 @@ import {
   Highlighter,
   ImagePlus,
   Loader2,
+  Lock,
   MessageSquarePlus,
   Minus,
   PenLine,
@@ -24,14 +26,17 @@ import {
 } from 'lucide-react';
 import type {Lang} from '../data/i18n';
 import {useModalFocusTrap} from '../utils/focusTrap';
-import type {
-  NormRect,
-  PdfBlankPageInsert,
-  PdfShapeKind,
-  PdfShapeOverlay,
-  PdfStampOverlay,
-  PdfTextBlock,
-  PdfTextEditItem,
+import {
+  commitTextEditWithHistory,
+  undoLastTextEditSnapshot,
+  type NormRect,
+  type PdfBlankPageInsert,
+  type PdfShapeKind,
+  type PdfShapeOverlay,
+  type PdfStampOverlay,
+  type PdfTextBlock,
+  type PdfTextEditItem,
+  type PdfTextUndoEntry,
 } from '../engine/pdfTextEdit';
 import type {
   PdfAnnotKind,
@@ -62,8 +67,6 @@ type EditorToolMode =
   | 'form_field'
   | 'eraser';
 
-type UndoEntryKind = 'text' | 'shape' | 'stamp' | 'blank' | 'annot' | 'form';
-
 interface QueuedFormField {
   id: string;
   pageNumber: number;
@@ -83,6 +86,12 @@ function rgb01ToHex(rgb: [number, number, number]): string {
       .toString(16)
       .padStart(2, '0');
   return `#${toHex(rgb[0])}${toHex(rgb[1])}${toHex(rgb[2])}`;
+}
+
+function resolvePreviewFontFamily(family?: 'sans' | 'serif' | 'mono'): string {
+  if (family === 'serif') return 'Georgia, "Times New Roman", Times, serif';
+  if (family === 'mono') return '"Courier New", Courier, ui-monospace, monospace';
+  return '"DejaVu Sans", Arial, Helvetica, sans-serif';
 }
 
 const STAMP_PRESETS = [
@@ -123,7 +132,13 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const [shapes, setShapes] = useState<PdfShapeOverlay[]>([]);
   const [stamps, setStamps] = useState<PdfStampOverlay[]>([]);
   const [blankPages, setBlankPages] = useState<PdfBlankPageInsert[]>([]);
-  const [undoStack, setUndoStack] = useState<Array<{kind: UndoEntryKind; id: string}>>([]);
+  const [undoStack, setUndoStack] = useState<PdfTextUndoEntry[]>([]);
+  const [isEncryptedPdf, setIsEncryptedPdf] = useState(false);
+  const [pendingFallbackConfirm, setPendingFallbackConfirm] = useState<{
+    fallbackEditIds: string[];
+    pages: number[];
+    count: number;
+  } | null>(null);
 
   // P3: Native PDF annotations (/Annots)
   const [annotKind, setAnnotKind] = useState<PdfAnnotKind>('Highlight');
@@ -147,7 +162,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   );
   const [newFormFields, setNewFormFields] = useState<QueuedFormField[]>([]);
 
-  // Active inline text editing state
+  // Active in-place text editing state
   const [activeEdit, setActiveEdit] = useState<PdfTextEditItem | null>(null);
   const [dragStart, setDragStart] = useState<{x: number; y: number} | null>(null);
   const [dragNow, setDragNow] = useState<{x: number; y: number} | null>(null);
@@ -155,6 +170,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const inPlaceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pageSizeRef = useRef<{w: number; h: number}>({w: 595, h: 842});
   const ocrBlocksByPageRef = useRef<Map<number, PdfTextBlock[]>>(new Map());
   const [stageWidthPx, setStageWidthPx] = useState(0);
@@ -175,7 +191,34 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     ocrBlocksByPageRef.current.clear();
     setOcrLineCount(0);
     setEmbedSearchableOcr(false);
+    setTextEdits([]);
+    setShapes([]);
+    setStamps([]);
+    setBlankPages([]);
+    setUndoStack([]);
+    setActiveEdit(null);
+    setPendingFallbackConfirm(null);
+    setIsEncryptedPdf(false);
+    setStatusMsg(null);
   }, [pdfDoc, sourceBytes, fileName]);
+
+  useEffect(() => {
+    const ta = inPlaceTextareaRef.current;
+    if (!ta || !activeEdit) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.max(ta.scrollHeight, 22)}px`;
+  }, [activeEdit?.id, activeEdit?.newText, activeEdit?.fontSize, stageWidthPx]);
+
+  useEffect(() => {
+    const ta = inPlaceTextareaRef.current;
+    if (!ta || !activeEdit) return;
+    ta.focus();
+    try {
+      ta.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    } catch {
+      // ignore unsupported scrollIntoView options
+    }
+  }, [activeEdit?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -191,13 +234,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         ]);
         if (!cancelled) {
           setExistingAnnots(annots);
-          if (probeDoc?.isEncrypted) {
-            setStatusMsg(
-              isTr
-                ? 'Şifreli PDF algılandı: doğrudan içerik düzenleme yerine görsel katman kullanılacak veya önce kilidi açın.'
-                : 'Encrypted PDF detected: unlock first or edits will apply as visual overlay.'
-            );
-          }
+          setIsEncryptedPdf(Boolean(probeDoc?.isEncrypted));
         }
       } catch {
         // Ignore non-fatal metadata probe errors
@@ -409,6 +446,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   };
 
   const openBlockEditor = async (block: PdfTextBlock) => {
+    if (isEncryptedPdf) return;
     const existing = textEdits.find((e) => e.id === block.id);
     if (existing) {
       setActiveEdit({...existing});
@@ -424,25 +462,26 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       newText: block.text,
       bgColor: sampled.bgColor,
       textColor: sampled.textColor,
-      fontSize: Math.max(8, Math.min(48, Math.round(block.fontSize))),
+      fontSize: Math.max(8, Math.min(72, Math.round(block.fontSize * 10) / 10)),
+      fontFamily: block.fontFamily,
       bold: block.bold,
       italic: block.italic,
       isNewBox: false,
+      userModifiedFontSize: false,
+      userModifiedColor: false,
+      userModifiedStyle: false,
     });
   };
 
-  const pushUndo = (entry: {kind: UndoEntryKind; id: string}) => {
+  const pushUndo = (entry: Exclude<PdfTextUndoEntry, {kind: 'text'}>) => {
     setUndoStack((prev) => [...prev.filter((u) => u.id !== entry.id), entry].slice(-100));
   };
 
   const commitActiveEdit = () => {
     if (!activeEdit) return;
-    setTextEdits((prev) => {
-      const exists = prev.some((e) => e.id === activeEdit.id);
-      if (exists) return prev.map((e) => (e.id === activeEdit.id ? activeEdit : e));
-      return [...prev, activeEdit];
-    });
-    pushUndo({kind: 'text', id: activeEdit.id});
+    const next = commitTextEditWithHistory(textEdits, undoStack, activeEdit);
+    setTextEdits(next.edits);
+    setUndoStack(next.undoStack);
     setActiveEdit(null);
   };
 
@@ -492,6 +531,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     }
 
     if (toolMode === 'new_box') {
+      if (isEncryptedPdf) return;
       const rect: NormRect = {x: Math.min(0.7, pt.x), y: Math.min(0.92, pt.y), w: 0.28, h: 0.045};
       const {sampleCanvasBoxColors} = await import('../engine/pdfTextEdit');
       const sampled = sampleCanvasBoxColors(canvasRef.current, rect);
@@ -501,10 +541,16 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         rect,
         originalText: '',
         newText: '',
-        bgColor: sampled.bgColor,
+        bgColor: 'transparent',
         textColor: sampled.textColor,
         fontSize: 13,
+        fontFamily: 'sans',
+        bold: false,
+        italic: false,
         isNewBox: true,
+        userModifiedFontSize: true,
+        userModifiedColor: true,
+        userModifiedStyle: true,
       });
       return;
     }
@@ -681,8 +727,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         fontSize: 12,
         whiteoutOnly: true,
       };
-      setTextEdits((prev) => [...prev, edit]);
-      pushUndo({kind: 'text', id});
+      const next = commitTextEditWithHistory(textEdits, undoStack, edit);
+      setTextEdits(next.edits);
+      setUndoStack(next.undoStack);
     } else if (toolMode === 'shape') {
       const id = `shape-${Date.now()}`;
       setShapes((prev) => [
@@ -742,15 +789,19 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   };
 
   const handleUndo = () => {
-    const last = undoStack[undoStack.length - 1];
-    if (!last) return;
-    setUndoStack((prev) => prev.slice(0, -1));
-    if (last.kind === 'text') setTextEdits((prev) => prev.filter((x) => x.id !== last.id));
-    else if (last.kind === 'shape') setShapes((prev) => prev.filter((x) => x.id !== last.id));
-    else if (last.kind === 'stamp') setStamps((prev) => prev.filter((x) => x.id !== last.id));
-    else if (last.kind === 'blank') setBlankPages((prev) => prev.slice(0, -1));
-    else if (last.kind === 'annot') setDraftAnnots((prev) => prev.filter((x) => x.id !== last.id));
-    else if (last.kind === 'form') setNewFormFields((prev) => prev.filter((x) => x.id !== last.id));
+    const res = undoLastTextEditSnapshot(textEdits, undoStack);
+    if (!res.popped) return;
+    setUndoStack(res.undoStack);
+    if (res.popped.kind === 'text') {
+      setTextEdits(res.edits);
+      if (activeEdit && activeEdit.id === res.popped.id) {
+        setActiveEdit(res.popped.prev ? {...res.popped.prev} : null);
+      }
+    } else if (res.popped.kind === 'shape') setShapes((prev) => prev.filter((x) => x.id !== res.popped!.id));
+    else if (res.popped.kind === 'stamp') setStamps((prev) => prev.filter((x) => x.id !== res.popped!.id));
+    else if (res.popped.kind === 'blank') setBlankPages((prev) => prev.slice(0, -1));
+    else if (res.popped.kind === 'annot') setDraftAnnots((prev) => prev.filter((x) => x.id !== res.popped!.id));
+    else if (res.popped.kind === 'form') setNewFormFields((prev) => prev.filter((x) => x.id !== res.popped!.id));
   };
 
   const hasSearchableOcrPending = embedSearchableOcr && ocrLineCount > 0;
@@ -764,8 +815,18 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     newFormFields.length +
     (hasSearchableOcrPending ? 1 : 0);
 
-  const handleSave = async () => {
+  const handleSave = async (
+    fallbackPolicy: 'strict' | 'allow_fallback' | 'skip_fallback' = 'strict'
+  ) => {
     if (totalPendingChanges === 0 || saving) return;
+    if (isEncryptedPdf) {
+      setStatusMsg(
+        isTr
+          ? 'Şifreli PDF — metin düzenlemek için önce şifresini kaldırın.'
+          : 'Encrypted PDF — remove password protection before editing text.'
+      );
+      return;
+    }
     setSaving(true);
     try {
       let outBytes: Uint8Array = sourceBytes;
@@ -777,13 +838,42 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
           shapes,
           stamps,
           blankPages,
+          allowFallbackOverlay: fallbackPolicy === 'allow_fallback',
+          skipFallbackEdits: fallbackPolicy === 'skip_fallback',
         });
-        outBytes = report.bytes;
-        if (report.fallbackOverlayCount > 0) {
+
+        if (report.encryptedBlocked) {
+          setIsEncryptedPdf(true);
           setStatusMsg(
             isTr
-              ? 'Bazı metinler akış kısıtı nedeniyle görsel katmanla düzenlendi.'
-              : 'Some text edits used visual overlay fallback.'
+              ? 'Şifreli PDF — metin düzenlemek için önce şifresini kaldırın.'
+              : 'Encrypted PDF — remove password protection before editing text.'
+          );
+          return;
+        }
+
+        if (fallbackPolicy === 'strict' && report.fallbackEditIds.length > 0) {
+          const affectedPages = Array.from(
+            new Set(
+              textEdits
+                .filter((e) => report.fallbackEditIds.includes(e.id))
+                .map((e) => e.pageNumber)
+            )
+          ).sort((a, b) => a - b);
+          setPendingFallbackConfirm({
+            fallbackEditIds: report.fallbackEditIds,
+            pages: affectedPages,
+            count: report.fallbackEditIds.length,
+          });
+          return;
+        }
+
+        outBytes = report.bytes;
+        if (report.reflowSkippedIds && report.reflowSkippedIds.length > 0) {
+          setStatusMsg(
+            isTr
+              ? 'Karmaşık çok kolonlu düzen nedeniyle bazı satırlarda otomatik kaydırma (reflow) atlandı.'
+              : 'Automatic reflow was skipped for some lines due to a complex multi-column layout.'
           );
         }
       }
@@ -828,6 +918,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         outBytes = await appendInvisibleTextLayer(outBytes, wordsByPage);
       }
 
+      setPendingFallbackConfirm(null);
       const blob = new Blob([new Uint8Array(outBytes)], {type: 'application/pdf'});
       const base = fileName.replace(/\.pdf$/i, '') || 'document';
       onSavedPdf(blob, `${base}_duzenli.pdf`);
@@ -890,8 +981,8 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
           )}
           <button
             type="button"
-            disabled={totalPendingChanges === 0 || saving}
-            onClick={() => void handleSave()}
+            disabled={totalPendingChanges === 0 || saving || isEncryptedPdf}
+            onClick={() => void handleSave('strict')}
             className="morph-accent-btn flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap disabled:opacity-40"
           >
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
@@ -899,6 +990,21 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
           </button>
         </div>
       </div>
+
+      {/* C4: Persistent Encrypted PDF Guard Banner */}
+      {isEncryptedPdf && (
+        <div
+          role="alert"
+          className="flex items-center justify-center gap-2 border-b border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-700 dark:text-rose-200"
+        >
+          <Lock className="h-4 w-4 shrink-0" />
+          <span>
+            {isTr
+              ? 'Şifreli PDF — metin düzenlemek için önce şifresini kaldırın'
+              : 'Encrypted PDF — remove password protection before editing text'}
+          </span>
+        </div>
+      )}
 
       {/* Mode Strip (wraps cleanly without cramped grid columns) */}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
@@ -1370,8 +1476,11 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
 
             {/* Clickable detected PDF text lines */}
             {toolMode === 'edit_text' &&
+              !isEncryptedPdf &&
               blocks.map((block) => {
                 const edited = pageEdits.find((e) => e.id === block.id);
+                const isActive = activeEdit?.id === block.id;
+                if (isActive) return null;
                 return (
                   <button
                     key={block.id}
@@ -1380,7 +1489,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     title={block.text}
                     className={`absolute rounded-sm border transition-colors ${
                       edited
-                        ? 'border-[var(--accent)] bg-[var(--accent)]/15'
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/10'
                         : 'border-transparent bg-transparent hover:border-dashed hover:border-sky-500/70 hover:bg-sky-400/10 focus-visible:border-sky-500 focus-visible:bg-sky-400/12'
                     }`}
                     style={{
@@ -1393,73 +1502,128 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 );
               })}
 
-            {/* Live Preview of Committed Text Edits & Whiteouts */}
-            {pageEdits.map((ed) => (
-              <div
-                key={ed.id}
-                onPointerDown={(e) => {
-                  if (toolMode === 'eraser') {
-                    // F-79: prevent erasing both the text overlay and an underlying shape on the same event
-                    e.stopPropagation();
-                    return;
-                  }
-                  if (toolMode === 'edit_text' && ed.isNewBox) {
-                    e.stopPropagation();
-                    try {
-                      stageRef.current?.setPointerCapture(e.pointerId);
-                    } catch {
-                      // ignore unsupported capture
+            {/* C2: Live Transparent Preview of Committed Text Edits & Opaque Whiteouts */}
+            {pageEdits.map((ed) => {
+              if (activeEdit?.id === ed.id) return null;
+              const scaleRatio =
+                (stageWidthPx > 0 ? stageWidthPx : pageSizeRef.current.w) /
+                Math.max(1, pageSizeRef.current.w);
+              return (
+                <div
+                  key={ed.id}
+                  onPointerDown={(e) => {
+                    if (toolMode === 'eraser') {
+                      // F-79: prevent erasing both the text overlay and an underlying shape on the same event
+                      e.stopPropagation();
+                      return;
                     }
-                    suppressNextClickRef.current = false;
-                    setDraggingOverlay({
-                      kind: 'text',
-                      id: ed.id,
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      initRect: {...ed.rect},
-                      moved: false,
-                    });
-                  }
-                }}
-                onClick={() => {
-                  if (suppressNextClickRef.current) {
-                    suppressNextClickRef.current = false;
-                    return;
-                  }
-                  if (toolMode === 'eraser') {
-                    setTextEdits((prev) => prev.filter((x) => x.id !== ed.id));
-                    setUndoStack((prev) => prev.filter((u) => u.id !== ed.id));
-                  } else if (toolMode === 'edit_text') {
-                    setActiveEdit({...ed});
-                  }
-                }}
-                className={`absolute whitespace-pre-wrap break-words leading-[1.22] ${
-                  toolMode === 'eraser'
-                    ? 'cursor-pointer ring-2 ring-rose-500'
-                    : ed.isNewBox
-                      ? 'cursor-move touch-none ring-1 ring-[var(--accent)]'
-                      : 'cursor-pointer ring-1 ring-[var(--accent)]'
-                }`}
-                style={{
-                  left: `${ed.rect.x * 100}%`,
-                  top: `${ed.rect.y * 100}%`,
-                  width: `${ed.rect.w * 100}%`,
-                  minHeight: `${ed.rect.h * 100}%`,
-                  backgroundColor: ed.bgColor,
-                  color: ed.textColor,
-                  fontFamily: 'system-ui, -apple-system, sans-serif',
-                  fontSize: `${Math.max(
-                    8,
-                    ed.fontSize *
-                      ((stageWidthPx > 0 ? stageWidthPx : pageSizeRef.current.w) /
-                        Math.max(1, pageSizeRef.current.w))
-                  ).toFixed(2)}px`,
-                  fontWeight: ed.bold ? 700 : 400,
-                }}
-              >
-                {!ed.whiteoutOnly ? ed.newText : ''}
-              </div>
-            ))}
+                    if (toolMode === 'edit_text' && ed.isNewBox && !isEncryptedPdf) {
+                      e.stopPropagation();
+                      try {
+                        stageRef.current?.setPointerCapture(e.pointerId);
+                      } catch {
+                        // ignore unsupported capture
+                      }
+                      suppressNextClickRef.current = false;
+                      setDraggingOverlay({
+                        kind: 'text',
+                        id: ed.id,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        initRect: {...ed.rect},
+                        moved: false,
+                      });
+                    }
+                  }}
+                  onClick={() => {
+                    if (suppressNextClickRef.current) {
+                      suppressNextClickRef.current = false;
+                      return;
+                    }
+                    if (toolMode === 'eraser') {
+                      setTextEdits((prev) => prev.filter((x) => x.id !== ed.id));
+                      setUndoStack((prev) => prev.filter((u) => u.id !== ed.id));
+                    } else if (toolMode === 'edit_text' && !isEncryptedPdf) {
+                      setActiveEdit({...ed});
+                    }
+                  }}
+                  className={`absolute whitespace-pre-wrap break-words leading-[1.2] ${
+                    toolMode === 'eraser'
+                      ? 'cursor-pointer ring-2 ring-rose-500'
+                      : ed.isNewBox
+                        ? 'cursor-move touch-none ring-1 ring-[var(--accent)]'
+                        : 'cursor-pointer ring-1 ring-[var(--accent)]'
+                  }`}
+                  style={{
+                    left: `${ed.rect.x * 100}%`,
+                    top: `${ed.rect.y * 100}%`,
+                    width: `${ed.rect.w * 100}%`,
+                    minHeight: `${ed.rect.h * 100}%`,
+                    backgroundColor: ed.whiteoutOnly ? ed.bgColor : 'transparent',
+                    color: ed.textColor,
+                    fontFamily: resolvePreviewFontFamily(ed.fontFamily),
+                    fontSize: `${Math.max(7, ed.fontSize * scaleRatio).toFixed(2)}px`,
+                    fontWeight: ed.bold ? 700 : 400,
+                    fontStyle: ed.italic ? 'italic' : 'normal',
+                  }}
+                >
+                  {!ed.whiteoutOnly ? ed.newText : ''}
+                </div>
+              );
+            })}
+
+            {/* C1: In-Place On-Page Overlay Text Editor */}
+            {activeEdit && activeEdit.pageNumber === pageNumber && (() => {
+              const scaleRatio =
+                (stageWidthPx > 0 ? stageWidthPx : pageSizeRef.current.w) /
+                Math.max(1, pageSizeRef.current.w);
+              const pxFontSize = Math.max(8, activeEdit.fontSize * scaleRatio);
+              return (
+                <>
+                  {/* Temporary soft veil behind active edit ONLY while typing (removed on commit/cancel) */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute rounded-sm bg-white/75"
+                    style={{
+                      left: `${activeEdit.rect.x * 100}%`,
+                      top: `${activeEdit.rect.y * 100}%`,
+                      width: `${Math.max(activeEdit.rect.w * 100, 12)}%`,
+                      minHeight: `${activeEdit.rect.h * 100}%`,
+                    }}
+                  />
+                  <textarea
+                    ref={inPlaceTextareaRef}
+                    rows={1}
+                    aria-label={isTr ? 'Sayfa üstünde metin düzenle' : 'Edit PDF text in place'}
+                    value={activeEdit.newText}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        commitActiveEdit();
+                      }
+                    }}
+                    onChange={(e) => setActiveEdit({...activeEdit, newText: e.target.value})}
+                    placeholder={isTr ? 'Metni yazın (boş = sil)…' : 'Type text (empty = delete)…'}
+                    className="absolute z-20 resize-none overflow-hidden rounded-sm p-0 outline-none ring-2 ring-[var(--accent)]"
+                    style={{
+                      left: `${activeEdit.rect.x * 100}%`,
+                      top: `${activeEdit.rect.y * 100}%`,
+                      width: `${Math.max(activeEdit.rect.w * 100, 16)}%`,
+                      minHeight: `${activeEdit.rect.h * 100}%`,
+                      backgroundColor: 'transparent',
+                      color: activeEdit.textColor,
+                      fontFamily: resolvePreviewFontFamily(activeEdit.fontFamily),
+                      fontSize: `${pxFontSize.toFixed(2)}px`,
+                      lineHeight: 1.2,
+                      fontWeight: activeEdit.bold ? 700 : 400,
+                      fontStyle: activeEdit.italic ? 'italic' : 'normal',
+                    }}
+                  />
+                </>
+              );
+            })()}
 
             {/* Live Preview of Vector Shapes */}
             <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
@@ -1776,91 +1940,187 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         </div>
       </div>
 
-      {/* Inline Text Block Editor Drawer */}
+      {/* C1: Compact Bottom Formatting Bar (never blocks page; text is edited in-place above) */}
       {activeEdit && (
-        <div className="border-t border-[var(--line)] bg-[var(--surface)] p-3 pb-[calc(var(--morph-safe-bottom,0px)+0.75rem)] shadow-xl">
-          <div className="mx-auto max-w-2xl space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold">
-                {activeEdit.isNewBox
-                  ? isTr
-                    ? 'Yeni Metin Kutusu'
-                    : 'New Text Box'
-                  : isTr
-                    ? 'Mevcut PDF Metnini Düzenle (boş bırak = sil)'
-                    : 'Edit Existing PDF Text (leave empty = delete)'}
-              </span>
+        <div className="border-t border-[var(--line)] bg-[var(--surface)] px-2.5 py-2 pb-[calc(var(--morph-safe-bottom,0px)+0.5rem)] shadow-xl">
+          <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {/* Font size stepper */}
+              <div className="flex items-center rounded-xl border border-[var(--line)] bg-[var(--inset)] p-0.5">
+                <button
+                  type="button"
+                  aria-label={isTr ? 'Punto küçült' : 'Decrease font size'}
+                  onClick={() =>
+                    setActiveEdit({
+                      ...activeEdit,
+                      fontSize: Math.max(6, Math.round((activeEdit.fontSize - 1) * 10) / 10),
+                      userModifiedFontSize: true,
+                    })
+                  }
+                  className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--ink)] hover:bg-[var(--surface)]"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <input
+                  type="number"
+                  min={6}
+                  max={72}
+                  aria-label={isTr ? 'Punto boyutu' : 'Font size'}
+                  value={activeEdit.fontSize}
+                  onChange={(e) =>
+                    setActiveEdit({
+                      ...activeEdit,
+                      fontSize: Math.max(6, Math.min(72, Number(e.target.value) || 12)),
+                      userModifiedFontSize: true,
+                    })
+                  }
+                  className="w-12 bg-transparent text-center font-mono-num text-xs font-bold text-[var(--ink)] outline-none"
+                />
+                <button
+                  type="button"
+                  aria-label={isTr ? 'Punto büyüt' : 'Increase font size'}
+                  onClick={() =>
+                    setActiveEdit({
+                      ...activeEdit,
+                      fontSize: Math.min(72, Math.round((activeEdit.fontSize + 1) * 10) / 10),
+                      userModifiedFontSize: true,
+                    })
+                  }
+                  className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--ink)] hover:bg-[var(--surface)]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* Ink color */}
+              <label className="flex h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5">
+                <span className="text-[11px] font-semibold text-[var(--muted)]">{isTr ? 'Renk' : 'Color'}</span>
+                <input
+                  type="color"
+                  aria-label={isTr ? 'Metin rengi' : 'Text color'}
+                  value={activeEdit.textColor}
+                  onChange={(e) =>
+                    setActiveEdit({...activeEdit, textColor: e.target.value, userModifiedColor: true})
+                  }
+                  className="h-6 w-6 cursor-pointer rounded border border-[var(--line)]"
+                />
+              </label>
+
+              {/* Bold toggle */}
+              <button
+                type="button"
+                aria-pressed={Boolean(activeEdit.bold)}
+                aria-label={isTr ? 'Kalın' : 'Bold'}
+                onClick={() =>
+                  setActiveEdit({...activeEdit, bold: !activeEdit.bold, userModifiedStyle: true})
+                }
+                className={`flex h-11 min-w-[44px] items-center justify-center rounded-xl px-3 text-sm font-extrabold ${
+                  activeEdit.bold
+                    ? 'morph-accent-btn'
+                    : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                }`}
+              >
+                B
+              </button>
+
+              {/* Italic toggle */}
+              <button
+                type="button"
+                aria-pressed={Boolean(activeEdit.italic)}
+                aria-label={isTr ? 'İtalik' : 'Italic'}
+                onClick={() =>
+                  setActiveEdit({...activeEdit, italic: !activeEdit.italic, userModifiedStyle: true})
+                }
+                className={`flex h-11 min-w-[44px] items-center justify-center rounded-xl px-3 font-serif text-sm italic font-bold ${
+                  activeEdit.italic
+                    ? 'morph-accent-btn'
+                    : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                }`}
+              >
+                I
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {activeEdit.newText.includes('\n') && (
+                <span className="hidden text-[11px] text-[var(--muted)] sm:inline">
+                  {isTr ? 'Alt satırlar kayıtta aşağı kaydırılır' : 'Lower lines reflow on save'}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => setActiveEdit(null)}
-                className="text-xs font-semibold text-[var(--muted)]"
+                className="flex h-11 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)]"
               >
-                {isTr ? 'İptal' : 'Cancel'}
+                <X className="h-3.5 w-3.5" />
+                <span>{isTr ? 'İptal' : 'Cancel'}</span>
               </button>
-            </div>
-            <textarea
-              rows={2}
-              value={activeEdit.newText}
-              onChange={(e) => setActiveEdit({...activeEdit, newText: e.target.value})}
-              placeholder={isTr ? 'Yeni metni yaz…' : 'Type replacement text…'}
-              className="w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <label className="flex items-center gap-1">
-                  <span className="text-[var(--muted)]">{isTr ? 'Punto' : 'Size'}</span>
-                  <input
-                    type="number"
-                    min={6}
-                    max={72}
-                    value={activeEdit.fontSize}
-                    onChange={(e) => setActiveEdit({...activeEdit, fontSize: Math.max(6, Math.min(72, Number(e.target.value) || 12))})}
-                    className="w-14 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-1.5 py-1 text-center"
-                  />
-                </label>
-                <label className="flex items-center gap-1">
-                  <span className="text-[var(--muted)]">{isTr ? 'Yazı' : 'Ink'}</span>
-                  <input
-                    type="color"
-                    value={activeEdit.textColor}
-                    onChange={(e) => setActiveEdit({...activeEdit, textColor: e.target.value})}
-                    className="h-7 w-7 cursor-pointer rounded border border-[var(--line)]"
-                  />
-                </label>
-                <label className="flex items-center gap-1">
-                  <span className="text-[var(--muted)]">
-                    {activeEdit.isNewBox
-                      ? isTr
-                        ? 'Zemin'
-                        : 'Bg'
-                      : isTr
-                        ? 'Yedek kapatma'
-                        : 'Fallback fill'}
-                  </span>
-                  <input
-                    type="color"
-                    value={activeEdit.bgColor}
-                    onChange={(e) => setActiveEdit({...activeEdit, bgColor: e.target.value})}
-                    className="h-7 w-7 cursor-pointer rounded border border-[var(--line)]"
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setActiveEdit({...activeEdit, bold: !activeEdit.bold})}
-                  className={`h-7 rounded-lg px-2 text-xs font-extrabold ${
-                    activeEdit.bold ? 'morph-accent-btn' : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
-                  }`}
-                >
-                  B
-                </button>
-              </div>
               <button
                 type="button"
                 onClick={commitActiveEdit}
-                className="morph-accent-btn flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold"
+                className="morph-accent-btn flex h-11 items-center gap-1.5 rounded-xl px-4 text-xs font-bold"
               >
-                <Check className="h-3.5 w-3.5" />
+                <Check className="h-4 w-4" />
                 <span>{isTr ? 'Uygula' : 'Apply'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* C3: Persistent 3-Option Fallback Confirmation Dialog */}
+      {pendingFallbackConfirm && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label={isTr ? 'Yedek kapama onayı' : 'Visual fallback confirmation'}
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 p-4"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-[var(--ink)]">
+                  {isTr ? 'Cerrahi Düzenleme Uyarısı' : 'Surgical Edit Warning'}
+                </h3>
+                <p className="text-xs leading-relaxed text-[var(--muted)]">
+                  {isTr
+                    ? `${pendingFallbackConfirm.count} satır gerçek metin olarak düzenlenemedi; Sayfa ${pendingFallbackConfirm.pages.join(', ')} üzerinde görsel katmanla kaplanacak.`
+                    : `${pendingFallbackConfirm.count} line(s) could not be edited surgically and will be covered with a visual overlay on page(s) ${pendingFallbackConfirm.pages.join(', ')}.`}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setPendingFallbackConfirm(null)}
+                className="flex h-11 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3.5 text-xs font-semibold text-[var(--ink)]"
+              >
+                {isTr ? 'Vazgeç' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setPendingFallbackConfirm(null);
+                  void handleSave('skip_fallback');
+                }}
+                className="flex h-11 items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-3.5 text-xs font-bold text-[var(--accent-text)] disabled:opacity-50"
+              >
+                {isTr ? 'Yedekleri atla' : 'Skip fallbacks'}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setPendingFallbackConfirm(null);
+                  void handleSave('allow_fallback');
+                }}
+                className="morph-accent-btn flex h-11 items-center justify-center rounded-xl px-4 text-xs font-bold disabled:opacity-50"
+              >
+                {isTr ? 'Yine de kaydet' : 'Save anyway'}
               </button>
             </div>
           </div>

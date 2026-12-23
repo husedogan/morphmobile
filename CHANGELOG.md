@@ -1,5 +1,13 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.22] - Pre-release
+
+### Improved
+- **Real Content-Stream PDF Text Editing v2 (`pdfContentEdit.ts`, `pdfTextEdit.ts`):** Upgraded the content-stream scanner with full graphics & text state stack (`q/Q`, `cm`, `BT/ET`, `Tm/Td/TD/T*/TL`, `Tf/Tz/Tc/Tw/Ts/Tr`, `g/rg/k/cs/sc/scn`), safe inline-image (`BI..ID..EI`) skipping, recursive Form XObject (`/Subtype /Form` via `Do` with `/Matrix` and inherited `/Resources`, max depth 8 cycle guard) scanning & per-stream Flate rewriting, multi-run baseline/X-span removal with partial `TJ` splitting, and original PDF font resource encoding (`Type0`/`Identity-H` reverse `/ToUnicode` CMap + simple `/Encoding`/`/Differences`).
+- **Typography, Exact Baseline Placement & Paragraph Reflow (`pdfTextEdit.ts`):** Added priority font selection (original PDF font -> family-matched Standard 14 Bold/Oblique variants for WinAnsi -> bundled `DejaVuSans.ttf` with PDF `2 Tr` fill+stroke bold and `Tm` shear italic, eliminating faux double-draw), exact `Tm` baseline/rotation/`Tz`/ink-color placement, single-column downstream paragraph reflow, strict no-opaque-cover-rectangle default policy with `fallbackEditIds`/`reflowedCount`, and encrypted PDF save blocking (`encryptedBlocked: true`).
+- **In-Place Direct PDF Editor & Safety Guards (`PdfDirectEditModal.tsx`):** Replaced the bottom textarea drawer with an in-place transparent `<textarea>` directly on the PDF stage paired with a compact bottom formatting bar (size, color, bold, italic), transparent output-matched committed previews, persistent 3-option fallback warning dialog (`Yine de kaydet` / `Yedekleri atla` / `Vazgeç`), persistent encrypted-PDF banner with disabled save, and snapshot-based Undo restoring previous edits.
+- **Form XObject & Inline-Image Vector Redaction (`pdfContentEdit.ts`, `pdfPostProcess.ts`):** Upgraded `redactTextInRects` to strip redacted text inside Form XObjects and on pages containing inline images without falling back to rasterization.
+
 ## [1.4.9-beta.21] - Pre-release
 
 ### Added

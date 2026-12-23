@@ -20,8 +20,9 @@ export interface RedactionBox {
 export interface SafeRedactionOptions {
   /**
    * 'vector' (default): strips underlying text operators inside redacted boxes via content-stream surgery
-   * and draws opaque redaction boxes without rasterizing the page; automatically falls back per-page to
-   * `renderPageToPng` if the page uses Form XObjects / inline images / unreadable streams.
+   * (including Form XObjects and pages with inline images) and draws opaque redaction boxes without
+   * rasterizing the page; automatically falls back per-page to `renderPageToPng` if the page is encrypted
+   * or has a genuinely unreadable/corrupt stream.
    * 'raster': rasterizes ONLY redacted pages to PNG via `renderPageToPng` while untouched pages stay vector.
    */
   mode?: 'vector' | 'raster';

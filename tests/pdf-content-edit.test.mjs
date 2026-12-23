@@ -74,9 +74,15 @@ test('P1: quote operators (\' and ") preserve leading via T* when removed', () =
   assert.equal(res.content.includes('Line3_Keep'), true);
 });
 
-test('P1: scanContentTextOps returns null on inline image (BI) for safe fallback', () => {
-  const stream = 'BT /F1 12 Tf 1 0 0 1 50 700 Tm (Hello) Tj ET BI /W 1 /H 1 ID x EI';
-  assert.equal(scanContentTextOps(stream), null);
+test('P1: scanContentTextOps skips valid inline images (BI..ID..EI) and returns null on corrupt streams', () => {
+  const validStream = 'BT /F1 12 Tf 1 0 0 1 50 700 Tm (Hello) Tj ET BI /W 1 /H 1 ID x EI';
+  const ops = scanContentTextOps(validStream);
+  assert.ok(ops && ops.length === 1, 'valid inline image must not abort page text scanning');
+  assert.equal(Math.round(ops[0].x), 50);
+  assert.equal(Math.round(ops[0].y), 700);
+
+  const corruptStream = 'BT /F1 12 Tf 1 0 0 1 50 700 Tm (Hello) Tj ET BI /W 1 /H 1 ID unterminated_payload';
+  assert.equal(scanContentTextOps(corruptStream), null, 'corrupt inline image must return null for safe fallback');
 });
 
 function decodeStreamText(stream) {

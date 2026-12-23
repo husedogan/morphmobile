@@ -1,18 +1,35 @@
 /**
- * PDF-11 & Extended PDF Editor Engine (Zero-Breakage Vector Text Editing)
- * - Unedited pages & regions stay 100% untouched original PDF vector bytes (never rasterizes pages for text edits).
- * - Samples true background color (median of border pixels) & foreground text color from rendered canvas.
- * - Uses lazy `@pdf-lib/fontkit` + `loadBundledUnicodeTtf()` for full Turkish/Unicode selectable PDF text.
- * - Supports: tap-to-edit existing text, whiteout + free text boxes, vector shapes (rect/circle/line/arrow),
- *   ready stamps (ONAYLANDI/GİZLİ/TASLAK + date) & image overlays, blank/lined note page insertion,
- *   and optional OCR bounding-box extraction for scanned PDFs via lazy `tesseract.js`.
+ * PDF-11 & Direct PDF Text Editing Engine v2 (beta.22)
+ * - Surgical content-stream text editing across page `/Contents` and recursive Form XObjects.
+ * - Priority font selection: (1) original PDF font resource, (2) family-matched Standard 14 variants
+ *   (Times/Courier/Helvetica + real Bold/Oblique), (3) bundled Unicode TTF (`DejaVuSans.ttf`) with
+ *   real PDF `2 Tr` fill+stroke bold and `Tm` shear italic (zero faux double-draw).
+ * - Exact baseline/rotation/Tz/fillColor placement from removed operator's `Tm` snapshot.
+ * - Single-column paragraph reflow shifting downstream text operators cleanly without touching vector graphics.
+ * - Strict fallback policy: never draws opaque cover rects on normal edits unless user explicitly confirms.
+ * - Blocks saving encrypted PDFs (`encryptedBlocked: true`).
+ * - Preserves shapes, stamps, blank pages, annotations, and form fields 100%.
  */
 
-import {PDFDocument, StandardFonts, degrees, rgb} from 'pdf-lib';
+import {PDFDict, PDFDocument, PDFFont, PDFName, PDFStream, StandardFonts, degrees, rgb} from 'pdf-lib';
 import {
-  decodePageContent,
-  removeTextOpsInRect,
+  IDENTITY_MATRIX,
+  encodeTextWithPdfFont,
+  groupCtsOps,
+  inspectPdfFontResource,
+  invertMatrix,
+  isWinAnsiEncodable,
+  mulMatrix,
+  removeTextOpsInRectDetailed,
   replacePageContent,
+  replaceStreamContent,
+  scanContentTextOps,
+  scanCtsTokens,
+  scanPageTextOpsRecursive,
+  type ContentTextOp,
+  type Matrix,
+  type PageStreamUnit,
+  type PdfFontResourceInfo,
   type PdfRectBox,
 } from './pdfContentEdit';
 
@@ -45,13 +62,20 @@ export interface PdfTextEditItem {
   rect: NormRect;
   originalText: string;
   newText: string; // empty string = whiteout/delete only
-  bgColor: string; // hex #rrggbb
+  bgColor: string; // hex #rrggbb or 'transparent'
   textColor: string; // hex #rrggbb
   fontSize: number; // PDF pt
+  fontFamily?: 'sans' | 'serif' | 'mono';
   bold?: boolean;
   italic?: boolean;
   isNewBox?: boolean;
   whiteoutOnly?: boolean;
+  /** Optional flags so engine preserves original PDF style unless explicitly changed in UI. */
+  userModifiedFontSize?: boolean;
+  userModifiedColor?: boolean;
+  userModifiedStyle?: boolean;
+  /** Explicit per-item opt-in to draw opaque fallback cover rectangle when surgical fails. */
+  allowFallbackFill?: boolean;
 }
 
 export type PdfShapeKind = 'rect' | 'circle' | 'line' | 'arrow';
@@ -95,13 +119,32 @@ export interface PdfEditorApplyPayload {
   shapes?: PdfShapeOverlay[];
   stamps?: PdfStampOverlay[];
   blankPages?: PdfBlankPageInsert[];
+  /**
+   * Strict fallback policy (B5):
+   * - `false` (default): never draw opaque cover rectangle for normal text edits that fail surgical removal.
+   * - `true`: user explicitly confirmed visual overlay fallback -> draw cover rect + text for fallback items.
+   */
+  allowFallbackOverlay?: boolean;
+  /** When `true`, skip fallback edits silently while applying all surgical edits. */
+  skipFallbackEdits?: boolean;
 }
 
 export interface PdfEditorApplyReport {
   bytes: Uint8Array;
   surgicalCount: number;
   fallbackOverlayCount: number;
+  fallbackEditIds: string[];
+  reflowedCount: number;
+  reflowSkippedIds?: string[];
   encryptedBlocked: boolean;
+}
+
+export class PdfEncryptedError extends Error {
+  readonly encryptedBlocked = true;
+  constructor(message = 'Encrypted PDF cannot be edited directly. Unlock/decrypt the PDF first.') {
+    super(message);
+    this.name = 'PdfEncryptedError';
+  }
 }
 
 export interface RawPdfJsTextItem {
@@ -495,27 +538,363 @@ export function wrapTextToWidth(
   return lines;
 }
 
+/* ---------------- B1/B2/B3/B4 Helpers: Font Mapping, Raw Stream Emission & Reflow ---------------- */
+
+function pickStandardFontName(
+  family: 'sans' | 'serif' | 'mono',
+  bold: boolean,
+  italic: boolean
+): StandardFonts {
+  if (family === 'serif') {
+    if (bold && italic) return StandardFonts.TimesRomanBoldItalic;
+    if (bold) return StandardFonts.TimesRomanBold;
+    if (italic) return StandardFonts.TimesRomanItalic;
+    return StandardFonts.TimesRoman;
+  }
+  if (family === 'mono') {
+    if (bold && italic) return StandardFonts.CourierBoldOblique;
+    if (bold) return StandardFonts.CourierBold;
+    if (italic) return StandardFonts.CourierOblique;
+    return StandardFonts.Courier;
+  }
+  if (bold && italic) return StandardFonts.HelveticaBoldOblique;
+  if (bold) return StandardFonts.HelveticaBold;
+  if (italic) return StandardFonts.HelveticaOblique;
+  return StandardFonts.Helvetica;
+}
+
+function fmtNum(v: number): string {
+  const clean = Number.isFinite(v) ? v : 0;
+  return Number(clean.toFixed(4)).toString();
+}
+
+/** Ensures a font resource is attached to a Form XObject's `/Resources /Font` dict and returns its name without `/`. */
+function attachFontToFormXObject(
+  doc: PDFDocument,
+  streamUnit: PageStreamUnit,
+  fontRef: PDFFont['ref'],
+  prefix: string
+): string | null {
+  if (!streamUnit.streamRef) return null;
+  const obj = doc.context.lookup(streamUnit.streamRef);
+  if (!(obj instanceof PDFStream)) return null;
+  let resDict = obj.dict.lookupMaybe(PDFName.of('Resources'), PDFDict);
+  if (!resDict) {
+    resDict = streamUnit.resources ? streamUnit.resources.clone(doc.context) : doc.context.obj({});
+    obj.dict.set(PDFName.of('Resources'), resDict);
+  }
+  let fontDict = resDict.lookupMaybe(PDFName.of('Font'), PDFDict);
+  if (!fontDict) {
+    fontDict = doc.context.obj({});
+    resDict.set(PDFName.of('Font'), fontDict);
+  }
+  // Reuse existing key if same font ref already attached
+  for (const [k, v] of fontDict.entries()) {
+    if (v === fontRef) return k.toString().replace(/^\//, '');
+  }
+  let idx = 1;
+  while (fontDict.has(PDFName.of(`${prefix}${idx}`))) idx++;
+  const key = `${prefix}${idx}`;
+  fontDict.set(PDFName.of(key), fontRef);
+  streamUnit.resources = resDict;
+  return key;
+}
+
+interface TextStreamEmissionOpts {
+  fontKey: string; // without leading '/'
+  encodedLines: string[];
+  /** Stream-local unit-scale orientation matrix `[a, b, c, d, x, y]` at baseline of line 0. */
+  baseTm: Matrix;
+  drawFontSize: number;
+  lineStepStream: number;
+  tz: number;
+  fillColor: [number, number, number];
+  /** True when using single-weight Unicode TTF for bold -> emits `2 Tr` + thin stroke width (NO double-draw). */
+  syntheticBoldTr: boolean;
+  /** True when using single-weight Unicode TTF for italic -> applies slight `Tm` shear. */
+  syntheticItalicShear: boolean;
+}
+
+/** Builds a clean `q BT ... ET Q` content-stream block placed at exact baseline, rotation, Tz, and color. */
+function buildSurgicalTextBlock(opts: TextStreamEmissionOpts): string {
+  const [r, g, b] = opts.fillColor;
+  const linesOut: string[] = [
+    'q',
+    `${fmtNum(r)} ${fmtNum(g)} ${fmtNum(b)} rg`,
+  ];
+  if (opts.syntheticBoldTr) {
+    const strokeW = Math.max(0.2, Math.min(2.5, opts.drawFontSize * 0.035));
+    linesOut.push(`${fmtNum(r)} ${fmtNum(g)} ${fmtNum(b)} RG`);
+    linesOut.push(`${fmtNum(strokeW)} w`);
+  }
+  linesOut.push('BT');
+  linesOut.push(`/${opts.fontKey} ${fmtNum(opts.drawFontSize)} Tf`);
+  if (Math.abs(opts.tz - 100) > 0.1) {
+    linesOut.push(`${fmtNum(opts.tz)} Tz`);
+  }
+  if (opts.syntheticBoldTr) {
+    linesOut.push('2 Tr');
+  }
+
+  for (let i = 0; i < opts.encodedLines.length; i++) {
+    const encoded = opts.encodedLines[i];
+    if (!encoded) continue;
+    let lineTm = mulMatrix(opts.baseTm, [1, 0, 0, 1, 0, -i * opts.lineStepStream]);
+    if (opts.syntheticItalicShear) {
+      lineTm = mulMatrix(lineTm, [1, 0, 0.21, 1, 0, 0]);
+    }
+    linesOut.push(
+      `${fmtNum(lineTm[0])} ${fmtNum(lineTm[1])} ${fmtNum(lineTm[2])} ${fmtNum(lineTm[3])} ${fmtNum(lineTm[4])} ${fmtNum(lineTm[5])} Tm`
+    );
+    linesOut.push(`${encoded} Tj`);
+  }
+
+  if (opts.syntheticBoldTr) {
+    linesOut.push('0 Tr');
+  }
+  linesOut.push('ET', 'Q');
+  return '\n' + linesOut.join('\n') + '\n';
+}
+
 /**
- * Applies PDF-11 text edits (with P1 surgical content-stream operator removal + safe overlay fallback),
- * whiteouts, vector shapes, stamps/images, and blank/lined note pages onto original PDF vector bytes.
+ * B4: Simple single-column paragraph reflow inside a single content stream.
+ * Shifts downstream text operators in the same horizontal column down by `deltaYPage`
+ * until a paragraph break (`gap > lineH * 1.9`) or column change, without touching vector graphics.
+ */
+function reflowDownstreamTextInStream(
+  content: string,
+  streamUnit: PageStreamUnit,
+  y0Page: number,
+  colMinX: number,
+  colMaxX: number,
+  lineHPage: number,
+  deltaYPage: number,
+  fontSizePage: number
+): {content: string; reflowedLines: number; skippedComplex: boolean} {
+  if (deltaYPage <= 0.5) return {content, reflowedLines: 0, skippedComplex: false};
+
+  const remaining = scanContentTextOps(content, {
+    initialCtm: streamUnit.ctm,
+    owner: streamUnit.owner,
+    streamRef: streamUnit.streamRef ?? undefined,
+    twoByteFonts: streamUnit.twoByteFonts,
+  });
+  if (!remaining || remaining.length === 0) {
+    return {content, reflowedLines: 0, skippedComplex: false};
+  }
+
+  // Group remaining ops visually below y0 into lines by baseline Y
+  const below = remaining.filter((op) => op.y < y0Page - fontSizePage * 0.45);
+  if (below.length === 0) return {content, reflowedLines: 0, skippedComplex: false};
+
+  // Sort descending Y (top-to-bottom), then ascending X
+  below.sort((a, b) => {
+    const dy = b.y - a.y;
+    if (Math.abs(dy) > fontSizePage * 0.35) return dy;
+    return a.x - b.x;
+  });
+
+  const visualLines: Array<{y: number; ops: ContentTextOp[]}> = [];
+  for (const op of below) {
+    const last = visualLines[visualLines.length - 1];
+    if (last && Math.abs(last.y - op.y) <= Math.max(fontSizePage, op.fontSize) * 0.38) {
+      last.ops.push(op);
+    } else {
+      visualLines.push({y: op.y, ops: [op]});
+    }
+  }
+
+  const targetOpStarts = new Set<number>();
+  let reflowedLines = 0;
+  let prevY = y0Page;
+  let skippedComplex = false;
+
+  for (const line of visualLines) {
+    const gap = prevY - line.y;
+    if (gap > lineHPage * 1.9) {
+      // Paragraph break reached
+      break;
+    }
+
+    const matchingOps = line.ops.filter((op) => {
+      const opMinX = op.x;
+      const opMaxX = op.x + Math.max(op.approxWidth, op.fontSize);
+      const overlap = Math.min(opMaxX, colMaxX + 10) - Math.max(opMinX, colMinX - 10);
+      return overlap >= 0;
+    });
+
+    if (matchingOps.length === 0) {
+      // Line belongs solely to another column -> skip it without advancing prevY
+      continue;
+    }
+
+    // Check if there's an unrelated column on the same baseline (allowed as long as ops are separate)
+    const hasSideColumn = matchingOps.length < line.ops.length;
+    if (hasSideColumn) {
+      // Ensure side column ops aren't coupled via T*/Td inside the same BT without Tm
+      // We handle compensation below; flag complex only if we cannot safely mutate
+      const anyNonHoriz = matchingOps.some((op) => {
+        const len = Math.hypot(op.tm[0], op.tm[1]) || 1;
+        return Math.abs(op.tm[0] / len) < 0.85;
+      });
+      if (anyNonHoriz) {
+        skippedComplex = true;
+        break;
+      }
+    }
+
+    for (const op of matchingOps) {
+      targetOpStarts.add(op.start);
+    }
+    reflowedLines++;
+    prevY = line.y;
+  }
+
+  if (targetOpStarts.size === 0) {
+    return {content, reflowedLines: 0, skippedComplex};
+  }
+
+  // Convert deltaYPage into stream-local coordinate delta
+  const streamScaleY = Math.hypot(streamUnit.ctm[2], streamUnit.ctm[3]) || 1;
+  const deltaYLocal = deltaYPage / streamScaleY;
+
+  // Walk parsed ops in the stream to rewrite positioning ops cleanly without double-shifting
+  const tokens = scanCtsTokens(content);
+  const ctsOps = groupCtsOps(tokens);
+  const patches: Array<{start: number; end: number; text: string}> = [];
+
+  let currentBtShift = 0;
+  let pendingPosOpIdx = -1;
+  let pendingPosOpKind: 'Tm' | 'Td' | 'TD' | 'T*' | null = null;
+  let inBt = false;
+
+  for (let i = 0; i < ctsOps.length; i++) {
+    const o = ctsOps[i];
+    if (o.op === 'BT') {
+      inBt = true;
+      currentBtShift = 0;
+      pendingPosOpIdx = -1;
+      pendingPosOpKind = null;
+      continue;
+    }
+    if (o.op === 'ET') {
+      inBt = false;
+      currentBtShift = 0;
+      pendingPosOpIdx = -1;
+      pendingPosOpKind = null;
+      continue;
+    }
+    if (!inBt) continue;
+
+    if (o.op === 'Tm' || o.op === 'Td' || o.op === 'TD' || o.op === 'T*') {
+      pendingPosOpIdx = i;
+      pendingPosOpKind = o.op;
+      if (o.op === 'Tm') {
+        // Absolute Tm resets any inherited shift from earlier lines in this BT
+        currentBtShift = 0;
+      }
+      continue;
+    }
+
+    if (o.op === 'Tj' || o.op === 'TJ' || o.op === "'" || o.op === '"') {
+      const shouldShift = targetOpStarts.has(o.start);
+      const isQuote = o.op === "'" || o.op === '"';
+
+      if (shouldShift && currentBtShift === 0) {
+        if (isQuote) {
+          patches.push({start: o.start, end: o.start, text: `0 ${fmtNum(-deltaYLocal)} Td\n`});
+          currentBtShift = deltaYLocal;
+        } else if (pendingPosOpIdx >= 0 && pendingPosOpKind === 'Tm') {
+          const posOp = ctsOps[pendingPosOpIdx];
+          const nums = posOp.operands.filter((t) => t.kind === 'num');
+          if (nums.length >= 6) {
+            const fTok = nums[nums.length - 1];
+            const oldF = parseFloat(fTok.raw);
+            if (Number.isFinite(oldF)) {
+              patches.push({start: fTok.start, end: fTok.end, text: fmtNum(oldF - deltaYLocal)});
+              currentBtShift = deltaYLocal;
+            }
+          }
+        } else if (pendingPosOpIdx >= 0 && pendingPosOpKind === 'Td') {
+          const posOp = ctsOps[pendingPosOpIdx];
+          const nums = posOp.operands.filter((t) => t.kind === 'num');
+          if (nums.length >= 2) {
+            const tyTok = nums[nums.length - 1];
+            const oldTy = parseFloat(tyTok.raw);
+            if (Number.isFinite(oldTy)) {
+              patches.push({start: tyTok.start, end: tyTok.end, text: fmtNum(oldTy - deltaYLocal)});
+              currentBtShift = deltaYLocal;
+            }
+          }
+        } else if (pendingPosOpIdx >= 0 && (pendingPosOpKind === 'TD' || pendingPosOpKind === 'T*')) {
+          const posOp = ctsOps[pendingPosOpIdx];
+          patches.push({start: posOp.start, end: posOp.start, text: `0 ${fmtNum(-deltaYLocal)} Td\n`});
+          currentBtShift = deltaYLocal;
+        } else {
+          patches.push({start: o.start, end: o.start, text: `0 ${fmtNum(-deltaYLocal)} Td\n`});
+          currentBtShift = deltaYLocal;
+        }
+      } else if (!shouldShift && currentBtShift !== 0) {
+        // Compensate back up for non-target lines inside the same BT block that didn't reset via Tm
+        const anchorIdx = isQuote ? -1 : pendingPosOpIdx;
+        const insertAt = anchorIdx >= 0 ? ctsOps[anchorIdx].start : o.start;
+        patches.push({start: insertAt, end: insertAt, text: `0 ${fmtNum(currentBtShift)} Td\n`});
+        currentBtShift = 0;
+      }
+
+      pendingPosOpIdx = -1;
+      pendingPosOpKind = null;
+    }
+  }
+
+  if (patches.length === 0) {
+    return {content, reflowedLines: 0, skippedComplex: true};
+  }
+
+  let out = content;
+  for (const p of [...patches].sort((a, b) => b.start - a.start)) {
+    out = out.slice(0, p.start) + p.text + out.slice(p.end);
+  }
+  return {content: out, reflowedLines, skippedComplex};
+}
+
+/**
+ * Applies PDF-11/v2 text edits (with recursive surgical content-stream removal, original font or
+ * family-matched Standard 14 / Unicode TTF placement, real bold/italic, single-column reflow,
+ * strict fallback confirmation policy, and encrypted PDF protection), whiteouts, vector shapes,
+ * stamps/images, and blank/lined note pages onto original PDF vector bytes.
  */
 export async function applyPdfTextAndOverlayEditsWithReport(
   pdfBytes: Uint8Array | ArrayBuffer,
   payload: PdfEditorApplyPayload
 ): Promise<PdfEditorApplyReport> {
   const doc = await PDFDocument.load(pdfBytes, {ignoreEncryption: true});
-  const encryptedBlocked = Boolean(doc.isEncrypted);
+  if (doc.isEncrypted) {
+    return {
+      bytes: new Uint8Array(0),
+      surgicalCount: 0,
+      fallbackOverlayCount: 0,
+      fallbackEditIds: [],
+      reflowedCount: 0,
+      encryptedBlocked: true,
+    };
+  }
 
-  // Lazy-load fontkit + bundled Unicode TTF only when text/stamp glyphs are actually written
-  const needsTextFont =
-    (payload.textEdits?.some((e) => !e.whiteoutOnly && e.newText.trim().length > 0) ?? false) ||
-    (payload.stamps?.some((s) => s.kind === 'text_stamp') ?? false);
+  // Lazy font caches (never load missing TTF files; only bundled public/fonts/DejaVuSans.ttf + Standard 14)
+  const stdFontCache = new Map<StandardFonts, PDFFont>();
+  const getStdFont = async (name: StandardFonts): Promise<PDFFont> => {
+    const cached = stdFontCache.get(name);
+    if (cached) return cached;
+    const f = await doc.embedFont(name);
+    stdFontCache.set(name, f);
+    return f;
+  };
 
-  let unicodeFont = await doc.embedFont(StandardFonts.Helvetica);
-  let boldFallbackFont = await doc.embedFont(StandardFonts.HelveticaBold);
-  let hasUnicodeFont = false;
-
-  if (needsTextFont) {
+  let unicodeFont: PDFFont | null = null;
+  let unicodeTried = false;
+  const getUnicodeFont = async (): Promise<PDFFont | null> => {
+    if (unicodeTried) return unicodeFont;
+    unicodeTried = true;
     try {
       const [{default: fontkit}, {loadBundledUnicodeTtf}] = await Promise.all([
         import('@pdf-lib/fontkit'),
@@ -525,22 +904,60 @@ export async function applyPdfTextAndOverlayEditsWithReport(
       if (ttfBytes && ttfBytes.length > 0) {
         doc.registerFontkit(fontkit);
         unicodeFont = await doc.embedFont(ttfBytes, {subset: true});
-        boldFallbackFont = unicodeFont;
-        hasUnicodeFont = true;
       }
     } catch {
-      // Fall back to StandardFonts + ASCII transliteration only if TTF unavailable
+      unicodeFont = null;
     }
-  }
+    return unicodeFont;
+  };
 
-  const safeEncodeText = async (raw: string): Promise<string> => {
-    if (hasUnicodeFont) return raw;
+  const toAsciiSafe = async (raw: string): Promise<string> => {
     try {
       const {toAsciiSafePdfText} = await import('./pdfProExtras');
       return toAsciiSafePdfText(raw);
     } catch {
       return raw.replace(/[^\x20-\x7E]/g, '?');
     }
+  };
+
+  /** Picks a family-matched embedded font (Standard 14 for WinAnsi, DejaVuSans.ttf for Unicode). */
+  const pickEmbeddedFont = async (
+    text: string,
+    family: 'sans' | 'serif' | 'mono',
+    bold: boolean,
+    italic: boolean
+  ): Promise<{
+    font: PDFFont;
+    text: string;
+    syntheticBoldTr: boolean;
+    syntheticItalicShear: boolean;
+  }> => {
+    if (isWinAnsiEncodable(text)) {
+      const stdName = pickStandardFontName(family, bold, italic);
+      return {
+        font: await getStdFont(stdName),
+        text,
+        syntheticBoldTr: false,
+        syntheticItalicShear: false,
+      };
+    }
+    const uni = await getUnicodeFont();
+    if (uni) {
+      return {
+        font: uni,
+        text,
+        syntheticBoldTr: bold,
+        syntheticItalicShear: italic,
+      };
+    }
+    // Last-resort fallback only if bundled TTF unavailable
+    const stdName = pickStandardFontName(family, bold, italic);
+    return {
+      font: await getStdFont(stdName),
+      text: await toAsciiSafe(text),
+      syntheticBoldTr: false,
+      syntheticItalicShear: false,
+    };
   };
 
   const getPageVisualMetrics = (page: ReturnType<PDFDocument['getPage']>) => {
@@ -559,7 +976,7 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     return {cb, rot, visW, visH};
   };
 
-  // P1: Attempt true content-stream surgical text removal BEFORE drawText appends to Contents
+  // Group normal text edits by page for surgical content-stream processing
   const surgicalByPage = new Map<number, PdfTextEditItem[]>();
   for (const edit of payload.textEdits || []) {
     if (edit.whiteoutOnly || edit.isNewBox) continue;
@@ -570,21 +987,33 @@ export async function applyPdfTextAndOverlayEditsWithReport(
   }
 
   const surgicallyEditedIds = new Set<string>();
-  let fallbackOverlayCount = 0;
+  const fallbackEditIds: string[] = [];
+  const reflowSkippedIds: string[] = [];
+  let reflowedCount = 0;
 
   for (const [pageNumber, pageEdits] of surgicalByPage) {
     const pageIdx = pageNumber - 1;
     if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
     const page = doc.getPage(pageIdx);
-    const {cb, rot} = getPageVisualMetrics(page);
-    const decoded = decodePageContent(doc, pageIdx);
-    if (decoded == null || decoded.length === 0) {
-      fallbackOverlayCount += pageEdits.length;
+    const {cb, rot, visW} = getPageVisualMetrics(page);
+    const scanned = scanPageTextOpsRecursive(doc, pageIdx);
+
+    if (!scanned.supported || scanned.streams.length === 0) {
+      for (const edit of pageEdits) fallbackEditIds.push(edit.id);
       continue;
     }
 
-    let content = decoded;
-    let removedOnPage = 0;
+    // Track mutable stream contents keyed by stream identity
+    const streamStateMap = new Map<string, {unit: PageStreamUnit; content: string; dirty: boolean}>();
+    for (const unit of scanned.streams) {
+      const key = unit.isFormXObject && unit.streamRef ? unit.streamRef.toString() : 'page';
+      if (!streamStateMap.has(key)) {
+        streamStateMap.set(key, {unit, content: unit.content, dirty: false});
+      }
+    }
+
+    // Also store newly attached fonts for Form XObjects to apply after stream replacement
+    const deferredFormFonts: Array<{unit: PageStreamUnit; fontRef: PDFFont['ref']; key: string}> = [];
 
     for (const edit of pageEdits) {
       const a = visualToPdfPoint(edit.rect.x, edit.rect.y, cb, rot);
@@ -595,28 +1024,292 @@ export async function applyPdfTextAndOverlayEditsWithReport(
         x1: Math.max(a.x, b.x),
         y1: Math.max(a.y, b.y),
       };
-      const res = removeTextOpsInRect(content, box);
-      if (res.removed > 0) {
-        content = res.content;
-        removedOnPage += res.removed;
-        surgicallyEditedIds.add(edit.id);
+
+      // Find & strip matching text ops across all streams (page + Form XObjects)
+      let primaryStreamEntry: {unit: PageStreamUnit; content: string; dirty: boolean} | null = null;
+      const allRemoved: ContentTextOp[] = [];
+
+      for (const unit of scanned.streams) {
+        const key = unit.isFormXObject && unit.streamRef ? unit.streamRef.toString() : 'page';
+        const stateEntry = streamStateMap.get(key)!;
+        const res = removeTextOpsInRectDetailed(stateEntry.content, box, {
+          initialCtm: unit.ctm,
+          owner: unit.owner,
+          streamRef: unit.streamRef ?? undefined,
+          twoByteFonts: unit.twoByteFonts,
+        });
+        if (res.removed.length > 0) {
+          stateEntry.content = res.content;
+          stateEntry.dirty = true;
+          if (!primaryStreamEntry) primaryStreamEntry = stateEntry;
+          allRemoved.push(...res.removed);
+        }
+      }
+
+      if (allRemoved.length === 0 || !primaryStreamEntry) {
+        fallbackEditIds.push(edit.id);
+        continue;
+      }
+
+      surgicallyEditedIds.add(edit.id);
+
+      const newText = edit.newText.trim();
+      if (newText.length === 0) {
+        // Surgical deletion (blank replacement) -> nothing to draw!
+        continue;
+      }
+
+      // Pick leftmost/first op along baseline direction as exact style & position anchor
+      const dirRef = allRemoved[0];
+      const dirLen = Math.hypot(dirRef.tm[0], dirRef.tm[1]) || 1;
+      const ux = dirRef.tm[0] / dirLen;
+      const uy = dirRef.tm[1] / dirLen;
+      const sortedRemoved = [...allRemoved].sort(
+        (o1, o2) => (o1.x * ux + o1.y * uy) - (o2.x * ux + o2.y * uy)
+      );
+      const anchor = sortedRemoved[0];
+
+      // Inspect original font resource for Priority 1 encoding + family/bold/italic inheritance
+      const origFontInfo: PdfFontResourceInfo | null = anchor.fontKey
+        ? inspectPdfFontResource(doc, primaryStreamEntry.unit.resources, anchor.fontKey)
+        : null;
+
+      const family: 'sans' | 'serif' | 'mono' =
+        origFontInfo?.family ?? edit.fontFamily ?? 'sans';
+      const bold = edit.userModifiedStyle
+        ? Boolean(edit.bold)
+        : (edit.bold ?? origFontInfo?.bold ?? false);
+      const italic = edit.userModifiedStyle
+        ? Boolean(edit.italic)
+        : (edit.italic ?? origFontInfo?.italic ?? false);
+
+      // B3: Exact font size (preserve original unless user explicitly changed it)
+      const effectiveFontSize = edit.userModifiedFontSize
+        ? Math.max(6, Math.min(96, edit.fontSize || anchor.fontSize))
+        : Math.max(6, Math.min(96, anchor.fontSize));
+
+      // B3: Exact fill color (preserve original unless user explicitly changed it)
+      const effectiveFillColor: [number, number, number] = edit.userModifiedColor
+        ? hexToRgbTuple(edit.textColor, anchor.fillColor)
+        : anchor.fillColor;
+
+      // B3: Compute stream-local unit-orientation base matrix from anchor.tm
+      const invStreamCtm = invertMatrix(primaryStreamEntry.unit.ctm) ?? IDENTITY_MATRIX;
+      const streamTm = mulMatrix(invStreamCtm, anchor.tm);
+      const sx = Math.hypot(streamTm[0], streamTm[1]) || 1;
+      const sy = Math.hypot(streamTm[2], streamTm[3]) || sx;
+      const baseTm: Matrix = [
+        streamTm[0] / sx,
+        streamTm[1] / sx,
+        streamTm[2] / sy,
+        streamTm[3] / sy,
+        streamTm[4],
+        streamTm[5],
+      ];
+      const streamCtmScaleY = Math.hypot(primaryStreamEntry.unit.ctm[2], primaryStreamEntry.unit.ctm[3]) || 1;
+      const drawFontSize = effectiveFontSize / streamCtmScaleY;
+
+      // Determine line height for wrapping & reflow
+      const lineHPage =
+        anchor.tl > effectiveFontSize * 0.9 && anchor.tl < effectiveFontSize * 2.5
+          ? anchor.tl * streamCtmScaleY
+          : effectiveFontSize * 1.22;
+      const lineStepStream = lineHPage / streamCtmScaleY;
+
+      // Determine available wrapping width along the text box
+      const boxW = Math.max(16, edit.rect.w * visW);
+
+      // Priority 1: Attempt original PDF font resource if style matches & all glyphs encode
+      const styleMatchesOrig =
+        origFontInfo != null &&
+        !origFontInfo.isType3 &&
+        Boolean(bold) === Boolean(origFontInfo.bold) &&
+        Boolean(italic) === Boolean(origFontInfo.italic);
+
+      let emittedBlock: string | null = null;
+      let wrappedLineCount = 1;
+
+      if (styleMatchesOrig && origFontInfo) {
+        const tzFactor = (anchor.tz || 100) / 100;
+        // Measure width with family-matched font proxy so line wrapping is accurate
+        const measureProxy = await getStdFont(pickStandardFontName(family, bold, italic));
+        const wrapped = wrapTextToWidth(newText, boxW, (s) => {
+          try {
+            if (isWinAnsiEncodable(s)) {
+              return measureProxy.widthOfTextAtSize(s, effectiveFontSize) * tzFactor;
+            }
+          } catch {
+            // fall through to heuristic
+          }
+          return s.length * effectiveFontSize * 0.54 * tzFactor;
+        });
+
+        const encodedLines: string[] = [];
+        let allEncoded = true;
+        for (const line of wrapped) {
+          if (!line) {
+            encodedLines.push('');
+            continue;
+          }
+          const enc = encodeTextWithPdfFont(
+            doc,
+            primaryStreamEntry.unit.resources,
+            anchor.fontKey,
+            line
+          );
+          if (enc === null) {
+            allEncoded = false;
+            break;
+          }
+          encodedLines.push(enc);
+        }
+
+        if (allEncoded) {
+          wrappedLineCount = wrapped.length;
+          emittedBlock = buildSurgicalTextBlock({
+            fontKey: anchor.fontKey.replace(/^\//, ''),
+            encodedLines,
+            baseTm,
+            drawFontSize,
+            lineStepStream,
+            tz: anchor.tz || 100,
+            fillColor: effectiveFillColor,
+            syntheticBoldTr: false,
+            syntheticItalicShear: false,
+          });
+        }
+      }
+
+      // Priority 2 / 3: Family-matched Standard 14 (WinAnsi) or bundled Unicode TTF (DejaVuSans.ttf)
+      if (!emittedBlock) {
+        const picked = await pickEmbeddedFont(newText, family, bold, italic);
+        const tzFactor = (anchor.tz || 100) / 100;
+        const wrapped = wrapTextToWidth(picked.text, boxW, (s) => {
+          try {
+            return picked.font.widthOfTextAtSize(s, effectiveFontSize) * tzFactor;
+          } catch {
+            return s.length * effectiveFontSize * 0.54 * tzFactor;
+          }
+        });
+        wrappedLineCount = wrapped.length;
+
+        const encodedLines = wrapped.map((line) =>
+          line ? picked.font.encodeText(line).toString() : ''
+        );
+
+        let attachedKey: string;
+        if (primaryStreamEntry.unit.isFormXObject && primaryStreamEntry.unit.streamRef) {
+          attachedKey =
+            attachFontToFormXObject(doc, primaryStreamEntry.unit, picked.font.ref, 'MorphF') ??
+            page.node.newFontDictionary('MorphF', picked.font.ref).toString().replace(/^\//, '');
+          deferredFormFonts.push({
+            unit: primaryStreamEntry.unit,
+            fontRef: picked.font.ref,
+            key: attachedKey,
+          });
+        } else {
+          attachedKey = page.node
+            .newFontDictionary('MorphF', picked.font.ref)
+            .toString()
+            .replace(/^\//, '');
+        }
+
+        emittedBlock = buildSurgicalTextBlock({
+          fontKey: attachedKey,
+          encodedLines,
+          baseTm,
+          drawFontSize,
+          lineStepStream,
+          tz: anchor.tz || 100,
+          fillColor: effectiveFillColor,
+          syntheticBoldTr: picked.syntheticBoldTr,
+          syntheticItalicShear: picked.syntheticItalicShear,
+        });
+      }
+
+      // B4: Reflow downstream lines in the same column BEFORE appending our new text block
+      if (wrappedLineCount > 1 && Math.abs(ux) > 0.85) {
+        const deltaLines = wrappedLineCount - 1;
+        const deltaYPage = deltaLines * lineHPage;
+        const colMinX = Math.min(anchor.x, box.x0);
+        const colMaxX = Math.max(
+          ...sortedRemoved.map((o) => o.x + o.approxWidth),
+          box.x1
+        );
+        const reflow = reflowDownstreamTextInStream(
+          primaryStreamEntry.content,
+          primaryStreamEntry.unit,
+          anchor.y,
+          colMinX,
+          colMaxX,
+          lineHPage,
+          deltaYPage,
+          effectiveFontSize
+        );
+        primaryStreamEntry.content = reflow.content;
+        reflowedCount += reflow.reflowedLines;
+        if (reflow.skippedComplex) {
+          reflowSkippedIds.push(edit.id);
+        }
+      }
+
+      // Append emitted surgical text block into the exact owner stream (page or Form XObject)
+      primaryStreamEntry.content += emittedBlock;
+      primaryStreamEntry.dirty = true;
+    }
+
+    // Write back modified streams (Form XObjects & page /Contents)
+    for (const entry of streamStateMap.values()) {
+      if (!entry.dirty) continue;
+      if (entry.unit.isFormXObject && entry.unit.streamRef) {
+        replaceStreamContent(doc, entry.unit.streamRef, entry.content);
       } else {
-        fallbackOverlayCount += 1;
+        replacePageContent(doc, pageIdx, entry.content);
       }
     }
 
-    if (removedOnPage > 0) {
-      replacePageContent(doc, pageIdx, content);
+    // Re-ensure Form XObject font attachments survive stream replacement
+    for (const df of deferredFormFonts) {
+      if (df.unit.streamRef) {
+        const obj = doc.context.lookup(df.unit.streamRef);
+        if (obj instanceof PDFStream) {
+          let resDict = obj.dict.lookupMaybe(PDFName.of('Resources'), PDFDict);
+          if (!resDict) {
+            resDict = doc.context.obj({});
+            obj.dict.set(PDFName.of('Resources'), resDict);
+          }
+          let fontDict = resDict.lookupMaybe(PDFName.of('Font'), PDFDict);
+          if (!fontDict) {
+            fontDict = doc.context.obj({});
+            resDict.set(PDFName.of('Font'), fontDict);
+          }
+          if (!fontDict.has(PDFName.of(df.key))) {
+            fontDict.set(PDFName.of(df.key), df.fontRef);
+          }
+        }
+      }
     }
   }
 
-  // 1. Apply PDF-11 text edits & whiteouts on original pages
+  // 1. Apply non-surgical text edits (whiteouts, new text boxes, and explicitly confirmed fallbacks)
   for (const edit of payload.textEdits || []) {
     const pageIdx = edit.pageNumber - 1;
     if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
+    if (surgicallyEditedIds.has(edit.id)) continue;
     if (!edit.whiteoutOnly && !edit.isNewBox && (edit.newText || '').trim() === (edit.originalText || '').trim()) {
       continue;
     }
+
+    const isNormalFallback = !edit.whiteoutOnly && !edit.isNewBox;
+    if (isNormalFallback) {
+      if (payload.skipFallbackEdits) continue;
+      const allowFallback = Boolean(payload.allowFallbackOverlay || edit.allowFallbackFill);
+      if (!allowFallback) {
+        // Strict B5 policy: never draw opaque cover rectangle without explicit confirmation
+        continue;
+      }
+    }
+
     const page = doc.getPage(pageIdx);
     const {cb, rot, visW: pw, visH: ph} = getPageVisualMetrics(page);
 
@@ -626,23 +1319,36 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     const boxH = Math.max(10, edit.rect.h * ph);
 
     const hasTextToDraw = !edit.whiteoutOnly && edit.newText.trim().length > 0;
-    const font = edit.bold && !hasUnicodeFont ? boldFallbackFont : unicodeFont;
     const fontSize = Math.max(6, Math.min(96, edit.fontSize || 12));
     const lineStep = fontSize * 1.22;
-    const encoded = hasTextToDraw ? await safeEncodeText(edit.newText) : '';
-    const maxLineW = boxW;
-    const lines = hasTextToDraw
-      ? wrapTextToWidth(encoded, maxLineW, (s) => font.widthOfTextAtSize(s, fontSize))
-      : [];
+
+    const picked = hasTextToDraw
+      ? await pickEmbeddedFont(
+          edit.newText,
+          edit.fontFamily ?? 'sans',
+          Boolean(edit.bold),
+          Boolean(edit.italic)
+        )
+      : null;
+
+    const lines =
+      hasTextToDraw && picked
+        ? wrapTextToWidth(picked.text, boxW, (s) => picked.font.widthOfTextAtSize(s, fontSize))
+        : [];
+
     const bgHeight = Math.max(boxH + 3, lines.length > 0 ? lines.length * lineStep + 4 : boxH + 3);
     const bgLeft = Math.max(0, boxX - 1.5);
     const bgWidth = Math.min(pw - bgLeft, boxW + 3);
     const bgTop = Math.max(0, boxYTop - 1.5);
     const bgClampedH = Math.min(ph - bgTop, bgHeight);
 
-    // Only draw cover rectangle when surgical removal did NOT succeed (fallback / whiteout / filled new box)
-    const isSurgical = surgicallyEditedIds.has(edit.id);
-    if (!isSurgical && (!edit.isNewBox || edit.whiteoutOnly || edit.bgColor !== 'transparent')) {
+    // Draw opaque cover rectangle ONLY for whiteoutOnly, explicit fallback confirmation, or filled newBox
+    const shouldDrawBg =
+      Boolean(edit.whiteoutOnly) ||
+      (isNormalFallback && Boolean(payload.allowFallbackOverlay || edit.allowFallbackFill)) ||
+      (Boolean(edit.isNewBox) && Boolean(edit.bgColor && edit.bgColor !== 'transparent' && edit.allowFallbackFill));
+
+    if (shouldDrawBg) {
       const [br, bg, bb] = hexToRgbTuple(edit.bgColor, [1, 1, 1]);
       const bl = visualToPdfPoint(bgLeft / pw, (bgTop + bgClampedH) / ph, cb, rot);
       page.drawRectangle({
@@ -656,41 +1362,56 @@ export async function applyPdfTextAndOverlayEditsWithReport(
       });
     }
 
-    if (hasTextToDraw) {
+    if (hasTextToDraw && picked) {
       const [tr, tg, tb] = hexToRgbTuple(edit.textColor, [0.07, 0.09, 0.15]);
-      let cursorTop = boxYTop + fontSize * 0.92;
-
-      for (const line of lines) {
-        if (cursorTop > ph - 4) break;
-        if (line.length > 0) {
-          const pt = visualToPdfPoint((boxX + 1) / pw, cursorTop / ph, cb, rot);
-          page.drawText(line, {
-            x: pt.x,
-            y: pt.y,
-            size: fontSize,
-            font,
-            rotate: degrees(rot),
-            color: rgb(tr, tg, tb),
-          });
-          // Faux bold stroke pass when using single bundled Unicode TTF weight
-          if (edit.bold && hasUnicodeFont) {
-            const ptBold = visualToPdfPoint((boxX + 1.35) / pw, cursorTop / ph, cb, rot);
+      // Use raw stream emission for single-weight TTF bold (`2 Tr`) / italic (`Tm` shear) so zero double-draw occurs
+      if (picked.syntheticBoldTr || picked.syntheticItalicShear) {
+        const fontKey = page.node
+          .newFontDictionary('MorphF', picked.font.ref)
+          .toString()
+          .replace(/^\//, '');
+        const rad = (rot * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const pt0 = visualToPdfPoint(boxX / pw, (boxYTop + fontSize * 0.88) / ph, cb, rot);
+        const baseTm: Matrix = [cos, sin, -sin, cos, pt0.x, pt0.y];
+        const encodedLines = lines.map((l) => (l ? picked.font.encodeText(l).toString() : ''));
+        const block = buildSurgicalTextBlock({
+          fontKey,
+          encodedLines,
+          baseTm,
+          drawFontSize: fontSize,
+          lineStepStream: lineStep,
+          tz: 100,
+          fillColor: [tr, tg, tb],
+          syntheticBoldTr: picked.syntheticBoldTr,
+          syntheticItalicShear: picked.syntheticItalicShear,
+        });
+        const extraStream = doc.context.flateStream(new TextEncoder().encode(block));
+        const extraRef = doc.context.register(extraStream);
+        page.node.addContentStream(extraRef);
+      } else {
+        let cursorTop = boxYTop + fontSize * 0.88;
+        for (const line of lines) {
+          if (cursorTop > ph - 4) break;
+          if (line.length > 0) {
+            const pt = visualToPdfPoint(boxX / pw, cursorTop / ph, cb, rot);
             page.drawText(line, {
-              x: ptBold.x,
-              y: ptBold.y,
+              x: pt.x,
+              y: pt.y,
               size: fontSize,
-              font,
+              font: picked.font,
               rotate: degrees(rot),
               color: rgb(tr, tg, tb),
             });
           }
+          cursorTop += lineStep;
         }
-        cursorTop += lineStep;
       }
     }
   }
 
-  // 2. Apply vector shapes (rect, circle, line, arrow)
+  // 2. Apply vector shapes (rect, circle, line, arrow) — untouched behavior (B7)
   for (const shape of payload.shapes || []) {
     const pageIdx = shape.pageNumber - 1;
     if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
@@ -759,7 +1480,7 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     }
   }
 
-  // 3. Apply stamps (ready stamps + date + image/logo overlays)
+  // 3. Apply stamps (ready stamps + date + image/logo overlays) — untouched behavior (B7)
   for (const stamp of payload.stamps || []) {
     const pageIdx = stamp.pageNumber - 1;
     if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
@@ -787,13 +1508,14 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     } else if (stamp.kind === 'text_stamp') {
       const [cr, cg, cbCol] = hexToRgbTuple(stamp.color || '#DC2626', [0.86, 0.15, 0.15]);
       const rawText = formatStampDisplayText(stamp.label, stamp.includeDate);
-      const text = await safeEncodeText(rawText);
+      const pickedStamp = await pickEmbeddedFont(rawText, 'sans', true, false);
+      const text = pickedStamp.text;
       let fontSize = Math.max(9, Math.min(24, sh * 0.44));
-      let tw = unicodeFont.widthOfTextAtSize(text, fontSize);
+      let tw = pickedStamp.font.widthOfTextAtSize(text, fontSize);
       const maxInnerW = Math.max(12, sw - 12);
       if (tw > maxInnerW && tw > 0) {
         fontSize = Math.max(6, fontSize * (maxInnerW / tw));
-        tw = unicodeFont.widthOfTextAtSize(text, fontSize);
+        tw = pickedStamp.font.widthOfTextAtSize(text, fontSize);
       }
       page.drawRectangle({
         x: bl.x,
@@ -812,7 +1534,7 @@ export async function applyPdfTextAndOverlayEditsWithReport(
         x: textPt.x,
         y: textPt.y,
         size: fontSize,
-        font: unicodeFont,
+        font: pickedStamp.font,
         rotate: degrees(rot),
         color: rgb(cr, cg, cbCol),
         opacity: stamp.opacity ?? 0.9,
@@ -820,7 +1542,7 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     }
   }
 
-  // 4. Insert blank or lined note pages (sorted descending so indices don't shift earlier inserts)
+  // 4. Insert blank or lined note pages (sorted descending so indices don't shift earlier inserts) — untouched (B7)
   const inserts = [...(payload.blankPages || [])].sort((a, b) => b.afterPageNumber - a.afterPageNumber);
   for (const ins of inserts) {
     const refPage = doc.getPageCount() > 0 ? doc.getPage(Math.max(0, Math.min(doc.getPageCount() - 1, ins.afterPageNumber - 1))) : null;
@@ -846,8 +1568,11 @@ export async function applyPdfTextAndOverlayEditsWithReport(
   return {
     bytes: new Uint8Array(saved),
     surgicalCount: surgicallyEditedIds.size,
-    fallbackOverlayCount,
-    encryptedBlocked,
+    fallbackOverlayCount: fallbackEditIds.length,
+    fallbackEditIds,
+    reflowedCount,
+    ...(reflowSkippedIds.length > 0 ? {reflowSkippedIds} : {}),
+    encryptedBlocked: false,
   };
 }
 
@@ -856,5 +1581,68 @@ export async function applyPdfTextAndOverlayEdits(
   payload: PdfEditorApplyPayload
 ): Promise<Uint8Array> {
   const report = await applyPdfTextAndOverlayEditsWithReport(pdfBytes, payload);
+  if (report.encryptedBlocked) {
+    throw new PdfEncryptedError();
+  }
   return report.bytes;
 }
+
+/* ---------------- C5: Pure Snapshot-Based Undo Helpers ---------------- */
+
+export type PdfTextUndoEntry =
+  | {kind: 'text'; id: string; prev: PdfTextEditItem | null}
+  | {kind: 'shape' | 'stamp' | 'blank' | 'annot' | 'form'; id: string};
+
+/**
+ * Commits a text edit while pushing a snapshot of the previous edit state (`prev: PdfTextEditItem | null`)
+ * onto the undo stack so repeated edits to the same line undo step-by-step instead of deleting the edit.
+ */
+export function commitTextEditWithHistory(
+  edits: PdfTextEditItem[],
+  undoStack: PdfTextUndoEntry[],
+  nextEdit: PdfTextEditItem
+): {edits: PdfTextEditItem[]; undoStack: PdfTextUndoEntry[]} {
+  const existing = edits.find((e) => e.id === nextEdit.id) ?? null;
+  const prevSnapshot: PdfTextEditItem | null = existing
+    ? {...existing, rect: {...existing.rect}}
+    : null;
+  const nextEdits = existing
+    ? edits.map((e) => (e.id === nextEdit.id ? nextEdit : e))
+    : [...edits, nextEdit];
+  const nextUndo: PdfTextUndoEntry[] = [
+    ...undoStack,
+    {kind: 'text' as const, id: nextEdit.id, prev: prevSnapshot},
+  ].slice(-100);
+  return {edits: nextEdits, undoStack: nextUndo};
+}
+
+/**
+ * Pops the top entry from the undo stack; if it is a `'text'` entry, restores its `prev` snapshot
+ * (or removes the edit when `prev === null`).
+ */
+export function undoLastTextEditSnapshot(
+  edits: PdfTextEditItem[],
+  undoStack: PdfTextUndoEntry[]
+): {edits: PdfTextEditItem[]; undoStack: PdfTextUndoEntry[]; popped: PdfTextUndoEntry | null} {
+  if (undoStack.length === 0) {
+    return {edits, undoStack, popped: null};
+  }
+  const popped = undoStack[undoStack.length - 1];
+  const nextUndo = undoStack.slice(0, -1);
+  if (popped.kind !== 'text') {
+    return {edits, undoStack: nextUndo, popped};
+  }
+  if (popped.prev) {
+    const exists = edits.some((e) => e.id === popped.id);
+    const nextEdits = exists
+      ? edits.map((e) => (e.id === popped.id ? popped.prev! : e))
+      : [...edits, popped.prev];
+    return {edits: nextEdits, undoStack: nextUndo, popped};
+  }
+  return {
+    edits: edits.filter((e) => e.id !== popped.id),
+    undoStack: nextUndo,
+    popped,
+  };
+}
+
