@@ -1972,11 +1972,35 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
                       );
                       for (const out of ffRes) {
                         const outExt = out.name.split('.').pop() || fmt;
+                        const capSuffix =
+                          f.kind === 'video' && (fmt === 'gif' || fmt === 'webp')
+                            ? fmt === 'gif'
+                              ? '-5s'
+                              : '-8s'
+                            : '';
                         outputs.push({
-                          name: applyFilenameTemplate(f.baseName, 'convert', outExt, prefs?.defaultFilenameTemplate),
+                          name: applyFilenameTemplate(
+                            `${f.baseName}${capSuffix}`,
+                            'convert',
+                            outExt,
+                            prefs?.defaultFilenameTemplate
+                          ),
                           blob: out.blob,
                           mime: out.blob.type || mimeForExt(outExt),
                         });
+                      }
+                      if (f.kind === 'video' && fmt === 'gif') {
+                        notices.push(
+                          lang === 'tr'
+                            ? `${f.name}: GIF çıktısı ilk 5 sn ile sınırlandı (sessiz).`
+                            : `${f.name}: GIF output capped at first 5 s (muted).`
+                        );
+                      } else if (f.kind === 'video' && fmt === 'webp') {
+                        notices.push(
+                          lang === 'tr'
+                            ? `${f.name}: Animasyonlu WebP ilk 8 sn ile sınırlandı (sessiz).`
+                            : `${f.name}: Animated WebP capped at first 8 s (muted).`
+                        );
                       }
                     }
                   } catch (err) {
@@ -3787,6 +3811,7 @@ const ConvertConfig: React.FC<{
     (firstKind === 'video' && ['mp4', 'mov', 'webm', 'mkv'].includes(fmtLower)) ||
     (isGifSource && ['mp4', 'webm'].includes(fmtLower));
   const isVideoToGif = firstKind === 'video' && fmtLower === 'gif';
+  const isVideoToWebp = firstKind === 'video' && fmtLower === 'webp';
   const isAudioTarget =
     firstKind === 'audio' ||
     (firstKind === 'video' && ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'].includes(fmtLower));
@@ -3928,8 +3953,16 @@ const ConvertConfig: React.FC<{
       {isVideoToGif && (
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
           {lang === 'tr'
-            ? 'İlk 5 sn · 10 FPS · maks. 400 px genişlik (dosya şişmesini önlemek için sınırlanır).'
-            : 'First 5 s · 10 FPS · max 400 px width (capped to avoid oversized GIFs).'}
+            ? 'İlk 5 sn · 10 FPS · maks. 400 px genişlik · sessiz (dosya adına -5s eklenir).'
+            : 'First 5 s · 10 FPS · max 400 px width · muted (adds -5s to filename).'}
+        </div>
+      )}
+
+      {isVideoToWebp && (
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+          {lang === 'tr'
+            ? 'İlk 8 sn · 12 FPS · maks. 480 px genişlik · Animasyonlu WebP, sessiz (dosya adına -8s eklenir).'
+            : 'First 8 s · 12 FPS · max 480 px width · Animated WebP, muted (adds -8s to filename).'}
         </div>
       )}
 
@@ -9037,8 +9070,8 @@ const ServerToolConfig: React.FC<{
             return (
               <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
                 {lang === 'tr'
-                  ? 'İlk 8 sn · 12 FPS · maks. 480 px genişlik · Animasyonlu WebP (sessiz, döngülü).'
-                  : 'First 8 s · 12 FPS · max 480 px width · Animated WebP (muted, looping).'}
+                  ? 'İlk 8 sn · 12 FPS · maks. 480 px genişlik · Animasyonlu WebP, sessiz (dosya adına -8s eklenir).'
+                  : 'First 8 s · 12 FPS · max 480 px width · Animated WebP, muted (adds -8s to filename).'}
               </div>
             );
           }
@@ -9046,8 +9079,8 @@ const ServerToolConfig: React.FC<{
             return (
               <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
                 {lang === 'tr'
-                  ? 'İlk 5 sn · 10 FPS · maks. 400 px genişlik (dosya şişmesini önlemek için sınırlanır).'
-                  : 'First 5 s · 10 FPS · max 400 px width (capped to avoid oversized GIFs).'}
+                  ? 'İlk 5 sn · 10 FPS · maks. 400 px genişlik · sessiz (dosya adına -5s eklenir).'
+                  : 'First 5 s · 10 FPS · max 400 px width · muted (adds -5s to filename).'}
               </div>
             );
           }
@@ -9096,8 +9129,8 @@ const ServerToolConfig: React.FC<{
       {tool.id === 'video_boomerang' && (
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
           {lang === 'tr'
-            ? 'İlk 8 sn ile sınırlıdır · sessiz (ileri + geri döngü MP4).'
-            : 'Capped at first 8 s · muted (forward + reverse loop MP4).'}
+            ? 'Varsayılan ilk 8 sn (maks. 20 sn sınır) · sessiz ileri + geri döngü MP4 (süre ve sessiz bilgisi dosya adına eklenir).'
+            : 'Defaults to first 8 s (capped at 20 s max) · muted forward + reverse loop MP4 (duration & muted status added to filename).'}
         </div>
       )}
       {tool.fields.includes('time') &&

@@ -95,6 +95,9 @@ interface LivePlaybackNodes {
   fxOut: GainNode;
   fxConnectedOut: AudioNode;
   compressor: DynamicsCompressorNode;
+  lufsGain: GainNode;
+  duckAnalyser: AnalyserNode;
+  duckGain: GainNode;
   wetGain: GainNode;
   analyser: AnalyserNode;
   startedAtCtx: number;
@@ -191,10 +194,33 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
   const [targetLufs, setTargetLufs] = useState<number | null>(null);
   const [ditherEnabled, setDitherEnabled] = useState(true);
   const [autoDucking, setAutoDucking] = useState(false);
+  const autoDuckingRef = useRef(false);
+  autoDuckingRef.current = autoDucking;
   const [gain, setGain] = useState(1);
   const [pitchSemitones, setPitchSemitones] = useState(0);
   const [tempoRate, setTempoRate] = useState(1);
   const measuredLufs = useMemo(() => (buffer ? estimateIntegratedLufs(buffer) : null), [buffer]);
+  const measuredPeak = useMemo(() => {
+    if (!buffer || buffer.numberOfChannels === 0) return 0;
+    let peak = 0;
+    for (let c = 0; c < buffer.numberOfChannels; c++) {
+      const ch = buffer.getChannelData(c);
+      const step = Math.max(1, Math.floor(ch.length / 24000));
+      for (let i = 0; i < ch.length; i += step) {
+        const a = Math.abs(ch[i]);
+        if (a > peak) peak = a;
+      }
+    }
+    return peak;
+  }, [buffer]);
+  const computeLiveLufsGain = useCallback((): number => {
+    if (!expAudioLiveDspPreview || !normalizeEnabled) return 1;
+    if (typeof targetLufs !== 'number' || !Number.isFinite(targetLufs)) return 1;
+    if (measuredLufs === null || measuredLufs <= -55 || measuredPeak <= 0.001) return 1;
+    const deltaDb = Math.max(-18, Math.min(18, targetLufs - measuredLufs));
+    const lufsLinear = Math.pow(10, deltaDb / 20);
+    return Math.max(0.05, Math.min(lufsLinear, 0.891 / measuredPeak));
+  }, [expAudioLiveDspPreview, normalizeEnabled, targetLufs, measuredLufs, measuredPeak]);
   // [N-07] Clipping health report & 24-band Hann-windowed spectrum preview
   const audioHealth = useMemo(() => {
     if (!buffer || buffer.numberOfChannels === 0) return null;
@@ -1053,12 +1079,24 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
       wetGain.gain.value = gain;
     }
 
+    const lufsGain = ctx.createGain();
+    lufsGain.gain.value = computeLiveLufsGain();
+
+    const duckAnalyser = ctx.createAnalyser();
+    duckAnalyser.fftSize = 256;
+    duckAnalyser.smoothingTimeConstant = 0.55;
+    const duckGain = ctx.createGain();
+    duckGain.gain.value = 1;
+
     const postMix = ctx.createGain();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 128;
     analyser.smoothingTimeConstant = 0.76;
 
-    compressor.connect(wetGain);
+    compressor.connect(lufsGain);
+    lufsGain.connect(duckAnalyser);
+    duckAnalyser.connect(duckGain);
+    duckGain.connect(wetGain);
     wetGain.connect(wetBypassGain);
     wetBypassGain.connect(postMix);
 
@@ -1084,6 +1122,9 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
       fxOut,
       fxConnectedOut,
       compressor,
+      lufsGain,
+      duckAnalyser,
+      duckGain,
       wetGain,
       analyser,
       startedAtCtx: startedAt,
@@ -1096,6 +1137,7 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
     const freqData = new Uint8Array(analyser.frequencyBinCount);
     const timeData = new Uint8Array(analyser.fftSize);
     const dnTimeData = new Float32Array(denoiseAnalyser.fftSize);
+    const duckTimeData = new Float32Array(duckAnalyser.fftSize);
 
     // [Roadmap Stage 1 #10] Cache VU style tokens from vu element once per playback session (respects .morph-studio-dark in Light Mode)
     const readVuPalette = (vuEl: HTMLCanvasElement) => {
@@ -1163,6 +1205,27 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
         curNodes.denoiseGateGain.gain.setTargetAtTime(targetG, ctx.currentTime, tc);
       } else {
         curNodes.denoiseGateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.02);
+      }
+
+      // Live Auto-Ducking envelope follower aligned with offline processAudioStudio (threshold=0.22, duckDepth=0.52)
+      if (expAudioLiveDspPreviewRef.current && autoDuckingRef.current) {
+        curNodes.duckAnalyser.getFloatTimeDomainData(duckTimeData);
+        let dSumSq = 0;
+        for (let i = 0; i < duckTimeData.length; i++) {
+          dSumSq += duckTimeData[i] * duckTimeData[i];
+        }
+        const duckRms = Math.sqrt(dSumSq / Math.max(1, duckTimeData.length));
+        const duckThreshold = 0.22;
+        const duckDepth = 0.52;
+        let targetDuckG = 1;
+        if (duckRms > duckThreshold) {
+          const excess = Math.min(1, (duckRms - duckThreshold) / (1 - duckThreshold));
+          targetDuckG = 1 - excess * (1 - duckDepth);
+        }
+        const duckTc = targetDuckG < curNodes.duckGain.gain.value ? 0.03 : 0.25;
+        curNodes.duckGain.gain.setTargetAtTime(targetDuckG, ctx.currentTime, duckTc);
+      } else {
+        curNodes.duckGain.gain.setTargetAtTime(1, ctx.currentTime, 0.03);
       }
 
       // Render live VU & frequency spectrum bar
@@ -1290,6 +1353,13 @@ export const AudioProStudio: React.FC<AudioProStudioProps> = ({
       nodes.compressor.ratio.setTargetAtTime(1, now, 0.025);
     }
   }, [compressorEnabled, normalizeEnabled, expAudioLiveDspPreview]);
+
+  // 4b) Live Target LUFS makeup gain updates
+  useEffect(() => {
+    const nodes = liveNodesRef.current;
+    if (!nodes || nodes.ctx.state === 'closed') return;
+    nodes.lufsGain.gain.setTargetAtTime(computeLiveLufsGain(), nodes.ctx.currentTime, 0.025);
+  }, [computeLiveLufsGain]);
 
   // 5) Live 1-Tap A/B Bypass crossfade (click-free 15ms transition)
   useEffect(() => {

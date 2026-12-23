@@ -178,6 +178,7 @@ import {
   splitVideoClipsAtTimestamps,
   timelineOffsetToSourceOffset,
   resolveOutputDimensions,
+  resolveMotionTrackTargetLayer,
   EXPORT_RESOLUTION_SHORT_EDGE,
   setVideoClipLayerMode,
   snapToFrame,
@@ -17562,39 +17563,59 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             videoHeight={targetDimensions.h}
             durationSec={totalTimelineDur}
             targetLayerLabel={(() => {
-              if (selectedLayerType === 'text' && selectedTextId) {
-                const tClip = project.textClips.find((t) => t.id === selectedTextId);
-                return tClip ? (lang === 'tr' ? `Metin: ${tClip.text.slice(0, 16)}` : `Text: ${tClip.text.slice(0, 16)}`) : null;
-              }
-              if (selectedLayerType === 'video') {
-                const pip = project.videoClips.find(
-                  (c) => c.id === selectedClipId && isClipPipOverlay(c)
-                );
-                if (pip) {
-                  const pipLabel = pip.label ? pip.label.slice(0, 16) : pip.id.slice(0, 12);
-                  return lang === 'tr' ? `PiP: ${pipLabel}` : `PiP: ${pipLabel}`;
-                }
-                return null;
-              }
-              if (selectedShapeId) {
-                const sClip = (project.shapeClips ?? []).find((s) => s.id === selectedShapeId);
-                return sClip ? (lang === 'tr' ? `Şekil: ${sClip.label}` : `Shape: ${sClip.label}`) : null;
-              }
-              return null;
+              const target = resolveMotionTrackTargetLayer({
+                selectedLayerType,
+                selectedTextId,
+                selectedClipId,
+                selectedShapeId,
+                textClips: project.textClips,
+                videoClips: project.videoClips.map((c) => ({
+                  id: c.id,
+                  label: c.label,
+                  isPip: isClipPipOverlay(c),
+                })),
+                shapeClips: project.shapeClips ?? [],
+                priority: loadPrefs().expMotionTrackPriority ?? 'pip_first',
+              });
+              if (!target) return null;
+              return lang === 'tr' ? target.labelTr : target.labelEn;
             })()}
             onToast={notifyStatus}
             onApplyMotionTrackToLayer={(trackKfs) => {
               if (!trackKfs || trackKfs.length === 0) return;
+              const target = resolveMotionTrackTargetLayer({
+                selectedLayerType,
+                selectedTextId,
+                selectedClipId,
+                selectedShapeId,
+                textClips: project.textClips,
+                videoClips: project.videoClips.map((c) => ({
+                  id: c.id,
+                  label: c.label,
+                  isPip: isClipPipOverlay(c),
+                })),
+                shapeClips: project.shapeClips ?? [],
+                priority: loadPrefs().expMotionTrackPriority ?? 'pip_first',
+              });
+              if (!target) {
+                notifyStatus(
+                  tr(
+                    'Lütfen önce bir PiP video/görsel, metin veya şekil katmanı seçin.',
+                    'Please select a PiP video/image, text, or shape layer first.'
+                  )
+                );
+                return;
+              }
               const normalizedPoints = trackKfs.map((pt) => ({
                 timeOffsetSec: Number(Math.max(0, pt.timeSec - trackKfs[0].timeSec).toFixed(3)),
                 x: Math.max(0, Math.min(1, pt.x + (typeof pt.w === 'number' ? pt.w / 2 : 0))),
                 y: Math.max(0, Math.min(1, pt.y + (typeof pt.h === 'number' ? pt.h / 2 : 0))),
               }));
-              if (selectedLayerType === 'text' && selectedTextId) {
+              if (target.kind === 'text') {
                 commitProject((prev) => ({
                   ...prev,
                   textClips: prev.textClips.map((t) =>
-                    t.id === selectedTextId
+                    t.id === target.id
                       ? {...t, motionKeyframes: normalizedPoints}
                       : t
                   ),
@@ -17607,11 +17628,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 );
                 return;
               }
-              if (selectedShapeId) {
+              if (target.kind === 'shape') {
                 commitProject((prev) => ({
                   ...prev,
                   shapeClips: (prev.shapeClips ?? []).map((s) =>
-                    s.id === selectedShapeId
+                    s.id === target.id
                       ? {...s, motionKeyframes: normalizedPoints}
                       : s
                   ),
@@ -17624,9 +17645,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 );
                 return;
               }
-              const targetPip = project.videoClips.find(
-                (c) => c.id === selectedClipId && isClipPipOverlay(c)
-              );
+              const targetPip = project.videoClips.find((c) => c.id === target.id && isClipPipOverlay(c));
               if (targetPip) {
                 const dur = clipTimelineDuration(targetPip);
                 const baseZoom = targetPip.keyframes?.[0]?.zoom ?? 1;
@@ -17650,14 +17669,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     `Applied motion tracking to selected PiP layer (${pipKfs.length} frames).`
                   )
                 );
-                return;
               }
-              notifyStatus(
-                tr(
-                  'Lütfen önce bir PiP video/görsel, metin veya şekil katmanı seçin.',
-                  'Please select a PiP video/image, text, or shape layer first.'
-                )
-              );
             }}
             onClose={() => setShowVideoExtras(false)}
           />

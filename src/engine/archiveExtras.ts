@@ -214,6 +214,44 @@ export async function extractRarArchive(
 }
 
 /**
+ * Lists file headers inside a `.rar` archive without decompressing file payloads.
+ */
+export async function listRarEntries(
+  bytes: Uint8Array
+): Promise<Array<{path: string; size: number; isDir: boolean; encrypted: boolean}>> {
+  const [unrarMod, wasmBinary] = await Promise.all([
+    import('node-unrar-js'),
+    loadWasmBinary(
+      () => import('node-unrar-js/esm/js/unrar.wasm?url'),
+      'node_modules/node-unrar-js/esm/js/unrar.wasm'
+    ),
+  ]);
+
+  const dataBuffer = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength
+  ) as ArrayBuffer;
+
+  const extractor = await unrarMod.createExtractorFromData({
+    wasmBinary,
+    data: dataBuffer,
+  });
+
+  const list = extractor.getFileList();
+  const out: Array<{path: string; size: number; isDir: boolean; encrypted: boolean}> = [];
+  for (const hdr of list.fileHeaders) {
+    out.push({
+      path: hdr.name,
+      size: hdr.unpSize || 0,
+      isDir: Boolean(hdr.flags.directory),
+      encrypted: Boolean(hdr.flags.encrypted),
+    });
+    if (out.length >= MAX_ARCHIVE_ENTRIES) break;
+  }
+  return out;
+}
+
+/**
  * Lazily initializes a fresh `7z-wasm` instance with in-memory Emscripten FS.
  */
 async function createSevenZipInstance() {

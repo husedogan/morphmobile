@@ -4145,7 +4145,7 @@ export function exportProjectToOtioJson(project: NleProjectState): string {
     name: project.projectName || 'Morph Project',
     global_start_time: rt(0),
     metadata: {
-      morphVersion: '1.4.9-beta.16',
+      morphVersion: '1.4.9-beta.17',
       aspectRatio: project.aspectRatio,
       fps: rate,
     },
@@ -4177,3 +4177,91 @@ export function exportProjectToOtioJson(project: NleProjectState): string {
 
   return JSON.stringify(otio, null, 2);
 }
+
+export type MotionTrackTargetPriority = 'pip_first' | 'shape_first';
+
+export interface MotionTrackTargetResolution {
+  kind: 'text' | 'pip' | 'shape';
+  id: string;
+  labelTr: string;
+  labelEn: string;
+}
+
+/**
+ * Single source of truth for resolving which timeline layer receives motion tracking.
+ * Used by both targetLayerLabel and onApplyMotionTrackToLayer so displayed target
+ * and applied target never diverge.
+ */
+export function resolveMotionTrackTargetLayer(params: {
+  selectedLayerType: string | null | undefined;
+  selectedTextId: string | null | undefined;
+  selectedClipId: string | null | undefined;
+  selectedShapeId: string | null | undefined;
+  textClips: Array<{id: string; text: string}>;
+  videoClips: Array<{id: string; label?: string; isPip: boolean}>;
+  shapeClips: Array<{id: string; label: string}>;
+  priority?: MotionTrackTargetPriority;
+}): MotionTrackTargetResolution | null {
+  const {
+    selectedLayerType,
+    selectedTextId,
+    selectedClipId,
+    selectedShapeId,
+    textClips,
+    videoClips,
+    shapeClips,
+    priority = 'pip_first',
+  } = params;
+
+  if (selectedLayerType === 'text' && selectedTextId) {
+    const tClip = textClips.find((t) => t.id === selectedTextId);
+    if (tClip) {
+      const snippet = (tClip.text || '').slice(0, 16);
+      return {
+        kind: 'text',
+        id: tClip.id,
+        labelTr: `Metin: ${snippet}`,
+        labelEn: `Text: ${snippet}`,
+      };
+    }
+  }
+
+  const resolvePip = (): MotionTrackTargetResolution | null => {
+    if (!selectedClipId) return null;
+    const pip = videoClips.find((c) => c.id === selectedClipId && c.isPip);
+    if (!pip) return null;
+    const pipLabel = pip.label ? pip.label.slice(0, 16) : pip.id.slice(0, 12);
+    return {
+      kind: 'pip',
+      id: pip.id,
+      labelTr: `PiP: ${pipLabel}`,
+      labelEn: `PiP: ${pipLabel}`,
+    };
+  };
+
+  const resolveShape = (): MotionTrackTargetResolution | null => {
+    if (!selectedShapeId) return null;
+    const sClip = shapeClips.find((s) => s.id === selectedShapeId);
+    if (!sClip) return null;
+    return {
+      kind: 'shape',
+      id: sClip.id,
+      labelTr: `Şekil: ${sClip.label}`,
+      labelEn: `Shape: ${sClip.label}`,
+    };
+  };
+
+  if (priority === 'shape_first') {
+    if (selectedLayerType === 'video') {
+      return resolveShape() ?? resolvePip();
+    }
+    return resolveShape() ?? resolvePip();
+  }
+
+  // Default ('pip_first'): respect active video PiP selection before shape, and still allow PiP fallback if no shape
+  if (selectedLayerType === 'video') {
+    return resolvePip() ?? resolveShape();
+  }
+  return resolveShape() ?? resolvePip();
+}
+

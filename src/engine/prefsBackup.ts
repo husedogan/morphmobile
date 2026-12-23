@@ -366,6 +366,9 @@ export function validateImportedPrefsPatch(
     ) {
       setField('expDlEmptyQualityStyle', obj.expDlEmptyQualityStyle);
     }
+    if (obj.expMotionTrackPriority === 'pip_first' || obj.expMotionTrackPriority === 'shape_first') {
+      setField('expMotionTrackPriority', obj.expMotionTrackPriority);
+    }
   }
 
   if (

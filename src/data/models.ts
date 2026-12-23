@@ -1119,6 +1119,8 @@ export interface Prefs {
   expDlChecksumVerifier?: boolean;
   /** Experimental (default 'change'): Quality row appearance in Link Downloader when no URL is entered yet ('change' | 'minimal' | 'default_badge' | 'hide_until_link') */
   expDlEmptyQualityStyle?: 'change' | 'minimal' | 'default_badge' | 'hide_until_link';
+  /** Experimental (default 'pip_first'): Consistent target-layer priority order for Video Editor motion tracking ('pip_first' | 'shape_first') */
+  expMotionTrackPriority?: 'pip_first' | 'shape_first';
   /** Experimental (default false): Show Ad/Tracker Allowlist, Blocked Counter & Ephemeral Cookie Drawer in Web IDM Sniffer */
   expSnifferPrivacyDrawer?: boolean;
   /** Experimental (default false): Show Dual-Language Subtitle Merger & CPS Audit in Media Converters Drawer */

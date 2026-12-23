@@ -134,6 +134,7 @@ export const DEFAULT_PREFS: Prefs = {
   expLocalAiModels: false,
   expDlChecksumVerifier: false,
   expDlEmptyQualityStyle: 'change',
+  expMotionTrackPriority: 'pip_first',
   expSnifferPrivacyDrawer: false,
   expDualSubtitleMerger: false,
   expDeepMetadataInspector: false,

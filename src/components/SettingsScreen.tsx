@@ -5155,6 +5155,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 prefs.expLocalAiModels ||
                 prefs.expDlChecksumVerifier ||
                 (prefs.expDlEmptyQualityStyle && prefs.expDlEmptyQualityStyle !== 'change') ||
+                (prefs.expMotionTrackPriority && prefs.expMotionTrackPriority !== 'pip_first') ||
                 prefs.expSnifferPrivacyDrawer ||
                 prefs.expDualSubtitleMerger ||
                 prefs.expDeepMetadataInspector ||
@@ -5246,6 +5247,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       expLocalAiModels: false,
                       expDlChecksumVerifier: false,
                       expDlEmptyQualityStyle: 'change',
+                      expMotionTrackPriority: 'pip_first',
                       expSnifferPrivacyDrawer: false,
                       expDualSubtitleMerger: false,
                       expDeepMetadataInspector: false,
@@ -8259,8 +8261,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 subtitle={
                   expOtherUnlocked
                     ? lang === 'tr'
-                      ? `Video Düzenleyici, Sonuç, Sistem & İndirici deneme özellikleri (1–${otherFeatures.length + 1})`
-                      : `Video Editor, Result, System & Downloader staged features (1–${otherFeatures.length + 1})`
+                      ? `Video Düzenleyici, Sonuç, Sistem & İndirici deneme özellikleri (1–${otherFeatures.length + 3})`
+                      : `Video Editor, Result, System & Downloader staged features (1–${otherFeatures.length + 3})`
                     : lang === 'tr'
                       ? 'Şifre korumalı deneme bölümü'
                       : 'PIN-protected test section'
@@ -8438,6 +8440,166 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           </div>
                           <p className="mt-2 text-[10.5px] leading-snug text-[var(--muted)]">
                             {lang === 'tr' ? activeOpt.descTr : activeOpt.descEn}
+                          </p>
+                        </div>
+                      );
+                    })()}
+
+                    {/* 21 · O-3: Downloader Advanced (PO Token, Proxy URL, Force H.264) */}
+                    <div className="space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold leading-snug text-[var(--ink)]">
+                          {lang === 'tr'
+                            ? '21 · İndirici Gelişmiş (PO Token · Proxy · H.264)'
+                            : '21 · Downloader Advanced (PO Token · Proxy · H.264)'}
+                        </p>
+                        <span className="font-mono-num shrink-0 text-[10px] font-bold text-[var(--accent-text)]">
+                          yt-dlp
+                        </span>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[10.5px] font-semibold text-[var(--muted)]">
+                            {lang === 'tr' ? 'YouTube PO Token (dlPoToken)' : 'YouTube PO Token (dlPoToken)'}
+                          </label>
+                          {prefs.dlPoToken && (
+                            <button
+                              type="button"
+                              onClick={() => onChangePrefs((p) => ({...p, dlPoToken: ''}))}
+                              className="text-[10px] font-semibold text-rose-400 hover:underline"
+                            >
+                              {lang === 'tr' ? 'Temizle' : 'Clear'}
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          value={prefs.dlPoToken ?? ''}
+                          onChange={(e) => onChangePrefs((p) => ({...p, dlPoToken: e.target.value}))}
+                          placeholder={lang === 'tr' ? 'İsteğe bağlı web+... PO token' : 'Optional web+... PO token'}
+                          aria-label="YouTube PO Token"
+                          className="min-h-[40px] w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[10.5px] font-semibold text-[var(--muted)]">
+                            {lang === 'tr' ? 'Proxy Adresi (dlProxyUrl)' : 'Proxy URL (dlProxyUrl)'}
+                          </label>
+                          {prefs.dlProxyUrl && (
+                            <button
+                              type="button"
+                              onClick={() => onChangePrefs((p) => ({...p, dlProxyUrl: ''}))}
+                              className="text-[10px] font-semibold text-rose-400 hover:underline"
+                            >
+                              {lang === 'tr' ? 'Temizle' : 'Clear'}
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="url"
+                          autoComplete="off"
+                          value={prefs.dlProxyUrl ?? ''}
+                          onChange={(e) => onChangePrefs((p) => ({...p, dlProxyUrl: e.target.value}))}
+                          placeholder="http://127.0.0.1:8080 veya socks5://..."
+                          aria-label="Downloader Proxy URL"
+                          className="min-h-[40px] w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(prefs.dlForceH264)}
+                        data-active={prefs.dlForceH264 ? 'true' : 'false'}
+                        onClick={() => onChangePrefs((p) => ({...p, dlForceH264: !Boolean(p.dlForceH264)}))}
+                        className="morph-setting-row flex min-h-[46px] w-full items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-left"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold leading-snug text-[var(--ink)]">
+                            {lang === 'tr' ? 'H.264 (AVC) Kodek Zorla' : 'Force H.264 (AVC) Codec'}
+                          </p>
+                          <p className="mt-0.5 text-[10px] leading-snug text-[var(--muted)]">
+                            {lang === 'tr'
+                              ? 'VP9/AV1 yerine tüm cihazlarda uyumlu H.264 MP4 akışlarını tercih eder.'
+                              : 'Prefers universally compatible H.264 MP4 streams over VP9/AV1.'}
+                          </p>
+                        </div>
+                        <span
+                          className="morph-switch shrink-0"
+                          data-checked={prefs.dlForceH264 ? 'true' : 'false'}
+                        >
+                          <span className="morph-switch-thumb" />
+                        </span>
+                      </button>
+                    </div>
+
+                    {/* 22 · O-16: Motion Tracking Target Priority */}
+                    {(() => {
+                      const mtPriority = prefs.expMotionTrackPriority ?? 'pip_first';
+                      const mtOptions = [
+                        {
+                          id: 'pip_first' as const,
+                          shortTr: '1 · PiP Öncelikli',
+                          shortEn: '1 · PiP First',
+                          descTr:
+                            'Video Düzenleyici hareket takibinde etiket ve uygulama sırası tutarlı: Metin → PiP → Şekil.',
+                          descEn:
+                            'Consistent label & apply order in Video Editor motion tracking: Text → PiP → Shape.',
+                        },
+                        {
+                          id: 'shape_first' as const,
+                          shortTr: '2 · Şekil Öncelikli',
+                          shortEn: '2 · Shape First',
+                          descTr:
+                            'Hem PiP hem şekil seçiliyse hareket takibi etiketi ve uygulaması önce şekil katmanını hedefler: Metin → Şekil → PiP.',
+                          descEn:
+                            'When both PiP and shape are selected, label & apply target the shape layer first: Text → Shape → PiP.',
+                        },
+                      ] as const;
+                      const activeMt = mtOptions.find((o) => o.id === mtPriority) ?? mtOptions[0];
+                      return (
+                        <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3">
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <p className="text-xs font-bold leading-snug text-[var(--ink)]">
+                              {lang === 'tr'
+                                ? '22 · Hareket Takibi Hedef Önceliği'
+                                : '22 · Motion Tracking Target Priority'}
+                            </p>
+                            <span className="font-mono-num shrink-0 text-[10.5px] font-bold text-[var(--accent-text)]">
+                              {lang === 'tr' ? activeMt.shortTr : activeMt.shortEn}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-1">
+                            {mtOptions.map((opt) => {
+                              const isSelected = mtPriority === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  aria-pressed={isSelected}
+                                  onClick={() =>
+                                    onChangePrefs((p) => ({
+                                      ...p,
+                                      expMotionTrackPriority: opt.id,
+                                    }))
+                                  }
+                                  className={`min-h-[38px] rounded-xl border px-2 text-center text-[11px] font-bold whitespace-nowrap transition-all active:scale-[0.98] ${
+                                    isSelected
+                                      ? 'border-[var(--accent)]/80 bg-[var(--accent-soft)] text-[var(--ink)] shadow-sm'
+                                      : 'border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--inset)]/70 hover:text-[var(--ink)]'
+                                  }`}
+                                >
+                                  {lang === 'tr' ? opt.shortTr : opt.shortEn}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <p className="mt-2 text-[10.5px] leading-snug text-[var(--muted)]">
+                            {lang === 'tr' ? activeMt.descTr : activeMt.descEn}
                           </p>
                         </div>
                       );

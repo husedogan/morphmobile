@@ -1,5 +1,16 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.17] - Pre-release
+
+### Added
+- **Downloader Advanced & Motion Track Priority in `Ayarlar → Deneysel → Diğer` (`SettingsScreen.tsx`, `models.ts`, `libraryDb.ts`, `prefsBackup.ts`):** Added Slot 21 for manual `dlPoToken`, `dlProxyUrl`, and `dlForceH264` controls and Slot 22 for choosing consistent Motion Tracking Target Priority (`PiP Öncelikli` vs `Şekil Öncelikli`).
+
+### Fixed
+- **Motion Tracking Layer Target Consistency (`videoTimelineEngine.ts`, `VideoEditor.tsx`):** Unified `targetLayerLabel` and `onApplyMotionTrackToLayer` behind a single shared `resolveMotionTrackTargetLayer()` helper so displayed label and applied target never diverge.
+- **Multi-Format Archive Inspection (`fileInspector.ts`, `archiveExtras.ts`):** Extended `inspectPickedFile` archive inspection beyond `.zip` to support `.tar`, `.tar.gz`/`.tgz`, `.gz`, `.rar` (header-only via `listRarEntries`), and `.7z` with explicit fallback labels.
+- **Boomerang & Video→GIF/WebP Cap Disclosure (`ffmpegOps.ts`, `ToolFlow.tsx`):** Surfaced exact trim duration and muted state in output filenames (`-boomerang-<N>s-muted.mp4`, `-<N>s.gif`, `-<N>s.webp`), Quick Convert banners, and completion notices.
+- **Live Audio Preview `targetLufs` & `autoDucking` (`AudioProStudio.tsx`):** Wired peak-safe `lufsGain` makeup and a 60fps `duckAnalyser` + `duckGain` envelope follower into the live Web Audio preview graph aligned with offline DSP export.
+
 ## [1.4.9-beta.16] - Pre-release
 
 ### Fixed

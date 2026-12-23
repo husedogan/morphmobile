@@ -1,6 +1,13 @@
 import JSZip from 'jszip';
 import {PDFDocument} from 'pdf-lib';
 import {PickedFile, formatBytes} from '../data/models';
+import {
+  detectArchiveFormat,
+  extractSevenZipArchive,
+  gunzipBytes,
+  listRarEntries,
+  listTarEntries,
+} from './archiveExtras';
 
 export type RenameCaseMode = 'keep' | 'slug' | 'lower' | 'upper';
 
@@ -406,9 +413,65 @@ async function describeFileDetails(item: PickedFile): Promise<string> {
     }
 
     if (item.kind === 'archive') {
-      const zip = await JSZip.loadAsync(item.file);
-      const count = Object.values(zip.files).filter((f) => !f.dir).length;
-      return `${count} arşiv içi dosya (ZIP)`;
+      const head = new Uint8Array(await item.file.slice(0, 512).arrayBuffer());
+      const fmt = detectArchiveFormat(item.name, head);
+      if (fmt === 'zip') {
+        const zip = await JSZip.loadAsync(item.file);
+        const count = Object.values(zip.files).filter((f) => !f.dir).length;
+        return `${count} arşiv içi dosya (ZIP)`;
+      }
+      if (fmt === 'tar') {
+        if (item.size > 64 * 1024 * 1024) {
+          return `TAR arşivi (${formatBytes(item.size)} · büyük arşiv)`;
+        }
+        const bytes = new Uint8Array(await item.file.arrayBuffer());
+        const count = listTarEntries(bytes).filter((e) => !e.isDir).length;
+        return `${count} arşiv içi dosya (TAR)`;
+      }
+      if (fmt === 'tgz') {
+        if (item.size > 48 * 1024 * 1024) {
+          return `TAR.GZ arşivi (${formatBytes(item.size)} · büyük arşiv)`;
+        }
+        try {
+          const gzBytes = new Uint8Array(await item.file.arrayBuffer());
+          const tarBytes = await gunzipBytes(gzBytes);
+          const count = listTarEntries(tarBytes).filter((e) => !e.isDir).length;
+          return `${count} arşiv içi dosya (TAR.GZ)`;
+        } catch {
+          return 'TAR.GZ arşivi (içerik okunamadı)';
+        }
+      }
+      if (fmt === 'gz') {
+        return 'GZIP sıkıştırılmış dosya (GZ)';
+      }
+      if (fmt === 'rar') {
+        if (item.size > 64 * 1024 * 1024) {
+          return `RAR arşivi (${formatBytes(item.size)} · büyük arşiv)`;
+        }
+        try {
+          const bytes = new Uint8Array(await item.file.arrayBuffer());
+          const entries = await listRarEntries(bytes);
+          const files = entries.filter((e) => !e.isDir);
+          const hasEnc = files.some((e) => e.encrypted);
+          return `${files.length} arşiv içi dosya (RAR${hasEnc ? ' · şifreli' : ''})`;
+        } catch {
+          return 'RAR arşivi (şifreli veya okunamadı)';
+        }
+      }
+      if (fmt === '7z') {
+        if (item.size > 32 * 1024 * 1024) {
+          return `7-Zip arşivi (${formatBytes(item.size)} · büyük arşiv)`;
+        }
+        try {
+          const bytes = new Uint8Array(await item.file.arrayBuffer());
+          const extracted = await extractSevenZipArchive(bytes);
+          return `${extracted.entries.length} arşiv içi dosya (7Z)`;
+        } catch {
+          return '7-Zip arşivi (şifreli veya okunamadı)';
+        }
+      }
+      const extLabel = (item.ext || 'ARŞİV').toUpperCase();
+      return `${extLabel} arşivi (içerik önizlenemedi)`;
     }
 
     if (item.kind === 'document' && item.size < 8 * 1024 * 1024 && !['docx', 'xlsx', 'pptx', 'odt'].includes(item.ext)) {

@@ -9841,6 +9841,7 @@ async function runLocalFfmpegToolInternal(
           const gifDur = Math.max(1, Math.min(15, Number(options.duration || '5') || 5));
           const gifFps = Math.max(5, Math.min(20, Number(options.fps || '10') || 10));
           const gifWidth = Math.max(240, Math.min(640, Number(options.width || '400') || 400));
+          outName = `${curFile.baseName}-${gifDur}s.gif`;
           args = [
             '-i',
             curInName,
@@ -9855,6 +9856,7 @@ async function runLocalFfmpegToolInternal(
           ];
         } else if (targetFmt === 'webp') {
           const webpDur = Math.max(1, Math.min(8, Number(options.duration || '8') || 8));
+          outName = `${curFile.baseName}-${webpDur}s.webp`;
           args = [
             '-i',
             curInName,
@@ -10293,8 +10295,8 @@ async function runLocalFfmpegToolInternal(
         break;
       }
       case 'video_boomerang': {
-        outName = `${curFile.baseName}-boomerang.mp4`;
         const boomSec = Math.min(20, Math.max(2, Number(options.duration) || 8));
+        outName = `${curFile.baseName}-boomerang-${boomSec}s-muted.mp4`;
         args = [
           '-i',
           curInName,
