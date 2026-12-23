@@ -348,13 +348,6 @@ export function validateImportedPrefsPatch(
     ) {
       setField('expTabTransition', obj.expTabTransition);
     }
-    if (
-      obj.expJobDetailLevel === 'standard' ||
-      obj.expJobDetailLevel === 'detailed' ||
-      obj.expJobDetailLevel === 'technical'
-    ) {
-      setField('expJobDetailLevel', obj.expJobDetailLevel);
-    }
     if (obj.expSnifferBrowserMode === 'mobile' || obj.expSnifferBrowserMode === 'desktop') {
       setField('expSnifferBrowserMode', obj.expSnifferBrowserMode);
     }

@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.19] - Pre-release
+
+### Improved
+- **Streaming O(1) `.7z` Header Parser (`archiveExtras.ts`):** Replaced buffered `stdoutLines` array accumulation in `listSevenZipEntries()` with an inline streaming line parser that short-circuits once `MAX_ARCHIVE_ENTRIES` is reached and caps `stderrLines` at 32 entries.
+- **Code Deduplication & Cleanup (`FileActionsModal.tsx`, `AdminPanel.tsx`, `prefsBackup.ts`):** Removed the duplicate local RFC 1321 MD5 implementation in favor of the shared `computeMd5Hex()` export from `downloadIntegrity.ts`, removed the unused `DownloadShieldKey` import in `AdminPanel.tsx`, and removed the redundant `expJobDetailLevel` validation block in `prefsBackup.ts`.
+
 ## [1.4.9-beta.18] - Pre-release
 
 ### Fixed

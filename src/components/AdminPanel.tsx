@@ -62,7 +62,6 @@ import {Lang} from '../data/i18n';
 import {
   AudioEffectModelId,
   DevColorVisionMode,
-  DownloadShieldKey,
   PREF_BOOL_KEYS,
   Prefs,
   WheelConfigPrefs,

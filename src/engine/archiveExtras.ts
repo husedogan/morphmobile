@@ -254,7 +254,7 @@ export async function listRarEntries(
 /**
  * Lazily initializes a fresh `7z-wasm` instance with in-memory Emscripten FS.
  */
-async function createSevenZipInstance(captureStdout = false) {
+async function createSevenZipInstance(onStdoutLine?: (line: string) => void) {
   const [sevenZipMod, wasmBinary] = await Promise.all([
     import('7z-wasm'),
     loadWasmBinary(
@@ -269,29 +269,81 @@ async function createSevenZipInstance(captureStdout = false) {
     printErr?: (line: string) => void;
   }) => Promise<import('7z-wasm').SevenZipModule>;
 
-  const stdoutLines: string[] = [];
   const stderrLines: string[] = [];
   const mod = await factory({
     wasmBinary,
     locateFile: (p: string) => p,
     print: (line: string) => {
-      if (captureStdout && typeof line === 'string') stdoutLines.push(line);
+      if (onStdoutLine && typeof line === 'string') onStdoutLine(line);
     },
     printErr: (line: string) => {
-      if (line) stderrLines.push(line);
+      if (line && stderrLines.length < 32) stderrLines.push(line);
     },
   });
-  return {mod, stdoutLines, stderrLines};
+  return {mod, stderrLines};
 }
 
 /**
  * Lists file headers inside a `.7z` archive using `7z l -slt` without extracting payloads into RAM.
+ * Uses a streaming line state machine so archives with 50k+ files never accumulate huge stdout arrays.
  */
 export async function listSevenZipEntries(
   bytes: Uint8Array,
   password?: string
 ): Promise<Array<{path: string; size: number; isDir: boolean; encrypted: boolean}>> {
-  const {mod, stdoutLines, stderrLines} = await createSevenZipInstance(true);
+  const entries: Array<{path: string; size: number; isDir: boolean; encrypted: boolean}> = [];
+  let inEntries = false;
+  let curPath = '';
+  let curSize = 0;
+  let curIsDir = false;
+  let curEncrypted = false;
+
+  const flushCurrent = () => {
+    if (!curPath) return;
+    if (entries.length < MAX_ARCHIVE_ENTRIES) {
+      entries.push({
+        path: curPath,
+        size: curIsDir ? 0 : curSize,
+        isDir: curIsDir,
+        encrypted: curEncrypted,
+      });
+    }
+    curPath = '';
+    curSize = 0;
+    curIsDir = false;
+    curEncrypted = false;
+  };
+
+  const handleStdoutLine = (rawLine: string) => {
+    if (entries.length >= MAX_ARCHIVE_ENTRIES) return;
+    const line = rawLine.trim();
+    if (!inEntries) {
+      if (line === '----------') {
+        inEntries = true;
+      }
+      return;
+    }
+    if (!line) {
+      flushCurrent();
+      return;
+    }
+    if (line.startsWith('Path = ')) {
+      flushCurrent();
+      curPath = line.slice('Path = '.length).trim();
+    } else if (line.startsWith('Size = ')) {
+      const parsed = Number(line.slice('Size = '.length).trim());
+      curSize = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    } else if (line.startsWith('Folder = ')) {
+      curIsDir = line.slice('Folder = '.length).trim() === '+';
+    } else if (line.startsWith('Attributes = ')) {
+      const attrs = line.slice('Attributes = '.length).trim().toUpperCase();
+      if (attrs.startsWith('D')) curIsDir = true;
+    } else if (line.startsWith('Encrypted = ')) {
+      curEncrypted = line.slice('Encrypted = '.length).trim() === '+';
+    }
+  };
+
+  const {mod, stderrLines} = await createSevenZipInstance(handleStdoutLine);
   const inPath = '/morph_list_in.7z';
 
   try {
@@ -307,56 +359,6 @@ export async function listSevenZipEntries(
       throw new Error(errText || 'Failed to list 7z archive.');
     }
 
-    const entries: Array<{path: string; size: number; isDir: boolean; encrypted: boolean}> = [];
-    let inEntries = false;
-    let curPath = '';
-    let curSize = 0;
-    let curIsDir = false;
-    let curEncrypted = false;
-
-    const flushCurrent = () => {
-      if (!curPath) return;
-      if (entries.length < MAX_ARCHIVE_ENTRIES) {
-        entries.push({
-          path: curPath,
-          size: curIsDir ? 0 : curSize,
-          isDir: curIsDir,
-          encrypted: curEncrypted,
-        });
-      }
-      curPath = '';
-      curSize = 0;
-      curIsDir = false;
-      curEncrypted = false;
-    };
-
-    for (const rawLine of stdoutLines) {
-      const line = rawLine.trim();
-      if (!inEntries) {
-        if (line === '----------') {
-          inEntries = true;
-        }
-        continue;
-      }
-      if (!line) {
-        flushCurrent();
-        continue;
-      }
-      if (line.startsWith('Path = ')) {
-        flushCurrent();
-        curPath = line.slice('Path = '.length).trim();
-      } else if (line.startsWith('Size = ')) {
-        const parsed = Number(line.slice('Size = '.length).trim());
-        curSize = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-      } else if (line.startsWith('Folder = ')) {
-        curIsDir = line.slice('Folder = '.length).trim() === '+';
-      } else if (line.startsWith('Attributes = ')) {
-        const attrs = line.slice('Attributes = '.length).trim().toUpperCase();
-        if (attrs.startsWith('D')) curIsDir = true;
-      } else if (line.startsWith('Encrypted = ')) {
-        curEncrypted = line.slice('Encrypted = '.length).trim() === '+';
-      }
-    }
     flushCurrent();
     return entries;
   } finally {
