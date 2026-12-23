@@ -108,6 +108,10 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   useModalFocusTrap(dialogRef, true);
 
   useEffect(() => {
+    ocrBlocksByPageRef.current.clear();
+  }, [pdfDoc, sourceBytes, fileName]);
+
+  useEffect(() => {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const sync = () => setStageWidthPx(el.getBoundingClientRect().width);

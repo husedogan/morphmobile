@@ -234,6 +234,7 @@ export interface MorphEnginesPlugin {
     manifestCache?: boolean;
     integrityGuard?: boolean;
     autoNetworkResume?: boolean;
+    tokenRefresh?: boolean;
     concurrentFragments?: number;
     rateLimited?: boolean;
     rateLimitKbps?: number;
@@ -251,6 +252,7 @@ export interface MorphEnginesPlugin {
     manifestCache?: boolean;
     integrityGuard?: boolean;
     autoNetworkResume?: boolean;
+    tokenRefresh?: boolean;
     processId: string;
   }): Promise<NativeNewPipeDownloadResult>;
   downloadMuxedStreamsToMp4(options: {

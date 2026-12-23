@@ -24,6 +24,7 @@ import {
   readImageExif,
   stripJpegMetadataLossless,
 } from '../engine/exifReader';
+import {Directory} from '@capacitor/filesystem';
 import {
   SmartAlbum,
   deleteExportItem,
@@ -38,9 +39,9 @@ import {
   setItemTags,
   updateExportItemBlob,
 } from '../engine/libraryDb';
+import {isNativeApp, writeBlobToNativeChunked} from '../engine/nativeBridge';
 import {Capacitor} from '@capacitor/core';
 import {hashNativeFileStreaming} from '../engine/morphEnginesBridge';
-import {isNativeApp} from '../engine/nativeBridge';
 import {useModalFocusTrap} from '../utils/focusTrap';
 
 export interface LibrarySmartDrawerProps {
@@ -415,8 +416,34 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
           remaining.push(entry);
           continue;
         }
+        let clearNativeRef = false;
+        let updatedNativeUri: string | undefined;
+        if (isNativeApp() && entry.item.nativeUri) {
+          if (entry.item.nativePath) {
+            try {
+              const validDirs = Object.values(Directory) as string[];
+              const targetDir: Directory =
+                entry.item.nativeDirectory && validDirs.includes(entry.item.nativeDirectory)
+                  ? (entry.item.nativeDirectory as Directory)
+                  : Directory.ExternalStorage;
+              const writtenUri = await writeBlobToNativeChunked(
+                cleanBlob,
+                entry.item.nativePath,
+                targetDir
+              );
+              updatedNativeUri = writtenUri || entry.item.nativeUri;
+            } catch (diskErr) {
+              console.warn('[Morph] EXIF disk overwrite failed; detaching stale nativeUri:', diskErr);
+              clearNativeRef = true;
+            }
+          } else {
+            clearNativeRef = true;
+          }
+        }
         const ok = await updateExportItemBlob(entry.item.id, cleanBlob, {
           mime: cleanBlob.type || entry.item.mime,
+          clearNativeRef,
+          nativeUri: updatedNativeUri,
         });
         if (ok) {
           cleaned += 1;

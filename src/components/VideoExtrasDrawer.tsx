@@ -257,8 +257,12 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
         const ext = (f.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
         const inName = `slide_${i}.${ext}`;
         inputs.push({name: inName, blob: f});
-        args.push('-loop', '1', '-t', String(slideDuration), '-i', inName);
-        const zoomExpr = i % 2 === 0 ? `min(zoom+0.0012,1.12)` : `max(1.12-on*0.0012,1.0)`;
+        // Single-frame image input: zoompan expands 1 frame into exactly framesPerSlide frames (never combine with -loop 1 -t)
+        args.push('-i', inName);
+        const zoomExpr =
+          i % 2 === 0
+            ? `min(1.0+0.12*on/${framesPerSlide},1.12)`
+            : `max(1.12-0.12*on/${framesPerSlide},1.0)`;
         filterParts.push(
           `[${i}:v]scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,zoompan=z='${zoomExpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${framesPerSlide}:s=${outW}x${outH}:fps=${fps},format=yuv420p[v${i}]`
         );
@@ -902,7 +906,9 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
+                  disabled={slidePhotos.length === 0}
                   onClick={() => {
+                    if (slidePhotos.length === 0) return;
                     const json = JSON.stringify(slideshowSpec, null, 2);
                     void emitFile(
                       new Blob([json], {type: 'application/json'}),
@@ -910,7 +916,7 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
                       'application/json'
                     );
                   }}
-                  className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 text-xs font-bold text-[var(--ink)]"
+                  className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 text-xs font-bold text-[var(--ink)] disabled:opacity-45"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>{isTr ? 'Planı İndir' : 'Export Plan'}</span>

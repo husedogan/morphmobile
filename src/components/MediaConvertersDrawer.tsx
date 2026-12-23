@@ -147,8 +147,8 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
             : new Blob([], {type: outputMime});
           return {blob, logs: nativeLogs.join('\n')};
         }
-      } catch {
-        // Fall through cleanly to WASM FFmpeg if native binary fails for a specific filter/codec
+      } catch (nativeErr) {
+        console.warn('[Morph] Native FFmpeg fallback to WASM (custom):', nativeErr);
       }
     }
 
@@ -282,7 +282,8 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
               );
               handledNative = true;
             }
-          } catch {
+          } catch (nativeErr) {
+            console.warn('[Morph] Native FFmpeg fallback to WASM (2-pass LUFS):', nativeErr);
             handledNative = false;
           }
         }

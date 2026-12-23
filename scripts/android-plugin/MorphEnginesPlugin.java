@@ -126,6 +126,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -5210,6 +5211,8 @@ public class MorphEnginesPlugin extends Plugin {
                     chunkPool = Executors.newFixedThreadPool(connections);
                     newPipePools.put(processId, chunkPool);
                     final AtomicBoolean rangeNotSupported = new AtomicBoolean(false);
+                    final AtomicReference<String> multiActiveCookie = new AtomicReference<>(effCookie);
+                    final AtomicBoolean multiTokenRefreshed = new AtomicBoolean(false);
                     List<Future<?>> futures = new ArrayList<>();
                     for (int idx = 0; idx < numChunks; idx++) {
                         if (doneChunks[idx]) continue;
@@ -5218,16 +5221,19 @@ public class MorphEnginesPlugin extends Plugin {
                         final long cEnd = Math.min(effTotalBytes - 1, cStart + chunkSize - 1);
                         futures.add(chunkPool.submit(() -> {
                             IOException lastErr = null;
+                            boolean chunkUsedRefreshedCookie = false;
                             for (int attempt = 0; attempt < 4; attempt++) {
                                 if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                                 if (rangeNotSupported.get()) return null;
                                 HttpURLConnection cConn = null;
                                 long chunkRead = 0L;
+                                String sentCookie = multiActiveCookie.get();
+                                if (sentCookie == null) sentCookie = "";
                                 try {
                                     Map<String, String> chHdr = new HashMap<>(userExtraHeaders);
                                     chHdr.put("Range", "bytes=" + cStart + "-" + cEnd);
                                     if (!effOrigin.isEmpty()) chHdr.put("Origin", effOrigin);
-                                    if (!effCookie.isEmpty()) chHdr.put("Cookie", effCookie);
+                                    if (!sentCookie.isEmpty()) chHdr.put("Cookie", sentCookie);
                                     RedirectResult rr = openFollowingRedirectsEx("GET", effUrl, ref, ua, chHdr, 35000);
                                     cConn = rr.conn;
                                     registerProcessConn(processId, cConn);
@@ -5282,6 +5288,21 @@ public class MorphEnginesPlugin extends Plugin {
                                     lastErr = ioe;
                                     if (ioe instanceof HttpStatusException) {
                                         int hs = ((HttpStatusException) ioe).statusCode;
+                                        if ((hs == 401 || hs == 403) && tokenRefresh && !chunkUsedRefreshedCookie) {
+                                            chunkUsedRefreshedCookie = true;
+                                            if (multiTokenRefreshed.compareAndSet(false, true)) {
+                                                String refreshed = sanitizeHeaderValue(getMergedCookieForUrl(effUrl, ref), 4096);
+                                                if (!refreshed.isEmpty() && !refreshed.equals(sentCookie)) {
+                                                    multiActiveCookie.set(refreshed);
+                                                    continue;
+                                                }
+                                            } else {
+                                                String latest = multiActiveCookie.get();
+                                                if (latest != null && !latest.isEmpty() && !latest.equals(sentCookie)) {
+                                                    continue;
+                                                }
+                                            }
+                                        }
                                         if (hs == 401 || hs == 403 || hs == 404 || hs == 410) {
                                             break;
                                         }
@@ -5514,7 +5535,8 @@ public class MorphEnginesPlugin extends Plugin {
                 }
                 if (integrityGuard) {
                     String lowerResolved = resolvedName != null ? resolvedName.toLowerCase(Locale.ROOT) : "";
-                    if (!lowerResolved.endsWith(".html") && !lowerResolved.endsWith(".htm") && !lowerResolved.endsWith(".xhtml")) {
+                    if (!lowerResolved.endsWith(".html") && !lowerResolved.endsWith(".htm") && !lowerResolved.endsWith(".xhtml")
+                        && !lowerResolved.endsWith(".txt") && !lowerResolved.endsWith(".xml")) {
                         verifyDownloadedMediaIntegrity(partFile);
                     }
                 }
@@ -9649,8 +9671,22 @@ public class MorphEnginesPlugin extends Plugin {
         AtomicBoolean cancelFlag,
         HlsRateLimiter rateLimiter
     ) throws IOException, InterruptedException {
+        return fetchTextHttpWithFinalUrl(urlStr, referer, ua, extraHdr, cancelFlag, rateLimiter, false);
+    }
+
+    private RedirectResult fetchTextHttpWithFinalUrl(
+        String urlStr,
+        String referer,
+        String ua,
+        Map<String, String> extraHdr,
+        AtomicBoolean cancelFlag,
+        HlsRateLimiter rateLimiter,
+        boolean tokenRefresh
+    ) throws IOException, InterruptedException {
         IOException lastErr = null;
         final String pid = rateLimiter != null ? rateLimiter.processId : null;
+        boolean refreshedTokenOnce = false;
+        String overrideCookie = null;
         for (int attempt = 0; attempt < 5; attempt++) {
             if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
             boolean acquired = false;
@@ -9662,7 +9698,13 @@ public class MorphEnginesPlugin extends Plugin {
                 if (rateLimiter != null) {
                     acquired = rateLimiter.enterSequentialIfThrottled(cancelFlag);
                 }
-                RedirectResult rr = openFollowingRedirectsEx("GET", urlStr, referer, ua, extraHdr, 30000);
+                Map<String, String> reqHdr = extraHdr;
+                if (overrideCookie != null && !overrideCookie.isEmpty()) {
+                    reqHdr = new HashMap<>();
+                    if (extraHdr != null) reqHdr.putAll(extraHdr);
+                    reqHdr.put("Cookie", overrideCookie);
+                }
+                RedirectResult rr = openFollowingRedirectsEx("GET", urlStr, referer, ua, reqHdr, 30000);
                 conn = rr.conn;
                 registerProcessConn(pid, conn);
                 try (InputStream in = conn.getInputStream(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
@@ -9685,6 +9727,24 @@ public class MorphEnginesPlugin extends Plugin {
             } catch (IOException e) {
                 if (cancelFlag != null && cancelFlag.get()) throw new InterruptedException("Cancelled");
                 lastErr = e;
+                if (e instanceof HttpStatusException) {
+                    int hs = ((HttpStatusException) e).statusCode;
+                    if ((hs == 401 || hs == 403) && tokenRefresh && !refreshedTokenOnce) {
+                        refreshedTokenOnce = true;
+                        String refreshed = sanitizeHeaderValue(getMergedCookieForUrl(urlStr, referer), 4096);
+                        String prevCookie = overrideCookie != null ? overrideCookie : (extraHdr != null ? extraHdr.get("Cookie") : "");
+                        if (!refreshed.isEmpty() && !refreshed.equals(prevCookie)) {
+                            overrideCookie = refreshed;
+                            if (extraHdr != null) {
+                                try {
+                                    extraHdr.put("Cookie", refreshed);
+                                } catch (UnsupportedOperationException ignored) {
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                }
                 is429 = (e instanceof HttpStatusException && ((HttpStatusException) e).statusCode == 429)
                     || (e.getMessage() != null && e.getMessage().contains("HTTP 429"));
                 retryAfterMs = (e instanceof HttpStatusException) ? ((HttpStatusException) e).retryAfterMs : 0L;
@@ -9872,9 +9932,29 @@ public class MorphEnginesPlugin extends Plugin {
         Context appCtx,
         boolean autoNetworkResume
     ) throws IOException, InterruptedException {
+        return downloadBinaryToFileWithRetry(urlStr, outFile, referer, ua, baseExtraHdr, aesKey, aesIv, rangeHeader, cancelFlag, rateLimiter, appCtx, autoNetworkResume, false);
+    }
+
+    private long downloadBinaryToFileWithRetry(
+        String urlStr,
+        File outFile,
+        String referer,
+        String ua,
+        Map<String, String> baseExtraHdr,
+        byte[] aesKey,
+        byte[] aesIv,
+        String rangeHeader,
+        AtomicBoolean cancelFlag,
+        HlsRateLimiter rateLimiter,
+        Context appCtx,
+        boolean autoNetworkResume,
+        boolean tokenRefresh
+    ) throws IOException, InterruptedException {
         IOException lastErr = null;
         final int maxAttempts = 7;
         final String pid = rateLimiter != null ? rateLimiter.processId : null;
+        boolean refreshedTokenOnce = false;
+        String overrideCookie = null;
         for (int attempt = 0; attempt < maxAttempts; attempt++) {
             if (cancelFlag.get()) throw new InterruptedException("Cancelled");
             boolean acquiredSeq = false;
@@ -9887,9 +9967,12 @@ public class MorphEnginesPlugin extends Plugin {
                     acquiredSeq = rateLimiter.enterSequentialIfThrottled(cancelFlag);
                 }
                 Map<String, String> extraHdr = null;
-                if ((baseExtraHdr != null && !baseExtraHdr.isEmpty()) || (rangeHeader != null && !rangeHeader.isEmpty())) {
+                if ((baseExtraHdr != null && !baseExtraHdr.isEmpty()) || (rangeHeader != null && !rangeHeader.isEmpty()) || (overrideCookie != null && !overrideCookie.isEmpty())) {
                     extraHdr = new HashMap<>();
                     if (baseExtraHdr != null) extraHdr.putAll(baseExtraHdr);
+                    if (overrideCookie != null && !overrideCookie.isEmpty()) {
+                        extraHdr.put("Cookie", overrideCookie);
+                    }
                     if (rangeHeader != null && !rangeHeader.isEmpty()) {
                         extraHdr.put("Range", rangeHeader);
                     }
@@ -9943,6 +10026,24 @@ public class MorphEnginesPlugin extends Plugin {
             } catch (IOException e) {
                 if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                 lastErr = e;
+                if (e instanceof HttpStatusException) {
+                    int hs = ((HttpStatusException) e).statusCode;
+                    if ((hs == 401 || hs == 403) && tokenRefresh && !refreshedTokenOnce) {
+                        refreshedTokenOnce = true;
+                        String refreshed = sanitizeHeaderValue(getMergedCookieForUrl(urlStr, referer), 4096);
+                        String prevCookie = overrideCookie != null ? overrideCookie : (baseExtraHdr != null ? baseExtraHdr.get("Cookie") : "");
+                        if (!refreshed.isEmpty() && !refreshed.equals(prevCookie)) {
+                            overrideCookie = refreshed;
+                            if (baseExtraHdr != null) {
+                                try {
+                                    baseExtraHdr.put("Cookie", refreshed);
+                                } catch (UnsupportedOperationException ignored) {
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                }
                 is429 = (e instanceof HttpStatusException && ((HttpStatusException) e).statusCode == 429)
                     || (e.getMessage() != null && e.getMessage().contains("HTTP 429"));
                 retryAfterMs = (e instanceof HttpStatusException) ? ((HttpStatusException) e).retryAfterMs : 0L;
@@ -10283,7 +10384,8 @@ public class MorphEnginesPlugin extends Plugin {
         boolean hlsResume,
         RateLimitThrottle throttle,
         Context appCtx,
-        boolean autoNetworkResume
+        boolean autoNetworkResume,
+        boolean tokenRefresh
     ) throws Exception {
         int totalSegs = pl.segUrls.size();
         final int displayTotalSegs = Math.max(totalSegs, globalTotalSegs);
@@ -10295,7 +10397,7 @@ public class MorphEnginesPlugin extends Plugin {
             File initFile = new File(stageDir, prefix + "_init.mp4");
             if (!(hlsResume && initFile.isFile() && initFile.length() > 0L)) {
                 File initTmp = new File(stageDir, prefix + "_init.mp4.tmp");
-                downloadBinaryToFileWithRetry(pl.mapInitUrl, initTmp, ref, ua, extraHdr, null, null, pl.mapInitRange, cancelFlag, rateLimiter, appCtx, autoNetworkResume);
+                downloadBinaryToFileWithRetry(pl.mapInitUrl, initTmp, ref, ua, extraHdr, null, null, pl.mapInitRange, cancelFlag, rateLimiter, appCtx, autoNetworkResume, tokenRefresh);
                 if (!initTmp.renameTo(initFile)) {
                     moveOrCopyFile(initTmp, initFile);
                     //noinspection ResultOfMethodCallIgnored
@@ -10320,7 +10422,7 @@ public class MorphEnginesPlugin extends Plugin {
                     b = segFile.length();
                 } else {
                     File segTmp = new File(stageDir, segFile.getName() + ".tmp");
-                    b = downloadBinaryToFileWithRetry(segUrl, segTmp, ref, ua, extraHdr, sKey, sIv, sRange, cancelFlag, rateLimiter, appCtx, autoNetworkResume);
+                    b = downloadBinaryToFileWithRetry(segUrl, segTmp, ref, ua, extraHdr, sKey, sIv, sRange, cancelFlag, rateLimiter, appCtx, autoNetworkResume, tokenRefresh);
                     if (throttle != null && b > 0L) {
                         throttle.consume((int) Math.min(Integer.MAX_VALUE, b), cancelFlag);
                     }
@@ -10388,6 +10490,7 @@ public class MorphEnginesPlugin extends Plugin {
         final boolean manifestCache = !Boolean.FALSE.equals(call.getBoolean("manifestCache", true));
         final boolean autoNetworkResume = !Boolean.FALSE.equals(call.getBoolean("autoNetworkResume", true));
         final boolean integrityGuard = !Boolean.FALSE.equals(call.getBoolean("integrityGuard", true));
+        final boolean tokenRefresh = !Boolean.FALSE.equals(call.getBoolean("tokenRefresh", true));
         final JSObject callExtraHeaders = call.getObject("extraHeaders");
         final Integer fragsObj = call.getInt("concurrentFragments", 4);
         final int threads = rateLimited ? 1 : (fragsObj != null ? Math.max(1, Math.min(8, fragsObj)) : 4);
@@ -10455,7 +10558,7 @@ public class MorphEnginesPlugin extends Plugin {
                 final String ref = (referer != null) ? referer.trim() : "";
                 final String effOrigin = (origin != null) ? origin.trim() : "";
                 final String effCookie = (cookie != null) ? cookie.trim() : "";
-                final Map<String, String> hlsExtraHdr = new HashMap<>();
+                final Map<String, String> hlsExtraHdr = new ConcurrentHashMap<>();
                 if (!effOrigin.isEmpty()) hlsExtraHdr.put("Origin", effOrigin);
                 if (!effCookie.isEmpty()) hlsExtraHdr.put("Cookie", effCookie);
                 if (callExtraHeaders != null) {
@@ -10472,7 +10575,7 @@ public class MorphEnginesPlugin extends Plugin {
                 String manifest = manifestCache ? getCachedHlsManifest(activeUrl) : null;
                 if (manifest == null) {
                     String[] rootResp = splitBodyAndFinalUrl(
-                        fetchTextHttpWithFinalUrl(activeUrl, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter).finalUrl,
+                        fetchTextHttpWithFinalUrl(activeUrl, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter, tokenRefresh).finalUrl,
                         activeUrl
                     );
                     manifest = rootResp[0];
@@ -10542,7 +10645,7 @@ public class MorphEnginesPlugin extends Plugin {
                             manifest = cachedVar;
                         } else {
                             String[] vResp = splitBodyAndFinalUrl(
-                                fetchTextHttpWithFinalUrl(activeUrl, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter).finalUrl,
+                                fetchTextHttpWithFinalUrl(activeUrl, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter, tokenRefresh).finalUrl,
                                 activeUrl
                             );
                             manifest = vResp[0];
@@ -10555,7 +10658,7 @@ public class MorphEnginesPlugin extends Plugin {
                 if (videoPl.segUrls.isEmpty()) {
                     // Fallback to fresh live fetch in case cached manifest was incomplete
                     String[] retryResp = splitBodyAndFinalUrl(
-                        fetchTextHttpWithFinalUrl(activeUrl, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter).finalUrl,
+                        fetchTextHttpWithFinalUrl(activeUrl, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter, tokenRefresh).finalUrl,
                         activeUrl
                     );
                     videoPl = parseHlsMediaPlaylist(retryResp[1], retryResp[0], ref, ua, hlsExtraHdr, cancelFlag, rateLimiter, hlsFmp4Aes);
@@ -10572,7 +10675,7 @@ public class MorphEnginesPlugin extends Plugin {
                         String aFinal = audioPlaylistUrl;
                         if (aBody == null) {
                             String[] aResp = splitBodyAndFinalUrl(
-                                fetchTextHttpWithFinalUrl(audioPlaylistUrl, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter).finalUrl,
+                                fetchTextHttpWithFinalUrl(audioPlaylistUrl, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter, tokenRefresh).finalUrl,
                                 audioPlaylistUrl
                             );
                             aBody = aResp[0];
@@ -10600,14 +10703,14 @@ public class MorphEnginesPlugin extends Plugin {
                 String vidExt = videoPl.hasFmp4 ? ".mp4" : (firstVidSeg.endsWith(".aac") ? ".aac" : ".ts");
                 File combinedVideo = new File(stageDir, "combined_v" + vidExt);
                 float vSpan = audioPl != null ? 58f : 80f;
-                downloadHlsTrackFile(videoPl, stageDir, "vseg", combinedVideo, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 0f, vSpan, totalBytes, hlsTransferStartMs, 0, combinedTotalSegs, effectiveHlsResume, hlsThrottle, appCtx, autoNetworkResume);
+                downloadHlsTrackFile(videoPl, stageDir, "vseg", combinedVideo, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 0f, vSpan, totalBytes, hlsTransferStartMs, 0, combinedTotalSegs, effectiveHlsResume, hlsThrottle, appCtx, autoNetworkResume, tokenRefresh);
 
                 File combinedAudio = null;
                 if (audioPl != null) {
                     String firstAudSeg = audioPl.segUrls.get(0).split("\\?")[0].toLowerCase(Locale.ROOT);
                     String audExt = audioPl.hasFmp4 ? ".mp4" : (firstAudSeg.endsWith(".aac") ? ".aac" : (firstAudSeg.endsWith(".mp3") ? ".mp3" : ".ts"));
                     combinedAudio = new File(stageDir, "combined_a" + audExt);
-                    downloadHlsTrackFile(audioPl, stageDir, "aseg", combinedAudio, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 58f, 22f, totalBytes, hlsTransferStartMs, videoSegCount, combinedTotalSegs, effectiveHlsResume, hlsThrottle, appCtx, autoNetworkResume);
+                    downloadHlsTrackFile(audioPl, stageDir, "aseg", combinedAudio, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 58f, 22f, totalBytes, hlsTransferStartMs, videoSegCount, combinedTotalSegs, effectiveHlsResume, hlsThrottle, appCtx, autoNetworkResume, tokenRefresh);
                 }
 
                 emitNewPipeProgress(processId, 80f, "MP4 video ve ses birleştiriliyor…");
@@ -10855,14 +10958,34 @@ public class MorphEnginesPlugin extends Plugin {
         Context appCtx,
         boolean autoNetworkResume
     ) throws IOException, InterruptedException {
+        downloadStreamWithHeadersToFile(streamUrl, destFile, referer, ua, baseExtraHdr, cancelFlag, onProgress, appCtx, autoNetworkResume, false);
+    }
+
+    private void downloadStreamWithHeadersToFile(
+        String streamUrl,
+        File destFile,
+        String referer,
+        String ua,
+        Map<String, String> baseExtraHdr,
+        AtomicBoolean cancelFlag,
+        ByteProgressListener onProgress,
+        Context appCtx,
+        boolean autoNetworkResume,
+        boolean tokenRefresh
+    ) throws IOException, InterruptedException {
         long downloaded = 0L;
         long totalBytes = -1L;
         boolean append = false;
         int consecutiveErrs = 0;
+        boolean refreshedTokenOnce = false;
+        String overrideCookie = null;
         while (true) {
             if (cancelFlag.get()) throw new InterruptedException("Cancelled");
             Map<String, String> hdr = new HashMap<>();
             if (baseExtraHdr != null) hdr.putAll(baseExtraHdr);
+            if (overrideCookie != null && !overrideCookie.isEmpty()) {
+                hdr.put("Cookie", overrideCookie);
+            }
             long rangeEnd = totalBytes > 0
                 ? Math.min(totalBytes - 1, downloaded + RANGE_CHUNK_BYTES - 1)
                 : (downloaded + RANGE_CHUNK_BYTES - 1);
@@ -10914,6 +11037,24 @@ public class MorphEnginesPlugin extends Plugin {
                 consecutiveErrs = 0;
             } catch (IOException ioe) {
                 if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                if (ioe instanceof HttpStatusException) {
+                    int hs = ((HttpStatusException) ioe).statusCode;
+                    if ((hs == 401 || hs == 403) && tokenRefresh && !refreshedTokenOnce) {
+                        refreshedTokenOnce = true;
+                        String refreshed = sanitizeHeaderValue(getMergedCookieForUrl(streamUrl, referer), 4096);
+                        String prevCookie = overrideCookie != null ? overrideCookie : (baseExtraHdr != null ? baseExtraHdr.get("Cookie") : "");
+                        if (!refreshed.isEmpty() && !refreshed.equals(prevCookie)) {
+                            overrideCookie = refreshed;
+                            if (baseExtraHdr != null) {
+                                try {
+                                    baseExtraHdr.put("Cookie", refreshed);
+                                } catch (UnsupportedOperationException ignored) {
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                }
                 consecutiveErrs++;
                 if (!autoNetworkResume || consecutiveErrs > 3) {
                     throw ioe;
@@ -11037,6 +11178,7 @@ public class MorphEnginesPlugin extends Plugin {
         final boolean manifestCache = !Boolean.FALSE.equals(call.getBoolean("manifestCache", true));
         final boolean autoNetworkResume = !Boolean.FALSE.equals(call.getBoolean("autoNetworkResume", true));
         final boolean integrityGuard = !Boolean.FALSE.equals(call.getBoolean("integrityGuard", true));
+        final boolean tokenRefresh = !Boolean.FALSE.equals(call.getBoolean("tokenRefresh", true));
         final JSObject callExtraHeaders = call.getObject("extraHeaders");
         final String processId = call.getString("processId", "dash-" + System.currentTimeMillis());
 
@@ -11063,7 +11205,7 @@ public class MorphEnginesPlugin extends Plugin {
                 final String ref = sanitizeHeaderValue(referer, 2048);
                 final String effOrigin = sanitizeHeaderValue(origin, 512);
                 final String effCookie = sanitizeHeaderValue(cookie, 4096);
-                final Map<String, String> extraHdr = new HashMap<>();
+                final Map<String, String> extraHdr = new ConcurrentHashMap<>();
                 if (!effOrigin.isEmpty()) extraHdr.put("Origin", effOrigin);
                 if (!effCookie.isEmpty()) extraHdr.put("Cookie", effCookie);
                 if (callExtraHeaders != null) {
@@ -11081,7 +11223,7 @@ public class MorphEnginesPlugin extends Plugin {
                 if (mpdBody == null || mpdBody.isEmpty()) {
                     HlsRateLimiter rl = new HlsRateLimiter(processId, false, n -> emitNewPipeProgress(processId, 10f, n));
                     String[] resp = splitBodyAndFinalUrl(
-                        fetchTextHttpWithFinalUrl(activeUrl, ref, ua, extraHdr, cancelFlag, rl).finalUrl,
+                        fetchTextHttpWithFinalUrl(activeUrl, ref, ua, extraHdr, cancelFlag, rl, tokenRefresh).finalUrl,
                         activeUrl
                     );
                     mpdBody = resp[0];
@@ -11118,7 +11260,7 @@ public class MorphEnginesPlugin extends Plugin {
                 downloadStreamWithHeadersToFile(bestVideoUrl, videoPart, ref, ua, extraHdr, cancelFlag, (dl, tot) -> {
                     float pct = tot > 0 ? (18f + (dl * 48f / tot)) : 42f;
                     emitNewPipeProgress(processId, pct, "DASH Video: " + formatBytesReadable(dl));
-                }, appCtx, autoNetworkResume);
+                }, appCtx, autoNetworkResume, tokenRefresh);
                 if (integrityGuard) verifyDownloadedMediaIntegrity(videoPart);
 
                 File docsMorph = getPublicMorphDir(appCtx);
@@ -11131,7 +11273,7 @@ public class MorphEnginesPlugin extends Plugin {
                     downloadStreamWithHeadersToFile(bestAudioUrl, audioPart, ref, ua, extraHdr, cancelFlag, (dl, tot) -> {
                         float pct = tot > 0 ? (68f + (dl * 14f / tot)) : 75f;
                         emitNewPipeProgress(processId, pct, "DASH Ses: " + formatBytesReadable(dl));
-                    }, appCtx, autoNetworkResume);
+                    }, appCtx, autoNetworkResume, tokenRefresh);
                     if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                     if (integrityGuard) {
                         emitNewPipeProgress(processId, 83f, "Ses dosyası kontrol ediliyor…");

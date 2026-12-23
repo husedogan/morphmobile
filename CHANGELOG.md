@@ -1,5 +1,15 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.16] - Pre-release
+
+### Fixed
+- **Slideshow Ken Burns FFmpeg Timing (`VideoExtrasDrawer.tsx`):** Removed `-loop 1 -t` from slideshow inputs so `zoompan` generates exact `framesPerSlide` output per photo instead of squaring frame count, normalized zoom expressions by `framesPerSlide`, and disabled plan export until photos are selected.
+- **PDF Batch OCR Cache Isolation (`PdfDirectEditModal.tsx`):** Cleared `ocrBlocksByPageRef` whenever the loaded PDF document, bytes, or file name changes so cached OCR blocks never bleed between different PDFs.
+- **Android EXIF Metadata Strip Disk Sync (`libraryDb.ts`, `LibrarySmartDrawer.tsx`):** Overwrote stripped Android images back onto disk via `writeBlobToNativeChunked` and cleared stale `nativeUri`/`nativePath`/`nativeDirectory` references in IndexedDB whenever disk overwrite is unavailable or fails.
+- **Android Native `tokenRefresh` & `integrityGuard` Edge Cases (`morphEnginesBridge.ts`, `linkDownloader.ts`, `MorphEnginesPlugin.java`):** Extended 401/403 one-shot merged cookie refresh across multi-connection `downloadUrlToDisk`, HLS (`downloadHlsToMp4`), and DASH (`downloadDashToMp4`), and excluded `.txt`/`.xml` downloads from `integrityGuard` HTML error-page rejection.
+- **`.morphlock` MLK2 Filename Hardening & Deduplication (`fileCrypto.ts`):** Stripped `:` and Windows-invalid characters in `sanitizeVaultEntryName` and deduplicated colliding flattened archive entry names (`a_b.txt`, `a_b (2).txt`) during decryption.
+- **Native FFmpeg Fallback Diagnostics & Lockfile Sync (`MediaConvertersDrawer.tsx`, `package-lock.json`):** Logged `console.warn` when native FFmpeg falls back to WASM in Custom FFmpeg and 2-pass LUFS modes, and synced `package-lock.json` versions with `package.json`.
+
 ## [1.4.9-beta.15] - Pre-release
 
 ### Fixed

@@ -731,7 +731,12 @@ export async function renameExportItem(id: string, newName: string): Promise<boo
 export async function updateExportItemBlob(
   id: string,
   nextBlob: Blob,
-  options?: {mime?: string}
+  options?: {
+    mime?: string;
+    clearNativeRef?: boolean;
+    nativeUri?: string;
+    nativePath?: string;
+  }
 ): Promise<boolean> {
   if (!id || !nextBlob || nextBlob.size <= 0 || nextBlob.size > MAX_IDB_BLOB_BYTES) {
     return false;
@@ -754,6 +759,14 @@ export async function updateExportItemBlob(
             size: nextBlob.size,
             mime: options?.mime || nextBlob.type || rec.mime,
           };
+          if (options?.clearNativeRef) {
+            delete nextRec.nativeUri;
+            delete nextRec.nativePath;
+            delete nextRec.nativeDirectory;
+          } else {
+            if (options?.nativeUri !== undefined) nextRec.nativeUri = options.nativeUri;
+            if (options?.nativePath !== undefined) nextRec.nativePath = options.nativePath;
+          }
           store.put(nextRec);
           tx.oncomplete = () => resolve(true);
         };

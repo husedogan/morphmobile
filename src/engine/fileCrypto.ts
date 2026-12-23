@@ -32,10 +32,33 @@ function sanitizeVaultEntryName(rawName: string, fallback: string): string {
   const cleaned = rawName
     .replace(/\\/g, '/')
     .split('/')
+    .map((seg) => seg.replace(/[<>:"|?*\x00-\x1f]+/g, '_').trim())
     .filter((seg) => seg && seg !== '.' && seg !== '..')
     .join('_')
+    .replace(/^_+|_+$/g, '')
     .trim();
   return cleaned || fallback;
+}
+
+function deduplicateVaultName(candidate: string, usedLower: Set<string>): string {
+  const lower = candidate.toLowerCase();
+  if (!usedLower.has(lower)) {
+    usedLower.add(lower);
+    return candidate;
+  }
+  const dotIdx = candidate.lastIndexOf('.');
+  const stem = dotIdx > 0 ? candidate.slice(0, dotIdx) : candidate;
+  const ext = dotIdx > 0 ? candidate.slice(dotIdx) : '';
+  let counter = 2;
+  while (true) {
+    const next = `${stem} (${counter})${ext}`;
+    const nextLower = next.toLowerCase();
+    if (!usedLower.has(nextLower)) {
+      usedLower.add(nextLower);
+      return next;
+    }
+    counter += 1;
+  }
 }
 
 async function deriveAesKey(password: string, salt: Uint8Array, iterations: number, usage: KeyUsage[]): Promise<CryptoKey> {
@@ -130,11 +153,13 @@ export async function decryptMorphLockArchive(
     if (entries.length === 0) {
       throw new Error('Kapsül içinde çözülecek dosya bulunamadı.');
     }
+    const usedNames = new Set<string>();
     return entries.map((entry, idx) => {
-      const safeName = sanitizeVaultEntryName(
+      const baseSafe = sanitizeVaultEntryName(
         entry.name,
         `${fallbackName.replace(/\.morphlock$/i, '') || 'decrypted'}_${idx + 1}.bin`
       );
+      const safeName = deduplicateVaultName(baseSafe, usedNames);
       const ext = safeName.includes('.') ? safeName.split('.').pop() || '' : '';
       const mime = mimeFromExt(ext) || 'application/octet-stream';
       const ab = entry.bytes.buffer.slice(

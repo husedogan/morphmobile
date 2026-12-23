@@ -1516,6 +1516,7 @@ async function downloadNativeHlsStream(
       manifestCache: prefs.dlManifestCache !== false,
       integrityGuard: prefs.dlIntegrityGuard !== false,
       autoNetworkResume: prefs.dlAutoNetworkResume !== false,
+      tokenRefresh: prefs.dlTokenRefresh !== false,
       concurrentFragments: concurrency,
       rateLimited: isRateLimited,
       rateLimitKbps: extraOptions?.rateLimitKbps ?? prefs.dlRateLimitKbps ?? 0,
@@ -4220,6 +4221,7 @@ export async function downloadBuiltInLink(
           manifestCache: effectivePrefs.dlManifestCache !== false,
           integrityGuard: effectivePrefs.dlIntegrityGuard !== false,
           autoNetworkResume: effectivePrefs.dlAutoNetworkResume !== false,
+          tokenRefresh: effectivePrefs.dlTokenRefresh !== false,
           processId: dashProcId,
         });
         if (signal?.aborted) throw new Error('Cancelled');
