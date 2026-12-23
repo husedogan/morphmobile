@@ -12,11 +12,30 @@
  */
 
 const MAGIC = new Uint8Array([0x4d, 0x52, 0x50, 0x48, 0x4c, 0x30, 0x31, 0x00]); // "MRPHL01\0"
+const MAGIC_MLK2 = new Uint8Array([0x4d, 0x4c, 0x4b, 0x32]); // "MLK2"
 const HEADER_LEN = 8 + 16 + 12 + 4;
 const PBKDF2_ITERATIONS = 210_000;
 
 export function isMorphLockFileName(name: string): boolean {
   return /\.morphlock$/i.test(name.trim());
+}
+
+function hasPrefix(bytes: Uint8Array, prefix: Uint8Array): boolean {
+  if (bytes.byteLength < prefix.byteLength) return false;
+  for (let i = 0; i < prefix.byteLength; i++) {
+    if (bytes[i] !== prefix[i]) return false;
+  }
+  return true;
+}
+
+function sanitizeVaultEntryName(rawName: string, fallback: string): string {
+  const cleaned = rawName
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((seg) => seg && seg !== '.' && seg !== '..')
+    .join('_')
+    .trim();
+  return cleaned || fallback;
 }
 
 async function deriveAesKey(password: string, salt: Uint8Array, iterations: number, usage: KeyUsage[]): Promise<CryptoKey> {
@@ -84,22 +103,58 @@ export async function encryptFileToMorphLock(
   };
 }
 
-export async function decryptMorphLockFile(
+/**
+ * Decrypts either a v1 single-file (`MRPHL01\0`) or v2 multi-file (`MLK2`) `.morphlock` vault
+ * and returns all extracted files.
+ */
+export async function decryptMorphLockArchive(
   file: Blob,
   fallbackName: string,
   password: string
-): Promise<{name: string; mime: string; blob: Blob}> {
+): Promise<Array<{name: string; mime: string; blob: Blob}>> {
   if (!password) {
     throw new Error('Şifre çözmek için parolayı girin.');
   }
   const all = new Uint8Array(await file.arrayBuffer());
+
+  // Multi-file MLK2 capsule created via packMultiFileMorphLock
+  if (hasPrefix(all, MAGIC_MLK2)) {
+    const {unpackMultiFileMorphLock} = await import('./docOfficeExtras');
+    const {mimeFromExt} = await import('../data/models');
+    let entries: Array<{name: string; bytes: Uint8Array}>;
+    try {
+      entries = await unpackMultiFileMorphLock(all, password);
+    } catch {
+      throw new Error('Parola yanlış veya .morphlock kapsül bütünlüğü bozulmuş.');
+    }
+    if (entries.length === 0) {
+      throw new Error('Kapsül içinde çözülecek dosya bulunamadı.');
+    }
+    return entries.map((entry, idx) => {
+      const safeName = sanitizeVaultEntryName(
+        entry.name,
+        `${fallbackName.replace(/\.morphlock$/i, '') || 'decrypted'}_${idx + 1}.bin`
+      );
+      const ext = safeName.includes('.') ? safeName.split('.').pop() || '' : '';
+      const mime = mimeFromExt(ext) || 'application/octet-stream';
+      const ab = entry.bytes.buffer.slice(
+        entry.bytes.byteOffset,
+        entry.bytes.byteOffset + entry.bytes.byteLength
+      ) as ArrayBuffer;
+      return {
+        name: safeName,
+        mime,
+        blob: new Blob([ab], {type: mime}),
+      };
+    });
+  }
+
+  // Legacy/single-file v1 MRPHL01\0 format
   if (all.byteLength <= HEADER_LEN + 20) {
     throw new Error('Geçersiz veya bozuk .morphlock dosyası.');
   }
-  for (let i = 0; i < MAGIC.length; i++) {
-    if (all[i] !== MAGIC[i]) {
-      throw new Error('Bu dosya Morph (.morphlock) AES-256-GCM biçiminde değil.');
-    }
+  if (!hasPrefix(all, MAGIC)) {
+    throw new Error('Bu dosya Morph (.morphlock) AES-256-GCM biçiminde değil.');
   }
   const salt = all.slice(8, 24);
   const iv = all.slice(24, 36);
@@ -126,12 +181,40 @@ export async function decryptMorphLockFile(
   const metaText = new TextDecoder().decode(plain.slice(4, 4 + metaLen));
   const meta = JSON.parse(metaText) as {name?: string; mime?: string};
   const payload = plain.slice(4 + metaLen);
-  const restoredName = (meta.name || fallbackName.replace(/\.morphlock$/i, '') || 'decrypted.bin').trim();
+  const restoredName = sanitizeVaultEntryName(
+    meta.name || fallbackName.replace(/\.morphlock$/i, '') || 'decrypted.bin',
+    'decrypted.bin'
+  );
   const restoredMime = meta.mime || 'application/octet-stream';
 
+  return [
+    {
+      name: restoredName,
+      mime: restoredMime,
+      blob: new Blob([payload], {type: restoredMime}),
+    },
+  ];
+}
+
+export async function decryptMorphLockFile(
+  file: Blob,
+  fallbackName: string,
+  password: string
+): Promise<{name: string; mime: string; blob: Blob}> {
+  const entries = await decryptMorphLockArchive(file, fallbackName, password);
+  if (entries.length === 1) {
+    return entries[0];
+  }
+  const JSZip = (await import('jszip')).default;
+  const zip = new JSZip();
+  for (const item of entries) {
+    zip.file(item.name, await item.blob.arrayBuffer());
+  }
+  const zipBlob = await zip.generateAsync({type: 'blob', compression: 'DEFLATE'});
+  const baseName = fallbackName.replace(/\.morphlock$/i, '') || 'morph-vault';
   return {
-    name: restoredName,
-    mime: restoredMime,
-    blob: new Blob([payload], {type: restoredMime}),
+    name: `${baseName}.zip`,
+    mime: 'application/zip',
+    blob: zipBlob,
   };
 }

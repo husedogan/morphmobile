@@ -2231,7 +2231,7 @@ export const ToolFlow: React.FC<ToolFlowProps> = ({
           expTimelineWaveformStyleEnabled={
             !simpleMode && Boolean(prefs?.expTimelineWaveformStyleEnabled)
           }
-          expTimelineWaveformStyle={prefs?.expTimelineWaveformStyle ?? 'mountain'}
+          expTimelineWaveformStyle={prefs?.expTimelineWaveformStyle ?? 'bars'}
           onChangeTimelineWaveformStyle={
             onChangePrefs
               ? (style) =>

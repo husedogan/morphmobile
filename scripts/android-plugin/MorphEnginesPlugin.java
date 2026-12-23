@@ -1,6 +1,7 @@
 package com.morphstudio.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -4973,6 +4974,8 @@ public class MorphEnginesPlugin extends Plugin {
         final String processId = call.getString("processId", "disk-" + System.currentTimeMillis());
         // [Roadmap 2.10, 2.11, 3C] Auto network resume, bandwidth rate limit, resumeHashKey refresh, auto subfolder
         final boolean autoNetworkResume = !Boolean.FALSE.equals(call.getBoolean("autoNetworkResume", true));
+        final boolean integrityGuard = !Boolean.FALSE.equals(call.getBoolean("integrityGuard", true));
+        final boolean tokenRefresh = !Boolean.FALSE.equals(call.getBoolean("tokenRefresh", true));
         final Integer rateLimitObj = call.getInt("rateLimitKbps", 0);
         final int rateLimitKbps = rateLimitObj != null ? Math.max(0, rateLimitObj) : 0;
         final String resumeHashKeyRaw = call.getString("resumeHashKey", "");
@@ -5356,9 +5359,11 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                 }
                 if (!useMulti) {
-                    // Sequential single-stream download (with resume + HTTP 429 retry/countdown)
+                    // Sequential single-stream download (with resume + HTTP 429 retry/countdown + tokenRefresh cookie retry)
                     IOException seqLastErr = null;
                     boolean seqCompleted = false;
+                    String seqActiveCookie = effCookie;
+                    boolean seqTokenRefreshed = false;
                     for (int seqAttempt = 0; seqAttempt < 4; seqAttempt++) {
                         if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                         long existing = (acceptRanges && partFile.exists() && (totalBytes <= 0 || partFile.length() < totalBytes)) ? partFile.length() : 0L;
@@ -5368,7 +5373,7 @@ public class MorphEnginesPlugin extends Plugin {
                             hdr.put("Range", "bytes=" + existing + "-");
                         }
                         if (!effOrigin.isEmpty()) hdr.put("Origin", effOrigin);
-                        if (!effCookie.isEmpty()) hdr.put("Cookie", effCookie);
+                        if (!seqActiveCookie.isEmpty()) hdr.put("Cookie", seqActiveCookie);
                         HttpURLConnection conn = null;
                         long written = existing;
                         try {
@@ -5448,6 +5453,14 @@ public class MorphEnginesPlugin extends Plugin {
                                 || (seqIo.getMessage() != null && seqIo.getMessage().contains("HTTP 429"));
                             if (seqIo instanceof HttpStatusException) {
                                 int hs = ((HttpStatusException) seqIo).statusCode;
+                                if ((hs == 401 || hs == 403) && tokenRefresh && !seqTokenRefreshed) {
+                                    seqTokenRefreshed = true;
+                                    String refreshed = sanitizeHeaderValue(getMergedCookieForUrl(finalUrl, ref), 4096);
+                                    if (!refreshed.isEmpty() && !refreshed.equals(seqActiveCookie)) {
+                                        seqActiveCookie = refreshed;
+                                        continue;
+                                    }
+                                }
                                 if (hs == 401 || hs == 403 || hs == 404 || hs == 410) {
                                     throw seqIo;
                                 }
@@ -5498,6 +5511,12 @@ public class MorphEnginesPlugin extends Plugin {
 
                 if (!partFile.exists() || partFile.length() <= 0) {
                     throw new IOException("İndirilen dosya boş.");
+                }
+                if (integrityGuard) {
+                    String lowerResolved = resolvedName != null ? resolvedName.toLowerCase(Locale.ROOT) : "";
+                    if (!lowerResolved.endsWith(".html") && !lowerResolved.endsWith(".htm") && !lowerResolved.endsWith(".xhtml")) {
+                        verifyDownloadedMediaIntegrity(partFile);
+                    }
                 }
 
                 String finalMime = guessMimeFromFile(resolvedName);
@@ -6394,6 +6413,9 @@ public class MorphEnginesPlugin extends Plugin {
                 verifyEv.put("line", "Dosya doğrulanıyor…");
                 notifyListeners("ytdlpProgress", verifyEv);
                 updateDownloadServiceProgressSafe(appCtx, "Dosya doğrulanıyor…", 98);
+                if (integrityGuard && !"file".equalsIgnoreCase(mode)) {
+                    verifyDownloadedMediaIntegrity(produced);
+                }
 
                 File docsMorph = getPublicMorphSubDir(appCtx, autoSubFolder ? resolveSubFolderForMode(mode, produced.getName()) : "");
                 String cleanName = sanitizeFileName(produced.getName());
@@ -7359,6 +7381,23 @@ public class MorphEnginesPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    private static boolean isHostInAllowlist(String rawUrl, Set<String> allowlistHosts) {
+        if (rawUrl == null || allowlistHosts == null || allowlistHosts.isEmpty()) return false;
+        try {
+            String host = Uri.parse(rawUrl).getHost();
+            if (host == null || host.isEmpty()) return false;
+            String lowerHost = host.toLowerCase(Locale.ROOT);
+            for (String allowed : allowlistHosts) {
+                if (allowed == null || allowed.isEmpty()) continue;
+                if (lowerHost.equals(allowed) || lowerHost.endsWith("." + allowed)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     @PluginMethod
     public void openMediaSnifferBrowser(PluginCall call) {
         String rawUrl = call.getString("url", "");
@@ -7381,9 +7420,39 @@ public class MorphEnginesPlugin extends Plugin {
         final boolean showStatusBar = !Boolean.FALSE.equals(call.getBoolean("showStatusBar", true));
         final boolean startDesktop = Boolean.TRUE.equals(call.getBoolean("defaultDesktop", false));
         final boolean optFullHeaders = !Boolean.FALSE.equals(call.getBoolean("fullHeaders", true));
+        final boolean optDualCookies = !Boolean.FALSE.equals(call.getBoolean("dualCookies", true));
         final boolean optAdBlockShield = !Boolean.FALSE.equals(call.getBoolean("adBlockShield", true));
         final boolean optDomGrabber = !Boolean.FALSE.equals(call.getBoolean("domGrabber", true));
+        final boolean optSmartRanker = !Boolean.FALSE.equals(call.getBoolean("smartRanker", true));
         final boolean optManifestCache = !Boolean.FALSE.equals(call.getBoolean("manifestCache", true));
+        final boolean optEphemeral = Boolean.TRUE.equals(call.getBoolean("ephemeral", false));
+        final Set<String> allowlistHosts = new HashSet<>();
+        JSArray rawAllowlist = call.getArray("allowlist");
+        if (rawAllowlist != null) {
+            for (int i = 0; i < rawAllowlist.length(); i++) {
+                String entry = rawAllowlist.optString(i, "").trim().toLowerCase(Locale.ROOT);
+                entry = entry.replaceFirst("^https?://", "");
+                int slash = entry.indexOf('/');
+                if (slash >= 0) entry = entry.substring(0, slash);
+                if (!entry.isEmpty()) allowlistHosts.add(entry);
+            }
+        }
+        final List<String> bookmarkLabels = new ArrayList<>();
+        final List<String> bookmarkUrls = new ArrayList<>();
+        JSArray rawBookmarks = call.getArray("bookmarks");
+        if (rawBookmarks != null) {
+            for (int i = 0; i < rawBookmarks.length(); i++) {
+                JSONObject bmObj = rawBookmarks.optJSONObject(i);
+                if (bmObj != null) {
+                    String bUrl = bmObj.optString("url", "").trim();
+                    String bLbl = bmObj.optString("label", "").trim();
+                    if (!bUrl.isEmpty() && (bUrl.startsWith("http://") || bUrl.startsWith("https://"))) {
+                        bookmarkLabels.add(bLbl.isEmpty() ? bUrl : bLbl);
+                        bookmarkUrls.add(bUrl);
+                    }
+                }
+            }
+        }
         final Activity activity = getActivity();
         if (activity == null) {
             call.reject("Activity unavailable");
@@ -7393,6 +7462,7 @@ public class MorphEnginesPlugin extends Plugin {
         activity.runOnUiThread(() -> {
             final Map<String, JSObject> captured = Collections.synchronizedMap(new LinkedHashMap<>());
             final AtomicBoolean resolved = new AtomicBoolean(false);
+            final AtomicInteger blockedTrackerCount = new AtomicInteger(0);
             final AtomicBoolean desktopMode = new AtomicBoolean(startDesktop);
             final AtomicBoolean sheetOpen = new AtomicBoolean(false);
             final String[] currentPage = new String[]{startUrl};
@@ -7479,8 +7549,24 @@ public class MorphEnginesPlugin extends Plugin {
             closeBtn.setMinimumWidth(0);
             closeBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 36), dp(activity, 36)));
 
+            final Button bookmarksBtn = !bookmarkUrls.isEmpty() ? new Button(activity) : null;
+            if (bookmarksBtn != null) {
+                bookmarksBtn.setText("★");
+                bookmarksBtn.setTextSize(14f);
+                bookmarksBtn.setTextColor(Color.parseColor("#FDE68A"));
+                bookmarksBtn.setBackground(makeRoundedBg(Color.parseColor("#181826"), dp(activity, 17), Color.parseColor("#2A2A3E"), dp(activity, 1)));
+                bookmarksBtn.setPadding(0, 0, 0, 0);
+                bookmarksBtn.setMinimumWidth(0);
+                LinearLayout.LayoutParams bmLp = new LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34));
+                bmLp.setMargins(0, 0, dp(activity, 6), 0);
+                bookmarksBtn.setLayoutParams(bmLp);
+            }
+
             bar.addView(backBtn);
             bar.addView(reloadBtn);
+            if (bookmarksBtn != null) {
+                bar.addView(bookmarksBtn);
+            }
             bar.addView(urlInput);
             if (showUaToggle) {
                 bar.addView(desktopBtn);
@@ -7497,6 +7583,23 @@ public class MorphEnginesPlugin extends Plugin {
 
             final WebView webView = new WebView(activity);
             activeWebViews.add(new WeakReference<>(webView));
+            if (bookmarksBtn != null) {
+                bookmarksBtn.setOnClickListener(v -> {
+                    CharSequence[] labelsArr = bookmarkLabels.toArray(new CharSequence[0]);
+                    new AlertDialog.Builder(activity)
+                        .setTitle("Yer İmleri")
+                        .setItems(labelsArr, (dlg, which) -> {
+                            if (which >= 0 && which < bookmarkUrls.size()) {
+                                String targetBm = bookmarkUrls.get(which);
+                                urlInput.setText(targetBm);
+                                currentPage[0] = targetBm;
+                                webView.loadUrl(targetBm);
+                            }
+                        })
+                        .setNegativeButton("Kapat", null)
+                        .show();
+                });
+            }
             try {
                 CookieManager cm = CookieManager.getInstance();
                 cm.setAcceptCookie(true);
@@ -7745,18 +7848,20 @@ public class MorphEnginesPlugin extends Plugin {
                         snap.visible.add(cand);
                     }
                 }
-                Collections.sort(snap.visible, (a, b) -> {
-                    int pa = a.optBoolean("isMasterHls", false) ? 0
-                        : ("audio".equals(a.optString("kind", "")) ? 4
-                        : (a.optBoolean("isHls", false) ? 1
-                        : ("video".equals(a.optString("kind", "")) ? 2 : 3)));
-                    int pb = b.optBoolean("isMasterHls", false) ? 0
-                        : ("audio".equals(b.optString("kind", "")) ? 4
-                        : (b.optBoolean("isHls", false) ? 1
-                        : ("video".equals(b.optString("kind", "")) ? 2 : 3)));
-                    if (pa != pb) return Integer.compare(pa, pb);
-                    return Long.compare(b.optLong("sizeBytes", 0L), a.optLong("sizeBytes", 0L));
-                });
+                if (optSmartRanker) {
+                    Collections.sort(snap.visible, (a, b) -> {
+                        int pa = a.optBoolean("isMasterHls", false) ? 0
+                            : ("audio".equals(a.optString("kind", "")) ? 4
+                            : (a.optBoolean("isHls", false) ? 1
+                            : ("video".equals(a.optString("kind", "")) ? 2 : 3)));
+                        int pb = b.optBoolean("isMasterHls", false) ? 0
+                            : ("audio".equals(b.optString("kind", "")) ? 4
+                            : (b.optBoolean("isHls", false) ? 1
+                            : ("video".equals(b.optString("kind", "")) ? 2 : 3)));
+                        if (pa != pb) return Integer.compare(pa, pb);
+                        return Long.compare(b.optLong("sizeBytes", 0L), a.optLong("sizeBytes", 0L));
+                    });
+                }
                 return snap;
             };
 
@@ -7768,8 +7873,17 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                     if (!resolved.compareAndSet(false, true)) return;
                     try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                            CookieManager.getInstance().flush();
+                        CookieManager cm = CookieManager.getInstance();
+                        if (optEphemeral) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                                cm.removeAllCookies(null);
+                                cm.flush();
+                            } else {
+                                //noinspection deprecation
+                                cm.removeAllCookie();
+                            }
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            cm.flush();
                         }
                     } catch (Throwable ignored) {
                     }
@@ -7818,6 +7932,7 @@ public class MorphEnginesPlugin extends Plugin {
 
                     JSObject res = new JSObject();
                     res.put("streams", arr);
+                    res.put("blockedCount", blockedTrackerCount.get());
                     if (autoDownloadObj != null) {
                         res.put("autoDownloadStream", autoDownloadObj);
                     }
@@ -8319,9 +8434,17 @@ public class MorphEnginesPlugin extends Plugin {
                 ) {
                     if (resolved.get()) return;
                     if (reqUrl == null || !reqUrl.startsWith("http")) return;
-                    if (isLikelyAdOrRedirectUrl(reqUrl)) return;
+                    if (isLikelyAdOrRedirectUrl(reqUrl) && !isHostInAllowlist(reqUrl, allowlistHosts)) return;
                     final String effUa = activeUa[0];
-                    final String effCookie = getMergedCookieForUrl(reqUrl, referer);
+                    String singleUrlCookie = "";
+                    if (!optDualCookies) {
+                        try {
+                            String sc = CookieManager.getInstance().getCookie(reqUrl);
+                            if (sc != null) singleUrlCookie = sc;
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    final String effCookie = optDualCookies ? getMergedCookieForUrl(reqUrl, referer) : singleUrlCookie;
                     final String pathPart = Uri.parse(reqUrl).getLastPathSegment();
                     final String rawLabel = (pathPart != null && !pathPart.isEmpty()) ? pathPart : (ext + " Stream");
                     final String pageTitleSnap = currentPageTitle[0];
@@ -8371,7 +8494,7 @@ public class MorphEnginesPlugin extends Plugin {
                                 }
                                 if (resolved.get()) return;
 
-                                String headTxt = getCachedHlsManifest(reqUrl);
+                                String headTxt = optManifestCache ? getCachedHlsManifest(reqUrl) : null;
                                 boolean detectedHls = initiallyHls || (headTxt != null && headTxt.trim().startsWith("#EXTM3U"));
                                 String ctRaw = detectedHls ? "application/vnd.apple.mpegurl" : "";
                                 long totalLen = 0L;
@@ -8449,7 +8572,7 @@ public class MorphEnginesPlugin extends Plugin {
                                     headTxt = readTotal > 0 ? new String(sniffBuf, 0, readTotal, StandardCharsets.UTF_8) : "";
                                     if (headTxt.trim().startsWith("#EXTM3U")) {
                                         detectedHls = true;
-                                        if (hitEof) {
+                                        if (hitEof && optManifestCache) {
                                             putCachedHlsManifest(reqUrl, headTxt);
                                             if (!finalProbeUrl.equals(reqUrl)) {
                                                 putCachedHlsManifest(finalProbeUrl, headTxt);
@@ -8650,7 +8773,7 @@ public class MorphEnginesPlugin extends Plugin {
                 public void reportStreamBody(String rawStreamUrl, String kindHint, String extHint, String pageRef, String bodyText) {
                     if (resolved.get()) return;
                     if (rawStreamUrl == null || !rawStreamUrl.startsWith("http")) return;
-                    if (bodyText != null && !bodyText.isEmpty()) {
+                    if (optManifestCache && bodyText != null && !bodyText.isEmpty()) {
                         putCachedHlsManifest(rawStreamUrl, bodyText);
                     }
                     String cleanExt = (extHint != null && !extHint.isEmpty()) ? extHint.toUpperCase(Locale.ROOT) : "M3U8";
@@ -8865,8 +8988,9 @@ public class MorphEnginesPlugin extends Plugin {
                         if (!reqUrl.startsWith("http")) {
                             return super.shouldInterceptRequest(view, request);
                         }
-                        if (isLikelyAdOrRedirectUrl(reqUrl)) {
+                        if (isLikelyAdOrRedirectUrl(reqUrl) && !isHostInAllowlist(reqUrl, allowlistHosts)) {
                             if (optAdBlockShield && !request.isForMainFrame()) {
+                                blockedTrackerCount.incrementAndGet();
                                 return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                             }
                             return super.shouldInterceptRequest(view, request);
@@ -9731,6 +9855,23 @@ public class MorphEnginesPlugin extends Plugin {
         AtomicBoolean cancelFlag,
         HlsRateLimiter rateLimiter
     ) throws IOException, InterruptedException {
+        return downloadBinaryToFileWithRetry(urlStr, outFile, referer, ua, baseExtraHdr, aesKey, aesIv, rangeHeader, cancelFlag, rateLimiter, null, false);
+    }
+
+    private long downloadBinaryToFileWithRetry(
+        String urlStr,
+        File outFile,
+        String referer,
+        String ua,
+        Map<String, String> baseExtraHdr,
+        byte[] aesKey,
+        byte[] aesIv,
+        String rangeHeader,
+        AtomicBoolean cancelFlag,
+        HlsRateLimiter rateLimiter,
+        Context appCtx,
+        boolean autoNetworkResume
+    ) throws IOException, InterruptedException {
         IOException lastErr = null;
         final int maxAttempts = 7;
         final String pid = rateLimiter != null ? rateLimiter.processId : null;
@@ -9817,15 +9958,19 @@ public class MorphEnginesPlugin extends Plugin {
                 if (rateLimiter != null) rateLimiter.releaseSequential(acquiredSeq);
             }
             if (shouldSleepRetry) {
-                long backoff = (is429 && rateLimiter != null)
-                    ? 160L
-                    : (is429
-                        ? Math.min(9000L, Math.max(retryAfterMs, 1200L * (1L << Math.min(attempt, 3))))
-                        : 500L * (attempt + 1));
-                long endWait = System.currentTimeMillis() + backoff + ThreadLocalRandom.current().nextLong(220L);
-                while (System.currentTimeMillis() < endWait) {
-                    if (cancelFlag.get()) throw new InterruptedException("Cancelled");
-                    Thread.sleep(Math.min(300L, endWait - System.currentTimeMillis()));
+                if (autoNetworkResume && !is429 && appCtx != null && !isDeviceNetworkAvailable(appCtx)) {
+                    waitForNetworkReconnect(appCtx, cancelFlag, 90_000L, null);
+                } else {
+                    long backoff = (is429 && rateLimiter != null)
+                        ? 160L
+                        : (is429
+                            ? Math.min(9000L, Math.max(retryAfterMs, 1200L * (1L << Math.min(attempt, 3))))
+                            : 500L * (attempt + 1));
+                    long endWait = System.currentTimeMillis() + backoff + ThreadLocalRandom.current().nextLong(220L);
+                    while (System.currentTimeMillis() < endWait) {
+                        if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                        Thread.sleep(Math.min(300L, endWait - System.currentTimeMillis()));
+                    }
                 }
             }
         }
@@ -10008,6 +10153,19 @@ public class MorphEnginesPlugin extends Plugin {
         AtomicBoolean cancelFlag,
         HlsRateLimiter rateLimiter
     ) throws IOException, InterruptedException {
+        return parseHlsMediaPlaylist(playlistUrl, manifest, ref, ua, extraHdr, cancelFlag, rateLimiter, true);
+    }
+
+    private HlsParsedPlaylist parseHlsMediaPlaylist(
+        String playlistUrl,
+        String manifest,
+        String ref,
+        String ua,
+        Map<String, String> extraHdr,
+        AtomicBoolean cancelFlag,
+        HlsRateLimiter rateLimiter,
+        boolean allowFmp4Aes
+    ) throws IOException, InterruptedException {
         HlsParsedPlaylist parsed = new HlsParsedPlaylist();
         byte[] currentKey = null;
         String currentIvHex = "";
@@ -10024,6 +10182,9 @@ public class MorphEnginesPlugin extends Plugin {
                 continue;
             }
             if (upperL.startsWith("#EXT-X-MAP:")) {
+                if (!allowFmp4Aes) {
+                    throw new IOException("HLS fMP4 (EXT-X-MAP) desteği ayarlardan kapatılmış.");
+                }
                 int uIdx = l.indexOf("URI=\"");
                 if (uIdx >= 0) {
                     int endQ = l.indexOf('"', uIdx + 5);
@@ -10063,6 +10224,9 @@ public class MorphEnginesPlugin extends Plugin {
                     currentKey = null;
                     currentIvHex = "";
                 } else if (upperL.contains("METHOD=AES-128")) {
+                    if (!allowFmp4Aes) {
+                        throw new IOException("HLS AES-128 şifre çözme desteği ayarlardan kapatılmış.");
+                    }
                     int uIdx = l.indexOf("URI=\"");
                     if (uIdx >= 0) {
                         int endQ = l.indexOf('"', uIdx + 5);
@@ -10117,7 +10281,9 @@ public class MorphEnginesPlugin extends Plugin {
         int globalSegOffset,
         int globalTotalSegs,
         boolean hlsResume,
-        RateLimitThrottle throttle
+        RateLimitThrottle throttle,
+        Context appCtx,
+        boolean autoNetworkResume
     ) throws Exception {
         int totalSegs = pl.segUrls.size();
         final int displayTotalSegs = Math.max(totalSegs, globalTotalSegs);
@@ -10129,7 +10295,7 @@ public class MorphEnginesPlugin extends Plugin {
             File initFile = new File(stageDir, prefix + "_init.mp4");
             if (!(hlsResume && initFile.isFile() && initFile.length() > 0L)) {
                 File initTmp = new File(stageDir, prefix + "_init.mp4.tmp");
-                downloadBinaryToFileWithRetry(pl.mapInitUrl, initTmp, ref, ua, extraHdr, null, null, pl.mapInitRange, cancelFlag, rateLimiter);
+                downloadBinaryToFileWithRetry(pl.mapInitUrl, initTmp, ref, ua, extraHdr, null, null, pl.mapInitRange, cancelFlag, rateLimiter, appCtx, autoNetworkResume);
                 if (!initTmp.renameTo(initFile)) {
                     moveOrCopyFile(initTmp, initFile);
                     //noinspection ResultOfMethodCallIgnored
@@ -10154,7 +10320,7 @@ public class MorphEnginesPlugin extends Plugin {
                     b = segFile.length();
                 } else {
                     File segTmp = new File(stageDir, segFile.getName() + ".tmp");
-                    b = downloadBinaryToFileWithRetry(segUrl, segTmp, ref, ua, extraHdr, sKey, sIv, sRange, cancelFlag, rateLimiter);
+                    b = downloadBinaryToFileWithRetry(segUrl, segTmp, ref, ua, extraHdr, sKey, sIv, sRange, cancelFlag, rateLimiter, appCtx, autoNetworkResume);
                     if (throttle != null && b > 0L) {
                         throttle.consume((int) Math.min(Integer.MAX_VALUE, b), cancelFlag);
                     }
@@ -10218,6 +10384,9 @@ public class MorphEnginesPlugin extends Plugin {
         final String titleHint = call.getString("title", "morph-hls");
         final boolean rateLimited = Boolean.TRUE.equals(call.getBoolean("rateLimited", false));
         final boolean hlsResume = !Boolean.FALSE.equals(call.getBoolean("hlsResume", true));
+        final boolean hlsFmp4Aes = !Boolean.FALSE.equals(call.getBoolean("hlsFmp4Aes", true));
+        final boolean manifestCache = !Boolean.FALSE.equals(call.getBoolean("manifestCache", true));
+        final boolean autoNetworkResume = !Boolean.FALSE.equals(call.getBoolean("autoNetworkResume", true));
         final boolean integrityGuard = !Boolean.FALSE.equals(call.getBoolean("integrityGuard", true));
         final JSObject callExtraHeaders = call.getObject("extraHeaders");
         final Integer fragsObj = call.getInt("concurrentFragments", 4);
@@ -10300,7 +10469,7 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                 }
 
-                String manifest = getCachedHlsManifest(activeUrl);
+                String manifest = manifestCache ? getCachedHlsManifest(activeUrl) : null;
                 if (manifest == null) {
                     String[] rootResp = splitBodyAndFinalUrl(
                         fetchTextHttpWithFinalUrl(activeUrl, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter).finalUrl,
@@ -10368,7 +10537,7 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                     if (!bestRel.isEmpty()) {
                         activeUrl = resolveRelativeUrl(activeUrl, bestRel);
-                        String cachedVar = getCachedHlsManifest(activeUrl);
+                        String cachedVar = manifestCache ? getCachedHlsManifest(activeUrl) : null;
                         if (cachedVar != null) {
                             manifest = cachedVar;
                         } else {
@@ -10382,14 +10551,14 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                 }
 
-                HlsParsedPlaylist videoPl = parseHlsMediaPlaylist(activeUrl, manifest, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter);
+                HlsParsedPlaylist videoPl = parseHlsMediaPlaylist(activeUrl, manifest, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter, hlsFmp4Aes);
                 if (videoPl.segUrls.isEmpty()) {
                     // Fallback to fresh live fetch in case cached manifest was incomplete
                     String[] retryResp = splitBodyAndFinalUrl(
                         fetchTextHttpWithFinalUrl(activeUrl, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter).finalUrl,
                         activeUrl
                     );
-                    videoPl = parseHlsMediaPlaylist(retryResp[1], retryResp[0], ref, ua, hlsExtraHdr, cancelFlag, rateLimiter);
+                    videoPl = parseHlsMediaPlaylist(retryResp[1], retryResp[0], ref, ua, hlsExtraHdr, cancelFlag, rateLimiter, hlsFmp4Aes);
                 }
                 if (videoPl.segUrls.isEmpty()) {
                     throw new IOException("HLS listesinde indirilebilir segment bulunamadı.");
@@ -10398,7 +10567,7 @@ public class MorphEnginesPlugin extends Plugin {
                 HlsParsedPlaylist audioPl = null;
                 if (!audioPlaylistUrl.isEmpty()) {
                     try {
-                        String cachedAud = getCachedHlsManifest(audioPlaylistUrl);
+                        String cachedAud = manifestCache ? getCachedHlsManifest(audioPlaylistUrl) : null;
                         String aBody = cachedAud;
                         String aFinal = audioPlaylistUrl;
                         if (aBody == null) {
@@ -10409,7 +10578,7 @@ public class MorphEnginesPlugin extends Plugin {
                             aBody = aResp[0];
                             aFinal = aResp[1];
                         }
-                        HlsParsedPlaylist parsedAudio = parseHlsMediaPlaylist(aFinal, aBody, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter);
+                        HlsParsedPlaylist parsedAudio = parseHlsMediaPlaylist(aFinal, aBody, ref, ua, hlsExtraHdr, cancelFlag, rateLimiter, hlsFmp4Aes);
                         if (!parsedAudio.segUrls.isEmpty()) {
                             audioPl = parsedAudio;
                         }
@@ -10431,14 +10600,14 @@ public class MorphEnginesPlugin extends Plugin {
                 String vidExt = videoPl.hasFmp4 ? ".mp4" : (firstVidSeg.endsWith(".aac") ? ".aac" : ".ts");
                 File combinedVideo = new File(stageDir, "combined_v" + vidExt);
                 float vSpan = audioPl != null ? 58f : 80f;
-                downloadHlsTrackFile(videoPl, stageDir, "vseg", combinedVideo, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 0f, vSpan, totalBytes, hlsTransferStartMs, 0, combinedTotalSegs, effectiveHlsResume, hlsThrottle);
+                downloadHlsTrackFile(videoPl, stageDir, "vseg", combinedVideo, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 0f, vSpan, totalBytes, hlsTransferStartMs, 0, combinedTotalSegs, effectiveHlsResume, hlsThrottle, appCtx, autoNetworkResume);
 
                 File combinedAudio = null;
                 if (audioPl != null) {
                     String firstAudSeg = audioPl.segUrls.get(0).split("\\?")[0].toLowerCase(Locale.ROOT);
                     String audExt = audioPl.hasFmp4 ? ".mp4" : (firstAudSeg.endsWith(".aac") ? ".aac" : (firstAudSeg.endsWith(".mp3") ? ".mp3" : ".ts"));
                     combinedAudio = new File(stageDir, "combined_a" + audExt);
-                    downloadHlsTrackFile(audioPl, stageDir, "aseg", combinedAudio, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 58f, 22f, totalBytes, hlsTransferStartMs, videoSegCount, combinedTotalSegs, effectiveHlsResume, hlsThrottle);
+                    downloadHlsTrackFile(audioPl, stageDir, "aseg", combinedAudio, ref, ua, hlsExtraHdr, segPool, cancelFlag, rateLimiter, latestPctHundredths, processId, 58f, 22f, totalBytes, hlsTransferStartMs, videoSegCount, combinedTotalSegs, effectiveHlsResume, hlsThrottle, appCtx, autoNetworkResume);
                 }
 
                 emitNewPipeProgress(processId, 80f, "MP4 video ve ses birleştiriliyor…");
@@ -10469,6 +10638,18 @@ public class MorphEnginesPlugin extends Plugin {
                 }
 
                 if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                if (integrityGuard) {
+                    emitNewPipeProgress(processId, 98f, "Dosya doğrulanıyor…");
+                    try {
+                        verifyDownloadedMediaIntegrity(outFile);
+                    } catch (IOException vErr) {
+                        if (outFile.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            outFile.delete();
+                        }
+                        throw vErr;
+                    }
+                }
                 emitNewPipeProgress(processId, 99f, "Kaydediliyor…");
                 String outMime = guessMimeFromFile(outFile.getName());
                 try {
@@ -10660,9 +10841,24 @@ public class MorphEnginesPlugin extends Plugin {
         AtomicBoolean cancelFlag,
         ByteProgressListener onProgress
     ) throws IOException, InterruptedException {
+        downloadStreamWithHeadersToFile(streamUrl, destFile, referer, ua, baseExtraHdr, cancelFlag, onProgress, null, false);
+    }
+
+    private void downloadStreamWithHeadersToFile(
+        String streamUrl,
+        File destFile,
+        String referer,
+        String ua,
+        Map<String, String> baseExtraHdr,
+        AtomicBoolean cancelFlag,
+        ByteProgressListener onProgress,
+        Context appCtx,
+        boolean autoNetworkResume
+    ) throws IOException, InterruptedException {
         long downloaded = 0L;
         long totalBytes = -1L;
         boolean append = false;
+        int consecutiveErrs = 0;
         while (true) {
             if (cancelFlag.get()) throw new InterruptedException("Cancelled");
             Map<String, String> hdr = new HashMap<>();
@@ -10672,10 +10868,11 @@ public class MorphEnginesPlugin extends Plugin {
                 : (downloaded + RANGE_CHUNK_BYTES - 1);
             hdr.put("Range", "bytes=" + downloaded + "-" + rangeEnd);
 
-            RedirectResult rr = openFollowingRedirectsEx("GET", streamUrl, referer, ua, hdr, 30000);
-            HttpURLConnection conn = rr.conn;
+            HttpURLConnection conn = null;
             boolean isPartial;
             try {
+                RedirectResult rr = openFollowingRedirectsEx("GET", streamUrl, referer, ua, hdr, 30000);
+                conn = rr.conn;
                 int status = conn.getResponseCode();
                 isPartial = (status == HttpURLConnection.HTTP_PARTIAL);
                 if (isPartial && totalBytes <= 0) {
@@ -10714,8 +10911,21 @@ public class MorphEnginesPlugin extends Plugin {
                         }
                     }
                 }
+                consecutiveErrs = 0;
+            } catch (IOException ioe) {
+                if (cancelFlag.get()) throw new InterruptedException("Cancelled");
+                consecutiveErrs++;
+                if (!autoNetworkResume || consecutiveErrs > 3) {
+                    throw ioe;
+                }
+                if (appCtx != null && !isDeviceNetworkAvailable(appCtx)) {
+                    waitForNetworkReconnect(appCtx, cancelFlag, 90_000L, null);
+                } else {
+                    Thread.sleep(Math.min(4000L, 1000L * consecutiveErrs));
+                }
+                continue;
             } finally {
-                conn.disconnect();
+                if (conn != null) conn.disconnect();
             }
             if (onProgress != null) onProgress.onProgress(downloaded, totalBytes);
             append = true;
@@ -10824,6 +11034,8 @@ public class MorphEnginesPlugin extends Plugin {
         final String cookie = call.getString("cookie", "");
         final String customUa = call.getString("userAgent", "");
         final String titleHint = call.getString("title", "morph-dash");
+        final boolean manifestCache = !Boolean.FALSE.equals(call.getBoolean("manifestCache", true));
+        final boolean autoNetworkResume = !Boolean.FALSE.equals(call.getBoolean("autoNetworkResume", true));
         final boolean integrityGuard = !Boolean.FALSE.equals(call.getBoolean("integrityGuard", true));
         final JSObject callExtraHeaders = call.getObject("extraHeaders");
         final String processId = call.getString("processId", "dash-" + System.currentTimeMillis());
@@ -10865,7 +11077,7 @@ public class MorphEnginesPlugin extends Plugin {
                     }
                 }
                 String activeUrl = url.trim();
-                String mpdBody = getCachedHlsManifest(activeUrl);
+                String mpdBody = manifestCache ? getCachedHlsManifest(activeUrl) : null;
                 if (mpdBody == null || mpdBody.isEmpty()) {
                     HlsRateLimiter rl = new HlsRateLimiter(processId, false, n -> emitNewPipeProgress(processId, 10f, n));
                     String[] resp = splitBodyAndFinalUrl(
@@ -10906,7 +11118,7 @@ public class MorphEnginesPlugin extends Plugin {
                 downloadStreamWithHeadersToFile(bestVideoUrl, videoPart, ref, ua, extraHdr, cancelFlag, (dl, tot) -> {
                     float pct = tot > 0 ? (18f + (dl * 48f / tot)) : 42f;
                     emitNewPipeProgress(processId, pct, "DASH Video: " + formatBytesReadable(dl));
-                });
+                }, appCtx, autoNetworkResume);
                 if (integrityGuard) verifyDownloadedMediaIntegrity(videoPart);
 
                 File docsMorph = getPublicMorphDir(appCtx);
@@ -10919,7 +11131,7 @@ public class MorphEnginesPlugin extends Plugin {
                     downloadStreamWithHeadersToFile(bestAudioUrl, audioPart, ref, ua, extraHdr, cancelFlag, (dl, tot) -> {
                         float pct = tot > 0 ? (68f + (dl * 14f / tot)) : 75f;
                         emitNewPipeProgress(processId, pct, "DASH Ses: " + formatBytesReadable(dl));
-                    });
+                    }, appCtx, autoNetworkResume);
                     if (cancelFlag.get()) throw new InterruptedException("Cancelled");
                     if (integrityGuard) {
                         emitNewPipeProgress(processId, 83f, "Ses dosyası kontrol ediliyor…");

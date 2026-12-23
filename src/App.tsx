@@ -561,6 +561,16 @@ export default function App() {
   }, [prefs]);
 
   useEffect(() => {
+    const onExternalPrefsSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<Partial<Prefs>>).detail;
+      if (!detail || typeof detail !== 'object') return;
+      setPrefs((prev) => ({...prev, ...detail}));
+    };
+    window.addEventListener('morph:prefs-sync', onExternalPrefsSync);
+    return () => window.removeEventListener('morph:prefs-sync', onExternalPrefsSync);
+  }, []);
+
+  useEffect(() => {
     applyScreenOrientationPref(prefs.screenOrientationLock ?? 'auto').catch(() => {});
   }, [prefs.screenOrientationLock]);
 
@@ -5057,7 +5067,9 @@ export default function App() {
               lvl === 'technical' && !p.devJobTechnicalMode ? 'detailed' : lvl;
             return {
               ...p,
+              jobDetailLevel: safeLvl,
               expJobDetailLevel: safeLvl,
+              jobDetailedMetrics: safeLvl !== 'standard',
               expJobDetailedMetrics: safeLvl !== 'standard',
             };
           })

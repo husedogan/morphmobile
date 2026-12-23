@@ -1,5 +1,16 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.15] - Pre-release
+
+### Fixed
+- **`.morphlock` MLK2 Multi-File Vault Decryption (`fileCrypto.ts`, `processor.ts`):** Added `MLK2` container detection and `unpackMultiFileMorphLock()` wiring alongside legacy `MRPHL01` support with path-traversal sanitization so capsules created from File Actions decrypt cleanly back to all original files.
+- **Android Native Sniffer Privacy & Ranking (`morphEnginesBridge.ts`, `LinkDownloaderPro.tsx`, `WebIdmBrowserModal.tsx`, `MorphEnginesPlugin.java`):** Wired `allowlist`, `ephemeral` WebView cookie wipe, real `blockedCount` tracker counter, native toolbar bookmarks picker, `dualCookies`, and `smartRanker` into Android `openMediaSnifferBrowser`, and clarified Web/PWA iframe sandbox boundaries in the privacy drawer.
+- **Android Native Downloader Integrity, Token Refresh & Resilient Flags (`MorphEnginesPlugin.java`):** Enforced `integrityGuard` across `downloadUrlToDisk`, `downloadWithYtDlp`, and `downloadHlsToMp4`; added 401/403 `tokenRefresh` cookie retry in `downloadUrlToDisk`; gated `manifestCache` across HLS/DASH/sniffer; wired `hlsFmp4Aes` enforcement in `parseHlsMediaPlaylist`; and enabled `autoNetworkResume` reconnect waiting in HLS and DASH downloads.
+- **Video Extras Action Workflows (`VideoExtrasDrawer.tsx`):** Added real actions to **Beats** (copy points, download JSON, copy ducking filter), **Reframe** (video picker, copy filter, native/WASM FFmpeg render & export), and **Slideshow** (multi-photo picker, JSON plan export, native/WASM FFmpeg Ken Burns MP4 render).
+- **Android Native FFmpeg Acceleration (`MediaConvertersDrawer.tsx`, `ffmpegOps.ts`):** Routed Custom FFmpeg and 2-pass LUFS audio normalization through `runNativeFfmpeg()` on Android with WASM fallback, and switched `video_speed` / `video_reverse` audio probing to lightweight metadata probing (`probeVideoHasAudioLite`) when native FFmpeg is available.
+- **Stylized QR SVG Export, PDF Batch OCR Cache & Native EXIF Audit (`qrStylizer.ts`, `QrStudioModal.tsx`, `PdfDirectEditModal.tsx`, `LibrarySmartDrawer.tsx`):** Added `renderStylizedQrSvg()` matching module shapes, circular eyes, and gradients; cached per-page OCR blocks during Batch OCR so switching pages retains recognized text; and hydrated Android disk-backed images via `Capacitor.convertFileSrc()` in EXIF privacy audit and batch metadata strip.
+- **Settings Consistency & Backup Enum Guard (`models.ts`, `libraryDb.ts`, `prefsBackup.ts`, `SettingsProTab.tsx`, `ToolFlow.tsx`, `VideoEditor.tsx`, `App.tsx`):** Added missing `exp*` aliases to `DEFAULT_PREFS`, strictly validated `timelineWaveformStyle` on backup import, unified `'bars'` as the fallback default everywhere, and synced `VideoEditor` MediaCodec toggle and `jobDetailLevel` mirror with `App.tsx`.
+
 ## [1.4.9-beta.14] - Pre-release
 
 ### Added

@@ -9,7 +9,7 @@ import {
   mimeFromExt,
 } from '../data/models';
 import {createZipArchive, extractZipArchive} from './archiveOps';
-import {decryptMorphLockFile, encryptFileToMorphLock} from './fileCrypto';
+import {decryptMorphLockArchive, encryptFileToMorphLock} from './fileCrypto';
 import {runLocalFfmpegTool} from './ffmpegOps';
 import {BatchRenameRules, computeBatchRenamedNames, generateFileHashReportBlob} from './fileInspector';
 import {
@@ -903,8 +903,10 @@ export async function runLocalTool(
       for (let i = 0; i < targets.length; i++) {
         checkAbort();
         onProgress(i / targets.length, targets[i].name);
-        const dec = await decryptMorphLockFile(targets[i].file, targets[i].name, password);
-        outputs.push(dec);
+        const decItems = await decryptMorphLockArchive(targets[i].file, targets[i].name, password);
+        for (const dec of decItems) {
+          outputs.push(dec);
+        }
       }
       break;
     }

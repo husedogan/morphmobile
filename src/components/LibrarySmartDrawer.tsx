@@ -38,6 +38,7 @@ import {
   setItemTags,
   updateExportItemBlob,
 } from '../engine/libraryDb';
+import {Capacitor} from '@capacitor/core';
 import {hashNativeFileStreaming} from '../engine/morphEnginesBridge';
 import {isNativeApp} from '../engine/nativeBridge';
 import {useModalFocusTrap} from '../utils/focusTrap';
@@ -316,8 +317,26 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
   };
 
   const imageItemsWithBlob = items.filter(
-    (it) => it.mime.startsWith('image/') && it.blob && it.blob.size > 0
+    (it) =>
+      it.mime.startsWith('image/') &&
+      ((it.blob && it.blob.size > 0) || (isNativeApp() && Boolean(it.nativeUri)))
   );
+
+  const resolveImageBlob = async (it: ExportItem): Promise<Blob | null> => {
+    if (it.blob && it.blob.size > 0) return it.blob;
+    if (isNativeApp() && it.nativeUri) {
+      try {
+        const resp = await fetch(Capacitor.convertFileSrc(it.nativeUri));
+        if (resp.ok) {
+          const b = await resp.blob();
+          if (b && b.size > 0) return b;
+        }
+      } catch {
+        // ignore unreadable native uri
+      }
+    }
+    return null;
+  };
 
   const runExifPrivacyAudit = async () => {
     setScanningExif(true);
@@ -326,10 +345,14 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
       let gpsCount = 0;
       let c2paCount = 0;
       let aiCount = 0;
+      let scannedCount = 0;
       for (const it of imageItemsWithBlob) {
+        const imgBlob = await resolveImageBlob(it);
+        if (!imgBlob || imgBlob.size <= 0) continue;
+        scannedCount += 1;
         const [exif, deep] = await Promise.all([
-          readImageExif(it.blob),
-          inspectDeepMetadata(it.blob),
+          readImageExif(imgBlob),
+          inspectDeepMetadata(imgBlob),
         ]);
         const hasAny =
           exif.hasExif ||
@@ -340,14 +363,14 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
           deep.hasC2pa ||
           deep.hasAiPrompt;
         if (hasAny) {
-          leaks.push({item: it, exif, deep});
+          leaks.push({item: {...it, blob: imgBlob}, exif, deep});
           if (exif.gps || deep.hasGps) gpsCount += 1;
           if (deep.hasC2pa) c2paCount += 1;
           if (deep.hasAiPrompt) aiCount += 1;
         }
       }
       setExifAudit({
-        scannedCount: imageItemsWithBlob.length,
+        scannedCount,
         leaks,
         gpsCount,
         c2paCount,
@@ -366,13 +389,18 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
       let losslessCount = 0;
       const remaining: ExifAuditLeak[] = [];
       for (const entry of exifAudit.leaks) {
+        const sourceBlob = await resolveImageBlob(entry.item);
+        if (!sourceBlob || sourceBlob.size <= 0) {
+          remaining.push(entry);
+          continue;
+        }
         const isJpeg =
           entry.item.mime === 'image/jpeg' || /\.jpe?g$/i.test(entry.item.name);
         let cleanBlob: Blob | null = null;
         if (isJpeg) {
           try {
-            const stripped = await stripJpegMetadataLossless(entry.item.blob);
-            if (stripped && stripped.size > 0 && stripped.size <= entry.item.blob.size) {
+            const stripped = await stripJpegMetadataLossless(sourceBlob);
+            if (stripped && stripped.size > 0 && stripped.size <= sourceBlob.size) {
               cleanBlob = stripped;
               losslessCount += 1;
             }
@@ -381,7 +409,7 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
           }
         }
         if (!cleanBlob) {
-          cleanBlob = await stripImageMetadataViaCanvas(entry.item.blob, entry.item.mime);
+          cleanBlob = await stripImageMetadataViaCanvas(sourceBlob, entry.item.mime);
         }
         if (!cleanBlob || cleanBlob.size <= 0) {
           remaining.push(entry);

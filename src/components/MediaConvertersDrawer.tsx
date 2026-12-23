@@ -29,7 +29,7 @@ import {
 import {StructuredDataFormat, convertStructuredData} from '../engine/dataConvert';
 import {checkExportMemoryRisk} from '../engine/deviceGuard';
 import {runLocalFfmpegTool} from '../engine/ffmpegOps';
-import {saveOrDownloadBlob} from '../engine/nativeBridge';
+import {hasNativeFfmpeg, isNativeApp, runNativeFfmpeg, saveOrDownloadBlob} from '../engine/nativeBridge';
 import {
   SubtitleFormat,
   SubtitleTimingAudit,
@@ -131,6 +131,27 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
     outputMime: string,
     collectLogs = false
   ): Promise<{blob: Blob; logs: string}> => {
+    if (isNativeApp() && hasNativeFfmpeg()) {
+      const nativeLogs: string[] = [];
+      try {
+        const outs = await runNativeFfmpeg({
+          args,
+          inputFiles: inputs.map((inp) => ({name: inp.name, blob: inp.file})),
+          outputNames: outputName ? [outputName] : [],
+          onLine: collectLogs ? (line) => nativeLogs.push(line) : undefined,
+        });
+        const matched = outs.find((o) => o.name === outputName) ?? outs[0];
+        if (!outputName || matched) {
+          const blob = matched
+            ? new Blob([matched.blob], {type: outputMime})
+            : new Blob([], {type: outputMime});
+          return {blob, logs: nativeLogs.join('\n')};
+        }
+      } catch {
+        // Fall through cleanly to WASM FFmpeg if native binary fails for a specific filter/codec
+      }
+    }
+
     const [{FFmpeg}, {acquireCoreUrls, loadInto, revokeCoreUrls}] = await Promise.all([
       import('@ffmpeg/ffmpeg'),
       import('../engine/ffmpegOps'),
@@ -230,47 +251,84 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
       const base = audioFile.name.replace(/\.[^.]+$/, '') || 'audio';
 
       if (lufsTarget) {
-        const [{FFmpeg}, {acquireCoreUrls, loadInto, revokeCoreUrls}] = await Promise.all([
-          import('@ffmpeg/ffmpeg'),
-          import('../engine/ffmpegOps'),
-        ]);
-        const ff = new FFmpeg();
-        const logs: string[] = [];
-        ff.on('log', ({message}) => logs.push(message));
-        const core = await acquireCoreUrls(false);
-        try {
-          await loadInto(ff, core);
-          await ff.writeFile(inName, new Uint8Array(await audioFile.arrayBuffer()));
-          const rc1 = await ff.exec(buildLoudnormPass1Args(inName, lufsTarget));
-          if (rc1 !== 0) {
-            throw new Error(
-              isTr ? `LUFS analiz aşaması başarısız oldu (kod ${rc1}).` : `LUFS analysis pass failed (code ${rc1}).`
-            );
-          }
-          const stats = parseLoudnormStats(logs.join('\n'));
-          const pass2 = stats
-            ? buildLoudnormPass2Args(inName, outName, lufsTarget, stats, {
-                codec: audioCodec,
-                sampleRateHz: audioSampleRate,
-              })
-            : buildAudioConvertArgs(inName, outName, audioCodec, {sampleRateHz: audioSampleRate});
-          const rc2 = await ff.exec(pass2);
-          if (rc2 !== 0) {
-            throw new Error(
-              isTr ? `LUFS kodlama aşaması başarısız oldu (kod ${rc2}).` : `LUFS encode pass failed (code ${rc2}).`
-            );
-          }
-          const data = await ff.readFile(outName);
-          const u8 = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
-          const ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
-          await emitBlob(new Blob([ab], {type: prof.mime}), `${base}-${lufsTarget}.${prof.ext}`, prof.mime);
-        } finally {
+        let handledNative = false;
+        if (isNativeApp() && hasNativeFfmpeg()) {
           try {
-            ff.terminate();
+            const pass1Logs: string[] = [];
+            await runNativeFfmpeg({
+              args: buildLoudnormPass1Args(inName, lufsTarget),
+              inputFiles: [{name: inName, blob: audioFile}],
+              outputNames: [],
+              onLine: (line) => pass1Logs.push(line),
+            });
+            const stats = parseLoudnormStats(pass1Logs.join('\n'));
+            const pass2 = stats
+              ? buildLoudnormPass2Args(inName, outName, lufsTarget, stats, {
+                  codec: audioCodec,
+                  sampleRateHz: audioSampleRate,
+                })
+              : buildAudioConvertArgs(inName, outName, audioCodec, {sampleRateHz: audioSampleRate});
+            const outs = await runNativeFfmpeg({
+              args: pass2,
+              inputFiles: [{name: inName, blob: audioFile}],
+              outputNames: [outName],
+            });
+            const out = outs.find((o) => o.name === outName) ?? outs[0];
+            if (out && out.blob.size > 0) {
+              await emitBlob(
+                new Blob([out.blob], {type: prof.mime}),
+                `${base}-${lufsTarget}.${prof.ext}`,
+                prof.mime
+              );
+              handledNative = true;
+            }
           } catch {
-            // ignore
+            handledNative = false;
           }
-          revokeCoreUrls(core);
+        }
+        if (!handledNative) {
+          const [{FFmpeg}, {acquireCoreUrls, loadInto, revokeCoreUrls}] = await Promise.all([
+            import('@ffmpeg/ffmpeg'),
+            import('../engine/ffmpegOps'),
+          ]);
+          const ff = new FFmpeg();
+          const logs: string[] = [];
+          ff.on('log', ({message}) => logs.push(message));
+          const core = await acquireCoreUrls(false);
+          try {
+            await loadInto(ff, core);
+            await ff.writeFile(inName, new Uint8Array(await audioFile.arrayBuffer()));
+            const rc1 = await ff.exec(buildLoudnormPass1Args(inName, lufsTarget));
+            if (rc1 !== 0) {
+              throw new Error(
+                isTr ? `LUFS analiz aşaması başarısız oldu (kod ${rc1}).` : `LUFS analysis pass failed (code ${rc1}).`
+              );
+            }
+            const stats = parseLoudnormStats(logs.join('\n'));
+            const pass2 = stats
+              ? buildLoudnormPass2Args(inName, outName, lufsTarget, stats, {
+                  codec: audioCodec,
+                  sampleRateHz: audioSampleRate,
+                })
+              : buildAudioConvertArgs(inName, outName, audioCodec, {sampleRateHz: audioSampleRate});
+            const rc2 = await ff.exec(pass2);
+            if (rc2 !== 0) {
+              throw new Error(
+                isTr ? `LUFS kodlama aşaması başarısız oldu (kod ${rc2}).` : `LUFS encode pass failed (code ${rc2}).`
+              );
+            }
+            const data = await ff.readFile(outName);
+            const u8 = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
+            const ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
+            await emitBlob(new Blob([ab], {type: prof.mime}), `${base}-${lufsTarget}.${prof.ext}`, prof.mime);
+          } finally {
+            try {
+              ff.terminate();
+            } catch {
+              // ignore
+            }
+            revokeCoreUrls(core);
+          }
         }
       } else {
         const args = buildAudioConvertArgs(inName, outName, audioCodec, {
@@ -288,7 +346,11 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
 
   const runLosslessVideoOp = async (mode: 'trim' | 'sync' | 'replace') => {
     if (!videoFile) return;
-    const risk = checkExportMemoryRisk({width: 1920, height: 1080, isWasm: true});
+    const risk = checkExportMemoryRisk({
+      width: 1920,
+      height: 1080,
+      isWasm: !(isNativeApp() && hasNativeFfmpeg()),
+    });
     if (risk.risk === 'high') {
       onToast?.(isTr ? risk.messageTr || '' : risk.messageEn || '');
     }

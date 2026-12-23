@@ -1469,8 +1469,8 @@ export const SettingsProTab: React.FC<SettingsProTabProps> = ({
       expTimelineAudioLayoutMode: 'classic',
       timelineWaveformStyleEnabled: false,
       expTimelineWaveformStyleEnabled: false,
-      timelineWaveformStyle: 'mountain',
-      expTimelineWaveformStyle: 'mountain',
+      timelineWaveformStyle: 'bars',
+      expTimelineWaveformStyle: 'bars',
       studioCompactTimeline: false,
     }));
     onShowToast?.(

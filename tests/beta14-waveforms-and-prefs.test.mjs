@@ -57,9 +57,9 @@ test('Beta 14 Waveform Lineup: 9 signature styles with Nabız, Kristal, İpek, S
     assert.ok(meta.previewSurfaceCls.length > 0);
   }
 
-  // Unknown/legacy values fall back safely to 'mountain'
-  assert.equal(normalizeExpTimelineWaveformStyle('unknown_style'), 'mountain');
-  assert.equal(normalizeExpTimelineWaveformStyle(undefined), 'mountain');
+  // Unknown/legacy values fall back safely to 'bars'
+  assert.equal(normalizeExpTimelineWaveformStyle('unknown_style'), 'bars');
+  assert.equal(normalizeExpTimelineWaveformStyle(undefined), 'bars');
 });
 
 test('Beta 14 Persistence: savePrefs -> loadPrefs preserves exp* & canonical paired settings across restarts/updates', () => {

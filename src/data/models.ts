@@ -1451,7 +1451,7 @@ export function normalizeExpTimelineWaveformStyle(raw: unknown): ExpTimelineWave
   ) {
     return raw;
   }
-  return 'mountain';
+  return 'bars';
 }
 
 export interface TimelineWaveformStyleMeta {
@@ -1605,7 +1605,7 @@ export const EXP_TIMELINE_WAVEFORM_STYLES: ReadonlyArray<TimelineWaveformStyleMe
 
 export function getTimelineWaveformStyleMeta(style: ExpTimelineWaveformStyle): TimelineWaveformStyleMeta {
   return (
-    EXP_TIMELINE_WAVEFORM_STYLES.find((s) => s.id === style) ?? EXP_TIMELINE_WAVEFORM_STYLES[1]
+    EXP_TIMELINE_WAVEFORM_STYLES.find((s) => s.id === style) ?? EXP_TIMELINE_WAVEFORM_STYLES[0]
   );
 }
 

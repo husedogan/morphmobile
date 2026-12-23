@@ -1854,6 +1854,31 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
     setSnifferFilter('all');
     setPreviewStreamUrl(null);
     try {
+      let snifferAllowlist: string[] = [];
+      let snifferEphemeral = false;
+      let snifferBookmarks: Array<{label: string; url: string}> = [];
+      try {
+        const rawAl = localStorage.getItem('morph_sniffer_allowlist_v1');
+        if (rawAl) {
+          const parsedAl = JSON.parse(rawAl);
+          if (Array.isArray(parsedAl)) {
+            snifferAllowlist = parsedAl.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+          }
+        }
+        snifferEphemeral = localStorage.getItem('morph_sniffer_ephemeral_v1') === '1';
+        const rawBm = localStorage.getItem('morph_sniffer_bookmarks_v1');
+        if (rawBm) {
+          const parsedBm = JSON.parse(rawBm);
+          if (Array.isArray(parsedBm)) {
+            snifferBookmarks = parsedBm.filter(
+              (b): b is {label: string; url: string} =>
+                Boolean(b && typeof b.url === 'string' && b.url.trim().length > 0 && typeof b.label === 'string')
+            );
+          }
+        }
+      } catch {
+        // ignore storage read errors
+      }
       const res = await MorphEnginesNative.openMediaSnifferBrowser({
         url: target,
         userAgent: snifferUserAgent.trim() || undefined,
@@ -1866,10 +1891,14 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         domGrabber: prefs?.dlDomGrabber !== false,
         smartRanker: prefs?.dlSmartRanker !== false,
         manifestCache: prefs?.dlManifestCache !== false,
+        allowlist: snifferAllowlist,
+        ephemeral: snifferEphemeral,
+        bookmarks: snifferBookmarks,
       });
       const captured: SniffedMediaItem[] = sortSniffedStreams(
         Array.isArray(res?.streams) ? res.streams : []
       );
+      const nativeBlocked = typeof res?.blockedCount === 'number' ? res.blockedCount : 0;
       setSniffedItems(captured);
       if (res?.autoDownloadStream?.url) {
         const autoItem = res.autoDownloadStream;
@@ -1882,10 +1911,17 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
       if (captured.length === 0) {
         setSnifferNote(
           isTr
-            ? 'Tarayıcıda medya akışı yakalanmadı. Sayfadaki videoyu oynatıp sağ alttaki yeşil "⬇ Medya" düğmesine dokunabilirsin.'
-            : 'No media captured in browser. Play the video on the page, then tap the green "⬇ Media" button at bottom-right.'
+            ? `Tarayıcıda medya akışı yakalanmadı.${nativeBlocked > 0 ? ` (Kalkan: ${nativeBlocked} izleyici engellendi.)` : ''} Sayfadaki videoyu oynatıp sağ alttaki yeşil "⬇ Medya" düğmesine dokunabilirsin.`
+            : `No media captured in browser.${nativeBlocked > 0 ? ` (Shield blocked ${nativeBlocked} trackers.)` : ''} Play the video on the page, then tap the green "⬇ Media" button at bottom-right.`
         );
       } else {
+        if (nativeBlocked > 0) {
+          setSnifferNote(
+            isTr
+              ? `Kalkan oturum boyunca ${nativeBlocked} reklam/izleyici isteğini engelledi.`
+              : `Shield blocked ${nativeBlocked} ad/tracker requests during the session.`
+          );
+        }
         void probeDetectedSizes(captured);
       }
     } catch (err) {

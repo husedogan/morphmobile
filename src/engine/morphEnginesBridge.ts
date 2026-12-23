@@ -370,7 +370,11 @@ export interface MorphEnginesPlugin {
     domGrabber?: boolean;
     smartRanker?: boolean;
     manifestCache?: boolean;
+    allowlist?: string[];
+    ephemeral?: boolean;
+    bookmarks?: Array<{label: string; url: string}>;
   }): Promise<{
+    blockedCount?: number;
     streams: Array<{
       url: string;
       kind: 'video' | 'audio' | 'stream' | 'image' | 'file';

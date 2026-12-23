@@ -36,6 +36,7 @@ import {saveOrDownloadBlob, shareNativeOrWebBlob} from '../engine/nativeBridge';
 import {
   QrModuleStyle,
   renderStylizedQrCanvas,
+  renderStylizedQrSvg,
   renderWifiGuestCardCanvas,
 } from '../engine/qrStylizer';
 import {useModalFocusTrap} from '../utils/focusTrap';
@@ -529,13 +530,24 @@ export const QrStudioModal: React.FC<QrStudioModalProps> = ({
           }
         }
 
-        const rawSvg = await QRCode.toString(payloadString, {
-          type: 'svg',
-          width: qrSize,
-          margin: 2,
-          errorCorrectionLevel: eccLevel,
-          color: {dark: qrFg, light: qrBg},
-        });
+        const rawSvg = useStylizer
+          ? renderStylizedQrSvg(payloadString, {
+              size: qrSize,
+              margin: 2,
+              errorCorrectionLevel: eccLevel,
+              fg: qrFg,
+              bg: qrBg,
+              gradientTo: qrGradientOn ? qrGradientTo : undefined,
+              moduleStyle: qrModuleStyle,
+              circularEyes: qrCircularEyes,
+            })
+          : await QRCode.toString(payloadString, {
+              type: 'svg',
+              width: qrSize,
+              margin: 2,
+              errorCorrectionLevel: eccLevel,
+              color: {dark: qrFg, light: qrBg},
+            });
 
         const finalSvg = logoDataUrl ? embedLogoInQrSvg(rawSvg, logoDataUrl, qrSize) : rawSvg;
         const finalPngUrl = canvas.toDataURL('image/png');

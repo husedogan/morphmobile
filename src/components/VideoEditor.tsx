@@ -730,7 +730,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   expTimelineAudioLayoutMode = 'paired',
   onChangeTimelineAudioLayoutMode,
   expTimelineWaveformStyleEnabled = false,
-  expTimelineWaveformStyle = 'mountain',
+  expTimelineWaveformStyle = 'bars',
   onChangeTimelineWaveformStyle,
   compactTimeline = false,
   expFxStickySlider = false,
@@ -15651,6 +15651,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                     onClick={() => {
                       const nextEnabled = !Boolean(loadPrefs().veHardwareEncodeEnabled);
                       savePrefs({...loadPrefs(), veHardwareEncodeEnabled: nextEnabled});
+                      window.dispatchEvent(
+                        new CustomEvent('morph:prefs-sync', {
+                          detail: {veHardwareEncodeEnabled: nextEnabled},
+                        })
+                      );
                       commitProject((prev) => ({
                         ...prev,
                         exportSettings: {

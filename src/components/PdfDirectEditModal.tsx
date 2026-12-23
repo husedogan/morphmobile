@@ -92,6 +92,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const pageSizeRef = useRef<{w: number; h: number}>({w: 595, h: 842});
+  const ocrBlocksByPageRef = useRef<Map<number, PdfTextBlock[]>>(new Map());
   const [stageWidthPx, setStageWidthPx] = useState(0);
   const [zoomPct, setZoomPct] = useState(100);
   const [draggingOverlay, setDraggingOverlay] = useState<{
@@ -180,7 +181,12 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
           baseVp.transform
         );
         if (!cancelled) {
-          setBlocks(extracted);
+          const cachedOcr = ocrBlocksByPageRef.current.get(pageNumber);
+          if (cachedOcr && cachedOcr.length > 0) {
+            setBlocks(cachedOcr);
+          } else {
+            setBlocks(extracted);
+          }
         }
       } catch (err) {
         const isCancel =
@@ -218,6 +224,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         defaultOcrLang,
         ocrMarginPct > 0 ? {topPct: ocrMarginPct, bottomPct: ocrMarginPct} : undefined
       );
+      ocrBlocksByPageRef.current.set(pageNumber, ocrBlocks);
       setBlocks(ocrBlocks);
       setStatusMsg(
         ocrBlocks.length > 0
@@ -270,6 +277,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
               ocrMarginPct > 0 ? {topPct: ocrMarginPct, bottomPct: ocrMarginPct} : undefined
             );
             totalLines += ocrBlocks.length;
+            ocrBlocksByPageRef.current.set(p, ocrBlocks);
             if (p === pageNumber) setBlocks(ocrBlocks);
           }
         } finally {

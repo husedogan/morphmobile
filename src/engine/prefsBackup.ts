@@ -2,6 +2,7 @@ import {
   AudioEffectModelId,
   DEFAULT_WHEEL_CONFIG,
   DownloadShieldKey,
+  EXP_TIMELINE_WAVEFORM_STYLES,
   PREF_BOOL_KEYS,
   Prefs,
   WheelConfigPrefs,
@@ -203,7 +204,10 @@ export function validateImportedPrefsPatch(
   const rawWaveformStyle = includeAdminOnly
     ? (obj.expTimelineWaveformStyle ?? obj.timelineWaveformStyle)
     : obj.timelineWaveformStyle;
-  if (typeof rawWaveformStyle === 'string' && rawWaveformStyle.length <= 40) {
+  if (
+    typeof rawWaveformStyle === 'string' &&
+    EXP_TIMELINE_WAVEFORM_STYLES.some((s) => s.id === rawWaveformStyle)
+  ) {
     patch.timelineWaveformStyle = rawWaveformStyle as Prefs['timelineWaveformStyle'];
     patch.expTimelineWaveformStyle = rawWaveformStyle as Prefs['expTimelineWaveformStyle'];
   }

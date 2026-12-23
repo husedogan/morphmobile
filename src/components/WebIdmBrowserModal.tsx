@@ -1015,6 +1015,12 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
                 className="h-4 w-4 accent-[var(--accent)]"
               />
             </label>
+
+            <p className="rounded-xl border border-[var(--line)]/70 bg-[var(--inset)]/70 px-3 py-2 text-[10.5px] leading-relaxed text-[var(--muted)]">
+              {isTr
+                ? 'Web/PWA tarayıcı koruması nedeniyle bu pencere yalnızca yakalanan medya akışlarını süzer ve uygulama alanındaki çerezleri temizler. Tam ağ isteği engelleme, izin listesi ve üçüncü taraf WebView çerez temizliği Android APK yerel tarayıcısında otomatik uygulanır.'
+                : 'Due to browser sandbox rules in Web/PWA mode, this drawer filters captured stream URLs and clears app-origin cookies only. Full network tracker blocking, allowlist bypass, and WebView third-party cookie clearing run natively in the Android APK.'}
+            </p>
           </div>
         </div>
       )}

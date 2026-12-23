@@ -10214,15 +10214,20 @@ async function runLocalFfmpegToolInternal(
         outName = `${curFile.baseName}-speed.mp4`;
         const speed = Math.min(2, Math.max(0.5, Number(options.speed) || 1.5));
         const setpts = (1 / speed).toFixed(3);
-        const ffmpeg = await ensureWasmFfmpeg();
-        assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
-        await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
         let hasAudio = false;
-        try {
-          const info = await probeStreamInfo(ffmpeg, curInName);
+        if (hasNativeFfmpeg() && !(ffmpegInstance && ffmpegInstance.loaded)) {
+          const info = await probeVideoHasAudioLite(curFile.file);
           hasAudio = info.hasAudio;
-        } finally {
-          await ffmpeg.deleteFile(curInName).catch(() => {});
+        } else {
+          const ffmpeg = await ensureWasmFfmpeg();
+          assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
+          await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
+          try {
+            const info = await probeStreamInfo(ffmpeg, curInName);
+            hasAudio = info.hasAudio;
+          } finally {
+            await ffmpeg.deleteFile(curInName).catch(() => {});
+          }
         }
         args = [
           '-i',
@@ -10243,17 +10248,23 @@ async function runLocalFfmpegToolInternal(
       }
       case 'video_reverse': {
         outName = `${curFile.baseName}-reversed.mp4`;
-        const ffmpeg = await ensureWasmFfmpeg();
-        assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
-        await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
         let hasAudio = false;
         let durationSec = 0;
-        try {
-          const info = await probeStreamInfo(ffmpeg, curInName);
+        if (hasNativeFfmpeg() && !(ffmpegInstance && ffmpegInstance.loaded)) {
+          const info = await probeVideoHasAudioLite(curFile.file);
           hasAudio = info.hasAudio;
           durationSec = info.durationSec;
-        } finally {
-          await ffmpeg.deleteFile(curInName).catch(() => {});
+        } else {
+          const ffmpeg = await ensureWasmFfmpeg();
+          assertLocalFfmpegFileSize(curFile.file, curFile.file.name);
+          await ffmpeg.writeFile(curInName, await fetchFile(curFile.file));
+          try {
+            const info = await probeStreamInfo(ffmpeg, curInName);
+            hasAudio = info.hasAudio;
+            durationSec = info.durationSec;
+          } finally {
+            await ffmpeg.deleteFile(curInName).catch(() => {});
+          }
         }
         // Guard against WASM OOM: ffmpeg's reverse filter buffers decoded frames in RAM
         const maxReverseSec = 20;

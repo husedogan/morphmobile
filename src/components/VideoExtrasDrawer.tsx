@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {MorphTabBar} from './MorphTabBar';
 import {
   Activity,
+  Copy,
   Crosshair,
   Download,
   Film,
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {checkExportMemoryRisk} from '../engine/deviceGuard';
-import {hasNativeFfmpeg, isNativeApp, saveOrDownloadBlob} from '../engine/nativeBridge';
+import {hasNativeFfmpeg, isNativeApp, runNativeFfmpeg, saveOrDownloadBlob} from '../engine/nativeBridge';
 import {parseSubtitles} from '../engine/subtitleToolkit';
 import {
   KINETIC_CAPTION_PRESETS,
@@ -85,10 +86,14 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
   const [targetRatio, setTargetRatio] = useState<'9:16' | '1:1' | '4:5' | '16:9'>('9:16');
   const [bgMode, setBgMode] = useState<'blur' | 'solid'>('blur');
   const [bgColor, setBgColor] = useState('#09090B');
+  const [reframeFile, setReframeFile] = useState<File | null>(null);
+  const [reframeBusy, setReframeBusy] = useState(false);
 
   // VE-13: Photo -> Ken Burns Slideshow
   const [slideCount, setSlideCount] = useState(5);
   const [slideDuration, setSlideDuration] = useState(3);
+  const [slidePhotos, setSlidePhotos] = useState<File[]>([]);
+  const [slideBusy, setSlideBusy] = useState(false);
 
   // VE-11: Multicam Audio Sync (2–3 camera clips)
   const [camFiles, setCamFiles] = useState<File[]>([]);
@@ -126,6 +131,171 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
       await saveOrDownloadBlob(blob, name);
     }
     onToast?.(isTr ? `${name} hazırlandı.` : `${name} exported.`);
+  };
+
+  const copyTextToClipboard = async (text: string, labelTr: string, labelEn: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast?.(isTr ? `${labelTr} kopyalandı.` : `${labelEn} copied.`);
+    } catch {
+      onToast?.(isTr ? 'Panoya kopyalanamadı.' : 'Could not copy to clipboard.');
+    }
+  };
+
+  const runExtraFfmpeg = async (
+    inputs: Array<{name: string; blob: Blob}>,
+    args: string[],
+    outName: string
+  ): Promise<Blob> => {
+    if (isNativeApp() && hasNativeFfmpeg()) {
+      try {
+        const outs = await runNativeFfmpeg({
+          args,
+          inputFiles: inputs,
+          outputNames: [outName],
+        });
+        const match = outs.find((o) => o.name === outName) ?? outs[0];
+        if (match && match.blob.size > 0) {
+          return new Blob([match.blob], {type: 'video/mp4'});
+        }
+      } catch {
+        // Fall back to WASM FFmpeg
+      }
+    }
+    const [{FFmpeg}, {acquireCoreUrls, loadInto, revokeCoreUrls}] = await Promise.all([
+      import('@ffmpeg/ffmpeg'),
+      import('../engine/ffmpegOps'),
+    ]);
+    const ff = new FFmpeg();
+    const core = await acquireCoreUrls(false);
+    try {
+      await loadInto(ff, core);
+      for (const inp of inputs) {
+        await ff.writeFile(inp.name, new Uint8Array(await inp.blob.arrayBuffer()));
+      }
+      const rc = await ff.exec(args);
+      if (rc !== 0) {
+        throw new Error(isTr ? `FFmpeg işlemi başarısız oldu (kod ${rc}).` : `FFmpeg failed (code ${rc}).`);
+      }
+      const data = await ff.readFile(outName);
+      const u8 = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
+      const ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
+      return new Blob([ab], {type: 'video/mp4'});
+    } finally {
+      try {
+        ff.terminate();
+      } catch {
+        // ignore
+      }
+      revokeCoreUrls(core);
+    }
+  };
+
+  const handleRenderReframe = async () => {
+    if (!reframeFile || reframeBusy) return;
+    setReframeBusy(true);
+    try {
+      const ext = (reframeFile.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+      const inName = `reframe_in.${ext}`;
+      const outName = 'reframe_out.mp4';
+      const filterBody = buildBgFillFilter(tw, th, bgMode, bgColor);
+      const filterGraph = `[0:v]${filterBody}[vout]`;
+      const args = [
+        '-i',
+        inName,
+        '-filter_complex',
+        filterGraph,
+        '-map',
+        '[vout]',
+        '-map',
+        '0:a?',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-movflags',
+        '+faststart',
+        '-y',
+        outName,
+      ];
+      const blob = await runExtraFfmpeg([{name: inName, blob: reframeFile}], args, outName);
+      const base = reframeFile.name.replace(/\.[^.]+$/, '') || 'video';
+      await emitFile(blob, `${base}-${targetRatio.replace(':', 'x')}-${bgMode}.mp4`, 'video/mp4');
+    } catch (err) {
+      onToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Reframe videosu oluşturulamadı.'
+            : 'Failed to render reframed video.'
+      );
+    } finally {
+      setReframeBusy(false);
+    }
+  };
+
+  const handleRenderSlideshow = async () => {
+    if (slidePhotos.length === 0 || slideBusy) return;
+    setSlideBusy(true);
+    try {
+      const selected = slidePhotos.slice(0, 20);
+      const fps = 25;
+      const framesPerSlide = Math.max(fps, Math.round(slideDuration * fps));
+      const inputs: Array<{name: string; blob: Blob}> = [];
+      const args: string[] = [];
+      const filterParts: string[] = [];
+      const concatLabels: string[] = [];
+      const outW = 1280;
+      const outH = 720;
+
+      for (let i = 0; i < selected.length; i++) {
+        const f = selected[i];
+        const ext = (f.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+        const inName = `slide_${i}.${ext}`;
+        inputs.push({name: inName, blob: f});
+        args.push('-loop', '1', '-t', String(slideDuration), '-i', inName);
+        const zoomExpr = i % 2 === 0 ? `min(zoom+0.0012,1.12)` : `max(1.12-on*0.0012,1.0)`;
+        filterParts.push(
+          `[${i}:v]scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,zoompan=z='${zoomExpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${framesPerSlide}:s=${outW}x${outH}:fps=${fps},format=yuv420p[v${i}]`
+        );
+        concatLabels.push(`[v${i}]`);
+      }
+
+      const outName = 'morph_slideshow.mp4';
+      filterParts.push(`${concatLabels.join('')}concat=n=${selected.length}:v=1:a=0[vout]`);
+      args.push(
+        '-filter_complex',
+        filterParts.join(';'),
+        '-map',
+        '[vout]',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        '+faststart',
+        '-y',
+        outName
+      );
+      const blob = await runExtraFfmpeg(inputs, args, outName);
+      await emitFile(blob, `morph-slideshow-${selected.length}x${slideDuration}s.mp4`, 'video/mp4');
+    } catch (err) {
+      onToast?.(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Slayt videosu oluşturulamadı.'
+            : 'Failed to render slideshow video.'
+      );
+    } finally {
+      setSlideBusy(false);
+    }
   };
 
   const playSfx = (id: ProceduralSfxId) => {
@@ -488,20 +658,69 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
                 />
               </label>
               {beatResults.length > 0 && (
-                <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-1.5">
+                <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-2">
                   <p className="text-xs font-bold text-[var(--ink)]">
                     {isTr ? `Vuruş Kesim Noktaları (${beatResults.length})` : `Beat Cut Points (${beatResults.length})`}
                   </p>
                   <p className="font-mono text-[11px] text-[var(--muted)] break-all">
                     {beatResults.slice(0, 32).map((t) => `${t.toFixed(2)}s`).join(', ')}
                   </p>
+                  <div className="grid grid-cols-2 gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyTextToClipboard(
+                          beatResults.map((t) => t.toFixed(3)).join(', '),
+                          'Vuruş noktaları',
+                          'Beat points'
+                        )
+                      }
+                      className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[11px] font-bold text-[var(--ink)]"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>{isTr ? 'Noktaları Kopyala' : 'Copy Points'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const payload = JSON.stringify(
+                          {
+                            beatCount: beatResults.length,
+                            beatsSec: beatResults.map((t) => Number(t.toFixed(3))),
+                            duckingFilter: duckFilterText || null,
+                          },
+                          null,
+                          2
+                        );
+                        void emitFile(
+                          new Blob([payload], {type: 'application/json'}),
+                          'morph-beat-markers.json',
+                          'application/json'
+                        );
+                      }}
+                      className="morph-accent-btn flex h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-bold"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{isTr ? 'JSON İndir' : 'Download JSON'}</span>
+                    </button>
+                  </div>
                 </div>
               )}
               {duckFilterText && (
-                <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-1">
-                  <p className="text-xs font-bold text-[var(--ink)]">
-                    {isTr ? 'Otomatik Ses Ducking FFmpeg Filtresi' : 'Auto Audio Ducking FFmpeg Filter'}
-                  </p>
+                <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[var(--ink)]">
+                      {isTr ? 'Otomatik Ses Ducking FFmpeg Filtresi' : 'Auto Audio Ducking FFmpeg Filter'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void copyTextToClipboard(duckFilterText, 'Ducking filtresi', 'Ducking filter')}
+                      className="flex h-7 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[10.5px] font-bold text-[var(--ink)]"
+                    >
+                      <Copy className="h-3 w-3" />
+                      <span>{isTr ? 'Kopyala' : 'Copy'}</span>
+                    </button>
+                  </div>
                   <code className="block break-all font-mono text-[10px] text-[var(--muted)]">{duckFilterText}</code>
                 </div>
               )}
@@ -554,19 +773,88 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
                   className="h-9 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1"
                 />
               )}
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 text-[11px]">
-                <p className="font-bold text-[var(--ink)]">
-                  {isTr ? `Hedef: ${tw}×${th}` : `Target: ${tw}×${th}`}
-                </p>
-                <code className="mt-1 block break-all font-mono text-[10px] text-[var(--muted)]">
+              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--line)] bg-[var(--inset)] py-2.5 text-xs font-bold text-[var(--ink)]">
+                <Video className="h-4 w-4 text-[var(--accent-text)]" />
+                <span className="truncate px-2">
+                  {reframeFile
+                    ? reframeFile.name
+                    : isTr
+                      ? 'Uygulanacak Videoyu Seç (MP4/MOV)'
+                      : 'Pick Video to Reframe (MP4/MOV)'}
+                </span>
+                <input
+                  type="file"
+                  accept="video/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    setReframeFile(f);
+                  }}
+                />
+              </label>
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--inset)] p-3 text-[11px] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-bold text-[var(--ink)]">
+                    {isTr ? `Hedef: ${tw}×${th}` : `Target: ${tw}×${th}`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void copyTextToClipboard(bgFilterPreview, 'Reframe filtresi', 'Reframe filter')}
+                    className="flex h-7 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-[10.5px] font-bold text-[var(--ink)]"
+                  >
+                    <Copy className="h-3 w-3" />
+                    <span>{isTr ? 'Filtreyi Kopyala' : 'Copy Filter'}</span>
+                  </button>
+                </div>
+                <code className="block break-all font-mono text-[10px] text-[var(--muted)]">
                   {bgFilterPreview}
                 </code>
               </div>
+              <button
+                type="button"
+                disabled={!reframeFile || reframeBusy}
+                onClick={() => void handleRenderReframe()}
+                className="morph-accent-btn flex h-10 w-full items-center justify-center gap-2 rounded-xl text-xs font-bold disabled:opacity-50"
+              >
+                {reframeBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                <span>
+                  {reframeBusy
+                    ? isTr
+                      ? 'Reframe Uygulanıyor…'
+                      : 'Rendering Reframe…'
+                    : isTr
+                      ? `Reframe Uygula & Dışa Aktar (${targetRatio})`
+                      : `Apply Reframe & Export (${targetRatio})`}
+                </span>
+              </button>
             </>
           )}
 
           {tab === 'slideshow' && (
             <>
+              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--line)] bg-[var(--inset)] py-2.5 text-xs font-bold text-[var(--ink)]">
+                <ImageIcon className="h-4 w-4 text-[var(--accent-text)]" />
+                <span>
+                  {slidePhotos.length > 0
+                    ? isTr
+                      ? `${slidePhotos.length} Fotoğraf Seçildi (Değiştir)`
+                      : `${slidePhotos.length} Photo(s) Selected (Change)`
+                    : isTr
+                      ? 'Slayt İçin Fotoğrafları Seç (2–20)'
+                      : 'Select Photos for Slideshow (2–20)'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const list = Array.from(e.target.files || []).slice(0, 20);
+                    setSlidePhotos(list);
+                    if (list.length >= 2) setSlideCount(list.length);
+                  }}
+                />
+              </label>
               <div className="grid grid-cols-2 gap-2">
                 <label className="space-y-1">
                   <span className="text-[11px] font-semibold text-[var(--muted)]">
@@ -610,6 +898,40 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
                     .map((c) => `#${c.index + 1} (${c.startSec}s–${c.endSec}s · ${c.transition})`)
                     .join(' · ')}
                 </p>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const json = JSON.stringify(slideshowSpec, null, 2);
+                    void emitFile(
+                      new Blob([json], {type: 'application/json'}),
+                      'morph-slideshow-plan.json',
+                      'application/json'
+                    );
+                  }}
+                  className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 text-xs font-bold text-[var(--ink)]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{isTr ? 'Planı İndir' : 'Export Plan'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={slidePhotos.length === 0 || slideBusy}
+                  onClick={() => void handleRenderSlideshow()}
+                  className="morph-accent-btn flex h-10 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-bold disabled:opacity-50"
+                >
+                  {slideBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Film className="h-4 w-4" />}
+                  <span>
+                    {slideBusy
+                      ? isTr
+                        ? 'Oluşturuluyor…'
+                        : 'Rendering…'
+                      : isTr
+                        ? 'Video Oluştur (MP4)'
+                        : 'Build Video (MP4)'}
+                  </span>
+                </button>
               </div>
             </>
           )}

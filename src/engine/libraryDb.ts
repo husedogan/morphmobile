@@ -5,6 +5,7 @@ import {
   ExportItem,
   Prefs,
   WheelConfigPrefs,
+  normalizeExpTimelineWaveformStyle,
   normalizeWheelMenuStyle,
 } from '../data/models';
 import {
@@ -146,6 +147,12 @@ export const DEFAULT_PREFS: Prefs = {
   expSettingsSearch: true,
   expJobDetailedMetrics: false,
   expJobDetailLevel: 'standard',
+  expVeSmartInspectorPreview: false,
+  expTimelineAudioLayoutEnabled: false,
+  expTimelineAudioLayoutMode: 'classic',
+  expTimelineWaveformStyleEnabled: false,
+  expTimelineWaveformStyle: 'bars',
+  expDlRecommendedEngineGlow: true,
   expProDownloader: false,
   expSnifferIframeFollow: false,
   expSnifferCustomHeaders: false,
@@ -234,8 +241,9 @@ export function loadPrefs(): Prefs {
       typeof parsed.expTimelineWaveformStyleEnabled === 'boolean'
         ? parsed.expTimelineWaveformStyleEnabled
         : Boolean(parsed.timelineWaveformStyleEnabled);
-    const timelineWaveformStyle =
-      parsed.expTimelineWaveformStyle ?? parsed.timelineWaveformStyle ?? 'bars';
+    const timelineWaveformStyle = normalizeExpTimelineWaveformStyle(
+      parsed.expTimelineWaveformStyle ?? parsed.timelineWaveformStyle ?? 'bars'
+    );
     const dlRecommendedEngineGlow = parsed.dlRecommendedGlowDefaultOnV1
       ? typeof parsed.expDlRecommendedEngineGlow === 'boolean'
         ? parsed.expDlRecommendedEngineGlow
@@ -353,8 +361,9 @@ export function savePrefs(prefs: Prefs): void {
       typeof prefs.expTimelineWaveformStyleEnabled === 'boolean'
         ? prefs.expTimelineWaveformStyleEnabled
         : Boolean(prefs.timelineWaveformStyleEnabled);
-    const syncedTimelineWaveformStyle =
-      prefs.expTimelineWaveformStyle ?? prefs.timelineWaveformStyle ?? 'bars';
+    const syncedTimelineWaveformStyle = normalizeExpTimelineWaveformStyle(
+      prefs.expTimelineWaveformStyle ?? prefs.timelineWaveformStyle ?? 'bars'
+    );
     const syncedDlRecommendedEngineGlow =
       typeof prefs.expDlRecommendedEngineGlow === 'boolean'
         ? prefs.expDlRecommendedEngineGlow

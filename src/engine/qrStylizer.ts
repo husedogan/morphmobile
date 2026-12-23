@@ -176,6 +176,112 @@ export function renderStylizedQrCanvas(
   }
 }
 
+function escapeXmlAttr(value: string): string {
+  return value.replace(/[&"'<>]/g, (ch) => {
+    switch (ch) {
+      case '&':
+        return '&amp;';
+      case '"':
+        return '&quot;';
+      case "'":
+        return '&apos;';
+      case '<':
+        return '&lt;';
+      case '>':
+        return '&gt;';
+      default:
+        return ch;
+    }
+  });
+}
+
+export function renderStylizedQrSvg(payload: string, options: QrStyleOptions): string {
+  const size = Math.max(128, Math.round(options.size));
+  const marginModules = options.margin ?? 2;
+  const ecc = options.errorCorrectionLevel ?? 'M';
+  const moduleStyle = options.moduleStyle ?? 'square';
+  const circularEyes = Boolean(options.circularEyes);
+  const bg = escapeXmlAttr(options.bg || '#FFFFFF');
+  const fg = escapeXmlAttr(options.fg || '#111827');
+  const gradientTo = options.gradientTo?.trim() ? escapeXmlAttr(options.gradientTo.trim()) : '';
+
+  const qr = QRCode.create(payload, {errorCorrectionLevel: ecc});
+  const count = qr.modules.size;
+  const totalModules = count + marginModules * 2;
+  const moduleSize = size / totalModules;
+  const offset = marginModules * moduleSize;
+
+  const hasGradient = Boolean(gradientTo && gradientTo.toLowerCase() !== fg.toLowerCase());
+  const fillRef = hasGradient ? 'url(#morph-qr-grad)' : fg;
+  const fmt = (n: number) => Number(n.toFixed(2));
+
+  const parts: string[] = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" shape-rendering="geometricPrecision">`,
+  ];
+
+  if (hasGradient) {
+    parts.push(
+      `<defs><linearGradient id="morph-qr-grad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${fg}"/><stop offset="100%" stop-color="${gradientTo}"/></linearGradient></defs>`
+    );
+  }
+
+  parts.push(`<rect x="0" y="0" width="${size}" height="${size}" fill="${bg}"/>`);
+
+  // Data modules
+  const shapes: string[] = [];
+  for (let row = 0; row < count; row++) {
+    for (let col = 0; col < count; col++) {
+      if (!qr.modules.get(row, col)) continue;
+      if (isFinderCell(row, col, count)) continue;
+
+      const x = offset + col * moduleSize;
+      const y = offset + row * moduleSize;
+
+      if (moduleStyle === 'dots') {
+        const cx = fmt(x + moduleSize / 2);
+        const cy = fmt(y + moduleSize / 2);
+        const r = fmt(moduleSize * 0.44);
+        shapes.push(`<circle cx="${cx}" cy="${cy}" r="${r}"/>`);
+      } else if (moduleStyle === 'rounded') {
+        const pad = moduleSize * 0.05;
+        const w = fmt(moduleSize - pad * 2);
+        const rx = fmt(moduleSize * 0.34);
+        shapes.push(`<rect x="${fmt(x + pad)}" y="${fmt(y + pad)}" width="${w}" height="${w}" rx="${rx}" ry="${rx}"/>`);
+      } else {
+        const w = fmt(moduleSize + 0.25);
+        shapes.push(`<rect x="${fmt(x)}" y="${fmt(y)}" width="${w}" height="${w}"/>`);
+      }
+    }
+  }
+
+  parts.push(`<g fill="${fillRef}">${shapes.join('')}</g>`);
+
+  // Three finder eyes
+  const eyePositions: Array<[number, number]> = [
+    [offset, offset],
+    [offset + (count - 7) * moduleSize, offset],
+    [offset, offset + (count - 7) * moduleSize],
+  ];
+  const useRoundedEyes = circularEyes || moduleStyle !== 'square';
+  for (const [ex, ey] of eyePositions) {
+    const eyeSize = moduleSize * 7;
+    const cutSize = moduleSize * 5;
+    const coreSize = moduleSize * 3;
+    const outerR = useRoundedEyes ? (circularEyes ? eyeSize * 0.44 : moduleSize * 0.4) : 0;
+    const cutR = useRoundedEyes ? (circularEyes ? cutSize * 0.42 : moduleSize * 0.25) : 0;
+    const coreR = useRoundedEyes ? (circularEyes ? coreSize * 0.5 : moduleSize * 0.2) : 0;
+    const rxAttr = (r: number) => (r > 0 ? ` rx="${fmt(r)}" ry="${fmt(r)}"` : '');
+    parts.push(
+      `<rect x="${fmt(ex)}" y="${fmt(ey)}" width="${fmt(eyeSize)}" height="${fmt(eyeSize)}"${rxAttr(outerR)} fill="${fillRef}"/>`,
+      `<rect x="${fmt(ex + moduleSize)}" y="${fmt(ey + moduleSize)}" width="${fmt(cutSize)}" height="${fmt(cutSize)}"${rxAttr(cutR)} fill="${bg}"/>`,
+      `<rect x="${fmt(ex + moduleSize * 2)}" y="${fmt(ey + moduleSize * 2)}" width="${fmt(coreSize)}" height="${fmt(coreSize)}"${rxAttr(coreR)} fill="${fillRef}"/>`
+    );
+  }
+
+  parts.push('</svg>');
+  return parts.join('');
+}
+
 function escapeWifiField(s: string): string {
   return s.replace(/([\\;,:"])/g, '\\$1');
 }
