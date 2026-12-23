@@ -283,6 +283,25 @@ async function createSevenZipInstance(onStdoutLine?: (line: string) => void) {
   return {mod, stderrLines};
 }
 
+function formatSevenZipError(
+  err: unknown,
+  stderrLines: string[],
+  fallbackMessage: string
+): Error {
+  const stderrText = stderrLines.join(' ').trim();
+  const rawErrText = err instanceof Error ? err.message : err != null ? String(err).trim() : '';
+  const combined = stderrText || rawErrText;
+
+  if (/wrong password|encrypted|can not open encrypted|data error/i.test(combined)) {
+    return new Error('Archive is password-protected or wrong password provided.');
+  }
+  // 7z-wasm throws a raw numeric C++ exception pointer (with empty stderr) on encrypted headers (-mhe=on)
+  if (!stderrText && (typeof err === 'number' || /^\d+$/.test(rawErrText))) {
+    return new Error('Archive is password-protected or unreadable.');
+  }
+  return new Error(combined || fallbackMessage);
+}
+
 /**
  * Lists file headers inside a `.7z` archive using `7z l -slt` without extracting payloads into RAM.
  * Uses a streaming line state machine so archives with 50k+ files never accumulate huge stdout arrays.
@@ -349,17 +368,23 @@ export async function listSevenZipEntries(
   try {
     mod.FS.writeFile(inPath, bytes);
     const args = ['l', '-slt', inPath, password ? `-p${password}` : '-p'];
+    let exitCode: number | undefined;
     try {
-      mod.callMain(args);
+      exitCode = mod.callMain(args) as unknown as number | undefined;
     } catch (err) {
-      const errText = stderrLines.join(' ') || (err instanceof Error ? err.message : String(err));
-      if (/wrong password|encrypted|can not open encrypted/i.test(errText)) {
-        throw new Error('Archive is password-protected or wrong password provided.');
-      }
-      throw new Error(errText || 'Failed to list 7z archive.');
+      throw formatSevenZipError(err, stderrLines, 'Failed to list 7z archive.');
     }
 
     flushCurrent();
+    if (typeof exitCode === 'number' && exitCode !== 0) {
+      throw formatSevenZipError(null, stderrLines, `Failed to list 7z archive (exit code ${exitCode}).`);
+    }
+    if (
+      entries.length === 0 &&
+      stderrLines.some((l) => /error|cannot open|is not archive|wrong password|encrypted/i.test(l))
+    ) {
+      throw formatSevenZipError(null, stderrLines, 'Failed to list 7z archive.');
+    }
     return entries;
   } finally {
     try {
@@ -390,14 +415,15 @@ export async function extractSevenZipArchive(
     }
 
     const args = ['x', inPath, `-o${outRoot}`, '-y', password ? `-p${password}` : '-p'];
+    let exitCode: number | undefined;
     try {
-      mod.callMain(args);
+      exitCode = mod.callMain(args) as unknown as number | undefined;
     } catch (err) {
-      const errText = stderrLines.join(' ') || (err instanceof Error ? err.message : String(err));
-      if (/wrong password|encrypted|data error/i.test(errText)) {
-        throw new Error('Archive is password-protected or wrong password provided.');
-      }
-      throw new Error(errText || 'Failed to extract 7z archive.');
+      throw formatSevenZipError(err, stderrLines, 'Failed to extract 7z archive.');
+    }
+
+    if (typeof exitCode === 'number' && exitCode !== 0) {
+      throw formatSevenZipError(null, stderrLines, `Failed to extract 7z archive (exit code ${exitCode}).`);
     }
 
     const entries: ExtractedArchiveEntry[] = [];
@@ -471,7 +497,7 @@ export async function createSevenZipArchive(
   if (files.length === 0) {
     throw new Error('No files provided for 7z archive.');
   }
-  const {mod} = await createSevenZipInstance();
+  const {mod, stderrLines} = await createSevenZipInstance();
   const workDir = '/morph_pack';
   const outArchive = '/morph_pack_out.7z';
   try {
@@ -510,7 +536,15 @@ export async function createSevenZipArchive(
     inputPaths.push(target);
   }
 
-  mod.callMain(['a', '-t7z', outArchive, ...inputPaths]);
+  let exitCode: number | undefined;
+  try {
+    exitCode = mod.callMain(['a', '-t7z', outArchive, ...inputPaths]) as unknown as number | undefined;
+  } catch (err) {
+    throw formatSevenZipError(err, stderrLines, 'Failed to create 7z archive.');
+  }
+  if (typeof exitCode === 'number' && exitCode !== 0) {
+    throw formatSevenZipError(null, stderrLines, `Failed to create 7z archive (exit code ${exitCode}).`);
+  }
   const archiveBytes = new Uint8Array(mod.FS.readFile(outArchive));
   return archiveBytes;
 }

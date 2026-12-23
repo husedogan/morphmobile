@@ -804,7 +804,7 @@ async function startServer() {
       });
       return {
         status: r.status,
-        text: await r.text(),
+        text: await readTextWithLimit(r),
         headers: collectLowerHeaders(r.headers),
       };
     },
@@ -1010,6 +1010,7 @@ async function startServer() {
       ): Promise<boolean> => {
         const lenHeader = mediaResp.headers.get('content-length');
         if (lenHeader === '0' || !mediaResp.body) {
+          await mediaResp.body?.cancel().catch(() => {});
           return false;
         }
         const reader = mediaResp.body.getReader();
@@ -1038,14 +1039,42 @@ async function startServer() {
         if (disp) res.setHeader('Content-Disposition', disp);
         res.setHeader('X-Morph-Filename', encodeURIComponent(filename));
 
+        const writeWithBackpressure = async (chunk: Uint8Array): Promise<boolean> => {
+          if (streamAbort.signal.aborted || res.destroyed || res.writableEnded) {
+            return false;
+          }
+          const ok = res.write(Buffer.from(chunk));
+          if (!ok && !res.destroyed && !res.writableEnded) {
+            await new Promise<void>((resolveDrain) => {
+              const onDone = () => {
+                res.off('drain', onDone);
+                res.off('close', onDone);
+                res.off('error', onDone);
+                resolveDrain();
+              };
+              res.once('drain', onDone);
+              res.once('close', onDone);
+              res.once('error', onDone);
+            });
+          }
+          return !streamAbort.signal.aborted && !res.destroyed && !res.writableEnded;
+        };
+
         try {
-          res.write(Buffer.from(firstChunk));
-          while (true) {
+          let keepStreaming = await writeWithBackpressure(firstChunk);
+          while (keepStreaming) {
             const {done, value} = await reader.read();
             if (done) break;
-            if (value) res.write(Buffer.from(value));
+            if (value) {
+              keepStreaming = await writeWithBackpressure(value);
+            }
           }
-          res.end();
+          if (!keepStreaming) {
+            await reader.cancel().catch(() => {});
+          }
+          if (!res.writableEnded && !res.destroyed) {
+            res.end();
+          }
         } catch (streamErr) {
           if (!res.headersSent) {
             res.status(502).json({detail: 'Medya akışı aktarım sırasında kesildi.'});
@@ -1316,7 +1345,21 @@ async function startServer() {
                 res.setHeader('Content-Type', outMime);
                 res.setHeader('X-Morph-Filename', encodeURIComponent(cleanName));
               }
-              res.write(chunk);
+              if (!res.destroyed && !res.writableEnded) {
+                const canContinue = res.write(chunk);
+                if (!canContinue) {
+                  child.stdout.pause();
+                  const resumeStdout = () => {
+                    res.off('drain', resumeStdout);
+                    res.off('close', resumeStdout);
+                    if (!child.killed && !child.stdout.destroyed) {
+                      child.stdout.resume();
+                    }
+                  };
+                  res.once('drain', resumeStdout);
+                  res.once('close', resumeStdout);
+                }
+              }
             });
             child.stderr.on('data', (d: Buffer) => {
               stderrText += d.toString('utf8');
@@ -1386,6 +1429,7 @@ async function startServer() {
         headers: mergedUpstreamHeaders,
       });
       if (!upstream.ok) {
+        await upstream.body?.cancel().catch(() => {});
         const retryAfter = upstream.headers.get('retry-after');
         if (retryAfter) res.setHeader('Retry-After', retryAfter);
         const passStatus =
@@ -1462,6 +1506,7 @@ async function startServer() {
           },
         });
         if (!mediaRes.ok || !mediaRes.body) {
+          await mediaRes.body?.cancel().catch(() => {});
           res.status(502).json({detail: 'Medya akışı indirilemedi.'});
           return;
         }
@@ -1476,6 +1521,7 @@ async function startServer() {
           return;
         }
         if (isHtmlOrWebCt(mCt) || ((isSocial || mode !== 'file') && isNonMediaCt(mCt))) {
+          await mediaRes.body.cancel().catch(() => {});
           res.status(422).json({detail: buildBlockedSocialDetail()});
           return;
         }
@@ -1501,10 +1547,12 @@ async function startServer() {
 
       // Reject non-media or empty responses for social URLs or video/audio/thumbnail requests
       if (isSocial && (isNonMediaCt(ct) || (!ct.startsWith('video/') && !ct.startsWith('audio/') && !ct.startsWith('image/') && !resolvedPlatform))) {
+        await upstream.body?.cancel().catch(() => {});
         res.status(422).json({detail: buildBlockedSocialDetail()});
         return;
       }
       if (isHtmlOrWebCt(ct) || ((mode === 'video' || mode === 'audio' || mode === 'thumbnail') && isNonMediaCt(ct))) {
+        await upstream.body?.cancel().catch(() => {});
         res.status(422).json({
           detail: 'Bağlantı dosya/medya yerine HTML veya metin/JSON belgesi döndürdü. Doğrudan dosya bağlantısı veya yedek indirici (Cobalt / yt-dlp) kullan.',
         });

@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.20] - Pre-release
+
+### Fixed
+- **Strict `7z-wasm` Exit-Code & Encrypted-Header Handling (`archiveExtras.ts`):** Checked `mod.callMain()` return codes in `listSevenZipEntries()`, `extractSevenZipArchive()`, and `createSevenZipArchive()` so corrupt `.7z` files fail cleanly instead of reporting `0` entries, and translated raw numeric Emscripten C++ exceptions (e.g., encrypted `-mhe=on` headers) into clear password-protected/unreadable errors.
+- **Server Stream Backpressure & Bounded Response Handling (`server.ts`):** Added `drain`-aware backpressure to `streamValidatedMedia` and `tryServerHlsMux`, switched `serverHttpFetcher.postJson` from unbounded `r.text()` to `readTextWithLimit(r)`, and cancelled unread upstream response bodies on early non-media/error rejections.
+
 ## [1.4.9-beta.19] - Pre-release
 
 ### Improved
