@@ -5,9 +5,10 @@
  * and A4 saddle-stitch booklet imposition). Zero new npm packages.
  */
 
-import {PDFArray, PDFDocument, PDFName, PDFDict, PDFStream, PDFRawStream, PDFNumber, PDFString, PDFHexString, StandardFonts, rgb} from 'pdf-lib';
+import {PDFArray, PDFDocument, PDFName, PDFDict, PDFStream, PDFRawStream, PDFNumber, PDFString, PDFHexString, StandardFonts, degrees, rgb} from 'pdf-lib';
+import type {PdfRectBox} from './pdfContentEdit';
 
-/* ---------------- PDF-02: Safe Text-Stripping Redaction ---------------- */
+/* ---------------- PDF-02 + P2: Safe Vector-First Text-Stripping Redaction ---------------- */
 
 export interface RedactionBox {
   x: number; // 0..1 from left
@@ -18,11 +19,31 @@ export interface RedactionBox {
 
 export interface SafeRedactionOptions {
   /**
-   * When provided, ONLY pages containing redaction boxes are rasterized to PNG via this callback
-   * and rebuilt as image-backed pages so the underlying PDF text layer is 100% uncopyable.
-   * Untouched pages remain 100% vector.
+   * 'vector' (default): strips underlying text operators inside redacted boxes via content-stream surgery
+   * and draws opaque redaction boxes without rasterizing the page; automatically falls back per-page to
+   * `renderPageToPng` if the page uses Form XObjects / inline images / unreadable streams.
+   * 'raster': rasterizes ONLY redacted pages to PNG via `renderPageToPng` while untouched pages stay vector.
+   */
+  mode?: 'vector' | 'raster';
+  /** Optional fill color for vector redaction boxes (default black #000000). */
+  fillColor?: 'black' | 'white';
+  /**
+   * Callback to rasterize a redacted page to PNG when `mode === 'raster'` or as automatic fallback
+   * when vector surgery cannot strip a page's content stream.
    */
   renderPageToPng?: (pageNumber: number, redactions: RedactionBox[]) => Promise<Uint8Array>;
+}
+
+function visualToPdfPointForRedact(
+  nx: number,
+  ny: number,
+  cb: {x: number; y: number; width: number; height: number},
+  rot: number
+): {x: number; y: number} {
+  if (rot === 90) return {x: cb.x + ny * cb.width, y: cb.y + nx * cb.height};
+  if (rot === 180) return {x: cb.x + (1 - nx) * cb.width, y: cb.y + ny * cb.height};
+  if (rot === 270) return {x: cb.x + (1 - ny) * cb.width, y: cb.y + (1 - nx) * cb.height};
+  return {x: cb.x + nx * cb.width, y: cb.y + (1 - ny) * cb.height};
 }
 
 export async function burnRedactionsSafely(
@@ -40,11 +61,71 @@ export async function burnRedactionsSafely(
 
   if (redactedPages.size === 0) return srcDoc.save();
 
-  // If safe flatten callback is provided, rebuild document replacing ONLY redacted pages with image pages
-  if (options?.renderPageToPng) {
+  const mode = options?.mode ?? (options?.renderPageToPng ? 'raster' : 'vector');
+  const fillRgb = options?.fillColor === 'white' ? rgb(1, 1, 1) : rgb(0, 0, 0);
+  const pagesNeedingRaster = new Set<number>();
+
+  if (mode === 'raster') {
+    for (const p of redactedPages) {
+      if (p >= 1 && p <= totalPages) pagesNeedingRaster.add(p);
+    }
+  } else {
+    // Vector-first redaction: strip text operators inside boxes and draw opaque redaction rectangles
+    const {redactTextInRects} = await import('./pdfContentEdit');
+    for (const p of redactedPages) {
+      if (p < 1 || p > totalPages) continue;
+      const page = srcDoc.getPage(p - 1);
+      const rawSize = page.getSize();
+      const rawCb = page.getCropBox();
+      const cb = {
+        x: Number.isFinite(rawCb.x) ? rawCb.x : 0,
+        y: Number.isFinite(rawCb.y) ? rawCb.y : 0,
+        width: rawCb.width > 0 ? rawCb.width : rawSize.width,
+        height: rawCb.height > 0 ? rawCb.height : rawSize.height,
+      };
+      const rot = ((page.getRotation().angle % 360) + 360) % 360;
+      const isSwapped = rot === 90 || rot === 270;
+      const visW = isSwapped ? cb.height : cb.width;
+      const visH = isSwapped ? cb.width : cb.height;
+
+      const boxes = boxesByPage[p] || [];
+      const pdfRects: PdfRectBox[] = boxes.map((box) => {
+        const a = visualToPdfPointForRedact(box.x, box.y, cb, rot);
+        const b = visualToPdfPointForRedact(box.x + box.w, box.y + box.h, cb, rot);
+        return {
+          x0: Math.min(a.x, b.x),
+          y0: Math.min(a.y, b.y),
+          x1: Math.max(a.x, b.x),
+          y1: Math.max(a.y, b.y),
+        };
+      });
+
+      const res = redactTextInRects(srcDoc, p - 1, pdfRects);
+      if (!res.supported && options?.renderPageToPng) {
+        pagesNeedingRaster.add(p);
+        continue;
+      }
+
+      for (const box of boxes) {
+        const bl = visualToPdfPointForRedact(box.x, box.y + box.h, cb, rot);
+        page.drawRectangle({
+          x: bl.x,
+          y: bl.y,
+          width: Math.max(2, box.w * visW),
+          height: Math.max(2, box.h * visH),
+          rotate: degrees(rot),
+          color: fillRgb,
+          opacity: 1,
+        });
+      }
+    }
+  }
+
+  // Only rasterize pages explicitly in 'raster' mode or where vector surgery was unsupported
+  if (pagesNeedingRaster.size > 0 && options?.renderPageToPng) {
     const outDoc = await PDFDocument.create();
     for (let p = 1; p <= totalPages; p++) {
-      if (redactedPages.has(p)) {
+      if (pagesNeedingRaster.has(p)) {
         const srcPage = srcDoc.getPage(p - 1);
         const {width: rawW, height: rawH} = srcPage.getSize();
         const rot = ((srcPage.getRotation().angle % 360) + 360) % 360;
@@ -62,22 +143,6 @@ export async function burnRedactionsSafely(
     return outDoc.save({useObjectStreams: true});
   }
 
-  // Vector overlay fallback when rasterize callback is omitted
-  for (const p of redactedPages) {
-    if (p < 1 || p > totalPages) continue;
-    const page = srcDoc.getPage(p - 1);
-    const {width, height} = page.getSize();
-    for (const box of boxesByPage[p] || []) {
-      page.drawRectangle({
-        x: box.x * width,
-        y: height - (box.y + box.h) * height,
-        width: box.w * width,
-        height: box.h * height,
-        color: rgb(0, 0, 0),
-        opacity: 1,
-      });
-    }
-  }
   return srcDoc.save({useObjectStreams: true});
 }
 

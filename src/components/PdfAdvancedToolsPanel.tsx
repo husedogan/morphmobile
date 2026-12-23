@@ -1,24 +1,32 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {MorphTabBar} from './MorphTabBar';
 import {
+  AlertTriangle,
   BookOpen,
+  CheckCircle2,
   Crop,
   FileDiff,
   FileText,
   Hash,
   KeyRound,
+  ListTree,
   Loader2,
+  Minimize2,
   Paperclip,
+  Plus,
   Save,
   ShieldCheck,
+  Sparkles,
   Tag,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {useModalFocusTrap} from '../utils/focusTrap';
-import type {Pkcs12CertSummary} from '../engine/pdfDigitalSign';
+import type {Pkcs12CertSummary, SignatureVerificationResult} from '../engine/pdfDigitalSign';
 import type {PdfMetadataInfo, PdfPageDiffSummary} from '../engine/pdfPostProcess';
+import type {PdfOutlineNode} from '../engine/pdfOutline';
 
 export interface PdfAdvancedToolsPanelProps {
   open: boolean;
@@ -30,7 +38,33 @@ export interface PdfAdvancedToolsPanelProps {
   onToast?: (msg: string) => void;
 }
 
-type AdvTab = 'bates' | 'crop' | 'meta' | 'attach' | 'compare' | 'booklet' | 'sign';
+type AdvTab = 'bates' | 'crop' | 'meta' | 'attach' | 'compare' | 'booklet' | 'outline' | 'compress' | 'sign';
+
+function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function updateOutlineTree(
+  nodes: PdfOutlineNode[],
+  id: string,
+  updater: (node: PdfOutlineNode) => PdfOutlineNode | null
+): PdfOutlineNode[] {
+  const out: PdfOutlineNode[] = [];
+  for (const n of nodes) {
+    if (n.id === id) {
+      const updated = updater(n);
+      if (updated) out.push(updated);
+    } else {
+      out.push({
+        ...n,
+        children: updateOutlineTree(n.children, id, updater),
+      });
+    }
+  }
+  return out;
+}
 
 export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
   open,
@@ -105,6 +139,26 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
   const [embedPdfA2b, setEmbedPdfA2b] = useState(true);
   const [certSummary, setCertSummary] = useState<Pkcs12CertSummary | null>(null);
   const [selfSignCn, setSelfSignCn] = useState('MorphMobile Signer');
+  const [sigVerifications, setSigVerifications] = useState<SignatureVerificationResult[] | null>(null);
+  const [sigChecked, setSigChecked] = useState(false);
+
+  // P6: Hierarchical Bookmarks / Outline (TOC)
+  const [docPageCount, setDocPageCount] = useState(1);
+  const [outlines, setOutlines] = useState<PdfOutlineNode[]>([]);
+  const [newOutlineTitle, setNewOutlineTitle] = useState('');
+  const [newOutlinePage, setNewOutlinePage] = useState(1);
+
+  // P8: Real PDF Shrink / Compress
+  const [compressQuality, setCompressQuality] = useState<0.55 | 0.72 | 0.85>(0.72);
+  const [compressMaxDim, setCompressMaxDim] = useState<1024 | 1600 | 2048>(1600);
+  const [compressReport, setCompressReport] = useState<{
+    originalBytes: number;
+    compressedBytes: number;
+    imagesProcessed: number;
+    imagesSkipped: number;
+  } | null>(null);
+
+  const [panelStatus, setPanelStatus] = useState<string | null>(null);
 
   const clearP12Material = () => {
     if (p12BytesRef.current) {
@@ -138,13 +192,18 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
     (async () => {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        const mod = await import('../engine/pdfPostProcess');
-        const [m, att, imgs] = await Promise.all([
+        const [mod, outlineMod] = await Promise.all([
+          import('../engine/pdfPostProcess'),
+          import('../engine/pdfOutline'),
+        ]);
+        const [m, att, imgs, existingOutlines] = await Promise.all([
           mod.getPdfMetadata(bytes),
           mod.listPdfAttachments(bytes),
           mod.extractPdfEmbeddedImages(bytes),
+          outlineMod.readPdfOutlines(bytes).catch(() => []),
         ]);
         if (!cancelled) {
+          setDocPageCount(Math.max(1, m.pageCount || 1));
           setMeta({
             title: m.title,
             author: m.author,
@@ -156,6 +215,11 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
           setKeywordsText(m.keywords);
           setAttachments(att);
           setEmbeddedImageCount(imgs.length);
+          setOutlines(existingOutlines);
+          setSigVerifications(null);
+          setSigChecked(false);
+          setCompressReport(null);
+          setPanelStatus(null);
         }
       } catch {
         // Ignore read error on encrypted/non-standard docs
@@ -452,10 +516,223 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
     }
   };
 
+  const runVerifySignatures = async () => {
+    setBusy(true);
+    setPanelStatus(null);
+    try {
+      const mod = await import('../engine/pdfDigitalSign');
+      const results = await mod.verifyPdfSignatures(await getBytes());
+      setSigVerifications(results);
+      setSigChecked(true);
+      setPanelStatus(
+        results.length === 0
+          ? isTr
+            ? 'Bu PDF üzerinde dijital imza bulunamadı.'
+            : 'No digital signatures found in this PDF.'
+          : isTr
+            ? `${results.length} dijital imza doğrulandı.`
+            : `Verified ${results.length} digital signature(s).`
+      );
+    } catch (err) {
+      setPanelStatus(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'İmza doğrulaması tamamlanamadı.'
+            : 'Signature verification failed.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runAutoOutlines = async () => {
+    setBusy(true);
+    setPanelStatus(null);
+    try {
+      const mod = await import('../engine/pdfOutline');
+      const generated = await mod.generateAutoOutlinesFromPages(await getBytes());
+      if (generated.length === 0) {
+        setPanelStatus(
+          isTr
+            ? 'Otomatik başlık bulunamadı; manuel yer imi ekleyebilirsiniz.'
+            : 'No headings detected automatically; you can add bookmarks manually.'
+        );
+      } else {
+        setOutlines(generated);
+        setPanelStatus(
+          isTr
+            ? `${generated.length} başlık otomatik tespit edildi.`
+            : `Auto-detected ${generated.length} heading(s).`
+        );
+      }
+    } catch (err) {
+      setPanelStatus(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'Otomatik içindekiler üretilemedi.'
+            : 'Could not auto-generate outlines.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runSaveOutlines = async () => {
+    setBusy(true);
+    setPanelStatus(null);
+    try {
+      const mod = await import('../engine/pdfOutline');
+      const out = await mod.writePdfOutlines(await getBytes(), outlines);
+      onExportPdf(
+        new Blob([new Uint8Array(out)], {type: 'application/pdf'}),
+        `${baseName}_icindekiler.pdf`,
+        isTr ? 'PDF İçindekiler' : 'PDF Outlines'
+      );
+      setPanelStatus(
+        isTr
+          ? 'İçindekiler (yer imleri) PDF dosyasına kaydedildi.'
+          : 'Bookmarks / outlines saved into PDF.'
+      );
+    } catch (err) {
+      setPanelStatus(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'İçindekiler kaydedilemedi.'
+            : 'Could not save outlines.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runCompressPdf = async () => {
+    setBusy(true);
+    setPanelStatus(null);
+    try {
+      const mod = await import('../engine/pdfCompress');
+      const res = await mod.compressPdfBytes(await getBytes(), {
+        maxDim: compressMaxDim,
+        quality: compressQuality,
+      });
+      setCompressReport({
+        originalBytes: res.originalBytes,
+        compressedBytes: res.compressedBytes,
+        imagesProcessed: res.imagesProcessed,
+        imagesSkipped: res.imagesSkipped,
+      });
+      onExportPdf(
+        new Blob([new Uint8Array(res.bytes)], {type: 'application/pdf'}),
+        `${baseName}_kucuk.pdf`,
+        isTr ? 'PDF Küçültme' : 'PDF Shrink'
+      );
+      const savedPct =
+        res.originalBytes > 0
+          ? Math.max(0, Math.round(((res.originalBytes - res.compressedBytes) / res.originalBytes) * 100))
+          : 0;
+      setPanelStatus(
+        isTr
+          ? `Küçültüldü: ${formatByteSize(res.originalBytes)} → ${formatByteSize(res.compressedBytes)} (%${savedPct} tasarruf)`
+          : `Shrunk: ${formatByteSize(res.originalBytes)} → ${formatByteSize(res.compressedBytes)} (${savedPct}% saved)`
+      );
+    } catch (err) {
+      setPanelStatus(
+        err instanceof Error
+          ? err.message
+          : isTr
+            ? 'PDF küçültülemedi.'
+            : 'Could not shrink PDF.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddOutlineRoot = () => {
+    const title = newOutlineTitle.trim();
+    if (!title) return;
+    const page = Math.max(1, Math.min(docPageCount, Number(newOutlinePage) || 1));
+    setOutlines((prev) => [
+      ...prev,
+      {id: `ol-${Date.now()}-${prev.length}`, title, page, children: []},
+    ]);
+    setNewOutlineTitle('');
+  };
+
+  const renderOutlineItems = (nodes: PdfOutlineNode[], depth = 0): React.ReactNode =>
+    nodes.map((node) => (
+      <div key={node.id} className="space-y-1.5" style={{paddingLeft: depth > 0 ? `${Math.min(3, depth) * 14}px` : undefined}}>
+        <div className="flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] p-1.5">
+          <input
+            value={node.title}
+            onChange={(e) =>
+              setOutlines((prev) =>
+                updateOutlineTree(prev, node.id, (n) => ({...n, title: e.target.value}))
+              )
+            }
+            aria-label={isTr ? 'Yer imi başlığı' : 'Bookmark title'}
+            className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)]"
+          />
+          <input
+            type="number"
+            min={1}
+            max={docPageCount}
+            value={node.page}
+            onChange={(e) => {
+              const p = Math.max(1, Math.min(docPageCount, Number(e.target.value) || 1));
+              setOutlines((prev) => updateOutlineTree(prev, node.id, (n) => ({...n, page: p})));
+            }}
+            aria-label={isTr ? 'Hedef sayfa' : 'Target page'}
+            className="h-9 w-14 shrink-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-1.5 text-center font-mono-num text-xs text-[var(--ink)]"
+          />
+          {depth < 2 && (
+            <button
+              type="button"
+              onClick={() =>
+                setOutlines((prev) =>
+                  updateOutlineTree(prev, node.id, (n) => ({
+                    ...n,
+                    children: [
+                      ...n.children,
+                      {
+                        id: `ol-${Date.now()}-${n.children.length}`,
+                        title: isTr ? 'Alt Başlık' : 'Subheading',
+                        page: n.page,
+                        children: [],
+                      },
+                    ],
+                  }))
+                )
+              }
+              title={isTr ? 'Alt başlık ekle' : 'Add child item'}
+              aria-label={isTr ? 'Alt başlık ekle' : 'Add child item'}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setOutlines((prev) => updateOutlineTree(prev, node.id, () => null))}
+            title={isTr ? 'Başlığı sil' : 'Delete item'}
+            aria-label={isTr ? 'Başlığı sil' : 'Delete item'}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-rose-500"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        {node.children.length > 0 && renderOutlineItems(node.children, depth + 1)}
+      </div>
+    ));
+
   const TABS: Array<{id: AdvTab; icon: React.ComponentType<{className?: string}>; tr: string; en: string}> = [
     {id: 'bates', icon: Hash, tr: 'Numara', en: 'Number'},
     {id: 'crop', icon: Crop, tr: 'Kırp', en: 'Crop'},
     {id: 'meta', icon: Tag, tr: 'Üstveri', en: 'Meta'},
+    {id: 'outline', icon: ListTree, tr: 'İçindekiler', en: 'Outline'},
+    {id: 'compress', icon: Minimize2, tr: 'Küçült', en: 'Shrink'},
     {id: 'attach', icon: Paperclip, tr: 'Ekler', en: 'Files'},
     {id: 'compare', icon: FileDiff, tr: 'Fark', en: 'Diff'},
     {id: 'booklet', icon: BookOpen, tr: 'Kitapçık', en: 'Booklet'},
@@ -506,6 +783,12 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
             }))}
           />
         </div>
+
+        {panelStatus && (
+          <div className="border-b border-[var(--line)] bg-[var(--inset)] px-4 py-1.5 text-[11px] font-semibold text-[var(--ink)]">
+            {panelStatus}
+          </div>
+        )}
 
         <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-3 text-xs">
           {tab === 'bates' && (
@@ -886,8 +1169,243 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
             </>
           )}
 
+          {tab === 'outline' && (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] text-[var(--muted)]">
+                  {isTr
+                    ? `PDF yer imleri / içindekiler ağacı (${docPageCount} sayfa)`
+                    : `PDF bookmarks / table of contents (${docPageCount} pages)`}
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void runAutoOutlines()}
+                  className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 text-[11px] font-bold text-[var(--accent-text)] disabled:opacity-45"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>{isTr ? 'Otomatik Üret' : 'Auto-TOC'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={newOutlineTitle}
+                  onChange={(e) => setNewOutlineTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddOutlineRoot();
+                  }}
+                  placeholder={isTr ? 'Yeni bölüm başlığı…' : 'New section heading…'}
+                  className="h-10 min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)]"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={docPageCount}
+                  value={newOutlinePage}
+                  onChange={(e) =>
+                    setNewOutlinePage(Math.max(1, Math.min(docPageCount, Number(e.target.value) || 1)))
+                  }
+                  aria-label={isTr ? 'Sayfa numarası' : 'Page number'}
+                  className="h-10 w-16 shrink-0 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2 text-center font-mono-num text-xs text-[var(--ink)]"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddOutlineRoot}
+                  disabled={!newOutlineTitle.trim()}
+                  className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-bold text-[var(--ink)] disabled:opacity-40"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{isTr ? 'Ekle' : 'Add'}</span>
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {outlines.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[var(--line)] bg-[var(--inset)] py-4 text-center text-[11px] text-[var(--muted)]">
+                    {isTr
+                      ? 'Henüz yer imi yok. Yukarıdan ekleyin veya Otomatik Üret’e dokunun.'
+                      : 'No bookmarks yet. Add one above or tap Auto-TOC.'}
+                  </p>
+                ) : (
+                  renderOutlineItems(outlines)
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runSaveOutlines()}
+                className="morph-accent-btn flex h-11 w-full items-center justify-center gap-2 rounded-xl text-xs font-bold disabled:opacity-45"
+              >
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                <span>{isTr ? 'İçindekileri PDF’e Kaydet' : 'Save Bookmarks to PDF'}</span>
+              </button>
+            </>
+          )}
+
+          {tab === 'compress' && (
+            <>
+              <p className="text-[11px] leading-relaxed text-[var(--muted)]">
+                {isTr
+                  ? 'PDF içindeki gömülü görselleri yeniden boyutlandırıp JPEG olarak sıkıştırır; metin katmanı ve şeffaf maskeli görseller bozulmadan korunur.'
+                  : 'Downscales and JPEG-recompresses embedded opaque images while preserving crisp vector text and transparent alpha masks.'}
+              </p>
+
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-bold text-[var(--ink)]">
+                  {isTr ? 'Görsel Kalitesi' : 'Image Quality'}
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      {q: 0.55 as const, tr: 'Maks. Küçült (%55)', en: 'Max Shrink (55%)'},
+                      {q: 0.72 as const, tr: 'Dengeli (%72)', en: 'Balanced (72%)'},
+                      {q: 0.85 as const, tr: 'Yüksek (%85)', en: 'High (85%)'},
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.q}
+                      type="button"
+                      onClick={() => setCompressQuality(item.q)}
+                      className={`min-h-[42px] rounded-xl border px-2 text-[11px] font-bold ${
+                        compressQuality === item.q
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                      }`}
+                    >
+                      {isTr ? item.tr : item.en}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-bold text-[var(--ink)]">
+                  {isTr ? 'Maksimum Görsel Çözünürlüğü' : 'Max Image Dimension'}
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {([1024, 1600, 2048] as const).map((dim) => (
+                    <button
+                      key={dim}
+                      type="button"
+                      onClick={() => setCompressMaxDim(dim)}
+                      className={`min-h-[42px] rounded-xl border px-2 font-mono-num text-[11px] font-bold ${
+                        compressMaxDim === dim
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                      }`}
+                    >
+                      {dim} px
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {compressReport && (
+                <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between font-bold text-[var(--ink)]">
+                    <span>{isTr ? 'Boyut Sonucu' : 'Size Result'}</span>
+                    <span className="font-mono-num">
+                      {formatByteSize(compressReport.originalBytes)} → {formatByteSize(compressReport.compressedBytes)}
+                    </span>
+                  </div>
+                  <p className="text-[var(--muted)]">
+                    {isTr
+                      ? `İşlenen görsel: ${compressReport.imagesProcessed} · Korunan/atlanan: ${compressReport.imagesSkipped}`
+                      : `Images recompressed: ${compressReport.imagesProcessed} · Preserved/skipped: ${compressReport.imagesSkipped}`}
+                  </p>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runCompressPdf()}
+                className="morph-accent-btn flex h-11 w-full items-center justify-center gap-2 rounded-xl text-xs font-bold disabled:opacity-45"
+              >
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Minimize2 className="h-4 w-4" />}
+                <span>{isTr ? 'PDF Küçült ve Kaydet' : 'Shrink PDF & Save'}</span>
+              </button>
+            </>
+          )}
+
           {tab === 'sign' && (
             <>
+              {/* P4: Cryptographic Signature Verification Card */}
+              <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold text-[var(--ink)]">
+                    {isTr ? 'Mevcut PDF İmzalarını Doğrula' : 'Verify Existing PDF Signatures'}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void runVerifySignatures()}
+                    className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-3 text-[11px] font-bold text-[var(--accent-text)] disabled:opacity-45"
+                  >
+                    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+                    <span>{isTr ? 'İmzaları Doğrula' : 'Verify Signatures'}</span>
+                  </button>
+                </div>
+
+                {sigChecked && sigVerifications && sigVerifications.length === 0 && (
+                  <p className="text-[11px] text-[var(--muted)]">
+                    {isTr ? 'Bu PDF dosyasında kriptografik imza alanı bulunmadı.' : 'No cryptographic signature fields found in this PDF.'}
+                  </p>
+                )}
+
+                {sigVerifications && sigVerifications.length > 0 && (
+                  <div className="space-y-2">
+                    {sigVerifications.map((sig, idx) => {
+                      const valid = sig.digestOk && sig.signatureOk;
+                      return (
+                        <div
+                          key={`${sig.fieldName}-${idx}`}
+                          className={`rounded-xl border p-2.5 text-[11px] space-y-1 ${
+                            valid
+                              ? 'border-emerald-500/40 bg-emerald-500/10'
+                              : 'border-rose-500/40 bg-rose-500/10'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 truncate font-bold text-[var(--ink)]">
+                              {valid ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                              ) : (
+                                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+                              )}
+                              <span className="truncate">{sig.signerCN}</span>
+                            </span>
+                            <span className={`shrink-0 font-bold ${valid ? 'text-emerald-500' : 'text-rose-500'}`}>
+                              {valid
+                                ? isTr
+                                  ? 'Bütünlük Tam'
+                                  : 'Valid'
+                                : isTr
+                                  ? 'Bozulmuş / Geçersiz'
+                                  : 'Invalid / Tampered'}
+                            </span>
+                          </div>
+                          <p className="truncate text-[10.5px] text-[var(--muted)]">
+                            {isTr ? 'Sağlayıcı:' : 'Issuer:'} {sig.issuerCN} · {sig.digestAlgorithm}
+                            {sig.expired ? (isTr ? ' · Süresi Dolmuş' : ' · Expired') : ''}
+                          </p>
+                          {(sig.signedAt || sig.reason) && (
+                            <p className="truncate text-[10.5px] text-[var(--muted)]">
+                              {[sig.signedAt ? sig.signedAt.slice(0, 19).replace('T', ' ') : '', sig.reason]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </p>
+                          )}
+                          {sig.error && <p className="text-[10.5px] font-medium text-rose-400">{sig.error}</p>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               <p className="text-[11px] leading-relaxed text-[var(--muted)]">
                 {isTr
                   ? 'PKCS#12 (.p12 / .pfx) sertifikası ile gerçek kriptografik PKCS#7/CMS PDF imzası ekler. Parola ve özel anahtar yalnızca bellekte tutulur, kaydedilmez.'

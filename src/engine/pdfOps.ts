@@ -398,7 +398,19 @@ export async function rotatePdfBlob(
   return new Blob([new Uint8Array(bytes)], {type: 'application/pdf'});
 }
 
-export async function optimizeOrStripPdfBlob(file: Blob): Promise<Blob> {
+export async function optimizeOrStripPdfBlob(
+  file: Blob,
+  options?: {mode?: 'strip' | 'shrink'; maxDim?: number; quality?: number}
+): Promise<Blob> {
+  if (options?.mode === 'shrink') {
+    const {compressPdfBytes} = await import('./pdfCompress');
+    const input = new Uint8Array(await file.arrayBuffer());
+    const report = await compressPdfBytes(input, {
+      maxDim: options.maxDim ?? 1600,
+      quality: options.quality ?? 0.72,
+    });
+    return new Blob([new Uint8Array(report.bytes)], {type: 'application/pdf'});
+  }
   const src = await PDFDocument.load(await file.arrayBuffer(), {ignoreEncryption: true});
   const rebuilt = await PDFDocument.create();
   const pages = await rebuilt.copyPages(src, src.getPageIndices());

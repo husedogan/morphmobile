@@ -1,5 +1,17 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.21] - Pre-release
+
+### Added
+- **True Content-Stream Surgical PDF Text Editing (`pdfContentEdit.ts`, `pdfTextEdit.ts`, `PdfDirectEditModal.tsx`):** Added PDF content-stream tokenization and graphics/text-state (`q/Q/cm`, `BT/ET`, `Tm/Td/TD/T*/TL/Tf/Tz`) surgical removal of `Tj`/`TJ`/`'`/`"` text operators (preserving `'`/`"` line feeds via `T*`) with automatic visual-overlay fallback for Form XObjects, inline images, or encrypted streams, plus background-sampled `whiteout`.
+- **Vector-First Safe Redaction (`pdfPostProcess.ts`, `PdfCanvasViewer.tsx`):** Upgraded `burnRedactionsSafely` with `mode?: 'vector' | 'raster'` so redactions strip underlying text operators directly while keeping the rest of the page vector-crisp, with automatic per-page raster fallback on unsupported streams and a Vector/Raster toggle in the viewer.
+- **Native PDF Annotation Layer (`/Annots`) (`pdfAnnotations.ts`, `PdfDirectEditModal.tsx`):** Added native Acrobat/Chrome-compatible `Highlight`, `Underline`, `StrikeOut`, sticky note (`/Text`), `FreeText`, and `Ink` annotations with listing and deletion inside the Direct PDF Editor.
+- **Cryptographic PDF Signature Verification (`pdfDigitalSign.ts`, `PdfAdvancedToolsPanel.tsx`):** Added `verifyPdfSignatures()` to inspect `/AcroForm /Fields` `/FT /Sig`, recompute `/ByteRange` digests, verify PKCS#7/CMS RSA signatures and X.509 expiry, and display integrity cards in the Sign tab.
+- **Searchable Invisible OCR Text Layer (`pdfContentEdit.ts`, `PdfDirectEditModal.tsx`):** Added `appendInvisibleTextLayer()` (`3 Tr` invisible text mode + bundled Unicode TTF subset) and a "Save as Searchable PDF" option after running OCR.
+- **Hierarchical Bookmarks / Outlines (TOC) Editor (`pdfOutline.ts`, `PdfAdvancedToolsPanel.tsx`):** Added `readPdfOutlines()`, `writePdfOutlines()`, and `generateAutoOutlinesFromPages()` with a dedicated Outline tab for tree editing and auto-TOC generation.
+- **Interactive PDF Form Field Creation (`pdfProExtras.ts`, `PdfDirectEditModal.tsx`):** Added `addFormFields()` for placing collision-safe `TextField`, `CheckBox`, and `Dropdown` widgets directly onto PDF pages.
+- **Real PDF Shrink / Image Recompression (`pdfCompress.ts`, `pdfOps.ts`, `PdfAdvancedToolsPanel.tsx`):** Added `compressPdfBytes()` to downscale and JPEG-recompress embedded opaque XObject images while preserving vector text and `SMask`/`Mask` transparency, wired into both `optimizeOrStripPdfBlob(..., {mode: 'shrink'})` and the new Shrink tab.
+
 ## [1.4.9-beta.20] - Pre-release
 
 ### Fixed

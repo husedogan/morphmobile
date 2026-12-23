@@ -415,3 +415,373 @@ export async function signPdfWithPkcs12(
     pdfA2bEmbedded,
   };
 }
+
+/* ---------------- P4: Cryptographic PDF Signature Verification ---------------- */
+
+export interface SignatureVerificationResult {
+  fieldName: string;
+  signerCN: string;
+  issuerCN: string;
+  digestOk: boolean;
+  signatureOk: boolean;
+  certChainOk: boolean;
+  expired: boolean;
+  signedAt: string;
+  reason?: string;
+  location?: string;
+  digestAlgorithm: string;
+  byteRange?: [number, number, number, number];
+  error?: string;
+}
+
+function decodePdfDictText(obj: unknown, PDFHexStringCtor: unknown, PDFStringCtor: unknown): string {
+  if (!obj) return '';
+  if (typeof PDFHexStringCtor === 'function' && obj instanceof (PDFHexStringCtor as new () => unknown)) {
+    try {
+      return (obj as {decodeText: () => string}).decodeText();
+    } catch {
+      return (obj as {asString: () => string}).asString();
+    }
+  }
+  if (typeof PDFStringCtor === 'function' && obj instanceof (PDFStringCtor as new () => unknown)) {
+    try {
+      return (obj as {decodeText: () => string}).decodeText();
+    } catch {
+      return (obj as {asString: () => string}).asString();
+    }
+  }
+  return String(obj);
+}
+
+function formatIsoFromPdfDate(raw: string): string {
+  const m = raw.match(/^D:(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?(\d{2})?/);
+  if (!m) return raw;
+  return `${m[1]}-${m[2]}-${m[3]}T${m[4] || '00'}:${m[5] || '00'}:${m[6] || '00'}Z`;
+}
+
+async function computeDigestHex(
+  forge: typeof import('node-forge'),
+  data: Uint8Array,
+  alg: 'SHA-256' | 'SHA-1' | 'SHA-384' | 'SHA-512'
+): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    try {
+      const copy = new Uint8Array(data.byteLength);
+      copy.set(data);
+      const buf = await crypto.subtle.digest(alg, copy);
+      return Array.from(new Uint8Array(buf))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .toLowerCase();
+    } catch {
+      // Fallback to node-forge
+    }
+  }
+  const md =
+    alg === 'SHA-1'
+      ? forge.md.sha1.create()
+      : alg === 'SHA-384'
+        ? forge.md.sha384.create()
+        : alg === 'SHA-512'
+          ? forge.md.sha512.create()
+          : forge.md.sha256.create();
+  md.update(uint8ToBinaryString(data), 'raw');
+  return md.digest().toHex().toLowerCase();
+}
+
+/**
+ * Verifies embedded PKCS#7 / CMS digital signatures inside a PDF (`/AcroForm /Fields` with `/FT /Sig`).
+ * Validates ByteRange document digest integrity, authenticated-attribute cryptographic signature,
+ * and X.509 certificate validity / chain purely on-device.
+ */
+export async function verifyPdfSignatures(
+  pdfBytes: Uint8Array | ArrayBuffer
+): Promise<SignatureVerificationResult[]> {
+  const rawBytes = pdfBytes instanceof Uint8Array ? pdfBytes : new Uint8Array(pdfBytes);
+  const [forge, pdfLib] = await Promise.all([loadForge(), import('pdf-lib')]);
+  const {PDFDocument, PDFName, PDFDict, PDFArray, PDFNumber, PDFHexString, PDFString} = pdfLib;
+
+  const doc = await PDFDocument.load(rawBytes, {ignoreEncryption: true});
+  const acro = doc.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict);
+  if (!acro) return [];
+  const fieldsArr = acro.lookupMaybe(PDFName.of('Fields'), PDFArray);
+  if (!fieldsArr) return [];
+
+  const sigFields: Array<{name: string; sigDict: typeof acro}> = [];
+
+  const collectFields = (arr: typeof fieldsArr, parentName = '', depth = 0) => {
+    if (depth > 8) return;
+    for (let i = 0; i < arr.size(); i++) {
+      const fieldDict = arr.lookupMaybe(i, PDFDict);
+      if (!fieldDict) continue;
+      const localName = decodePdfDictText(fieldDict.lookup(PDFName.of('T')), PDFHexString, PDFString);
+      const fullName = parentName && localName ? `${parentName}.${localName}` : localName || parentName || `Sig_${sigFields.length + 1}`;
+      const ft = fieldDict.lookup(PDFName.of('FT'));
+      const vDict = fieldDict.lookupMaybe(PDFName.of('V'), PDFDict);
+      if (vDict && (ft === PDFName.of('Sig') || vDict.has(PDFName.of('ByteRange')))) {
+        sigFields.push({name: fullName, sigDict: vDict});
+      }
+      const kids = fieldDict.lookupMaybe(PDFName.of('Kids'), PDFArray);
+      if (kids) collectFields(kids, fullName, depth + 1);
+    }
+  };
+
+  collectFields(fieldsArr);
+  if (sigFields.length === 0) return [];
+
+  const results: SignatureVerificationResult[] = [];
+  const now = new Date();
+
+  for (const {name, sigDict} of sigFields) {
+    const reason = decodePdfDictText(sigDict.lookup(PDFName.of('Reason')), PDFHexString, PDFString) || undefined;
+    const location = decodePdfDictText(sigDict.lookup(PDFName.of('Location')), PDFHexString, PDFString) || undefined;
+    const pdfM = decodePdfDictText(sigDict.lookup(PDFName.of('M')), PDFHexString, PDFString);
+    const fallbackSignerName = decodePdfDictText(sigDict.lookup(PDFName.of('Name')), PDFHexString, PDFString) || 'Unknown Signer';
+
+    const brArr = sigDict.lookupMaybe(PDFName.of('ByteRange'), PDFArray);
+    if (!brArr || brArr.size() < 4) {
+      results.push({
+        fieldName: name,
+        signerCN: fallbackSignerName,
+        issuerCN: 'Unknown',
+        digestOk: false,
+        signatureOk: false,
+        certChainOk: false,
+        expired: false,
+        signedAt: pdfM ? formatIsoFromPdfDate(pdfM) : '',
+        reason,
+        location,
+        digestAlgorithm: 'UNKNOWN',
+        error: 'Missing or invalid /ByteRange.',
+      });
+      continue;
+    }
+
+    const brVals: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const n = brArr.lookupMaybe(i, PDFNumber);
+      brVals.push(n ? n.asNumber() : -1);
+    }
+    const [a, b, c, d] = brVals;
+    const byteRange: [number, number, number, number] = [a, b, c, d];
+    if (a < 0 || b < 0 || c < a + b || d < 0 || c + d > rawBytes.length) {
+      results.push({
+        fieldName: name,
+        signerCN: fallbackSignerName,
+        issuerCN: 'Unknown',
+        digestOk: false,
+        signatureOk: false,
+        certChainOk: false,
+        expired: false,
+        signedAt: pdfM ? formatIsoFromPdfDate(pdfM) : '',
+        reason,
+        location,
+        digestAlgorithm: 'UNKNOWN',
+        byteRange,
+        error: 'ByteRange exceeds PDF file bounds.',
+      });
+      continue;
+    }
+
+    const contentsObj = sigDict.lookup(PDFName.of('Contents'));
+    let derBinary = '';
+    if (contentsObj instanceof PDFHexString) {
+      const hex = contentsObj.asString().replace(/\s+/g, '');
+      derBinary = forge.util.hexToBytes(hex);
+    } else if (contentsObj instanceof PDFString) {
+      derBinary = contentsObj.asString();
+    }
+
+    if (!derBinary) {
+      results.push({
+        fieldName: name,
+        signerCN: fallbackSignerName,
+        issuerCN: 'Unknown',
+        digestOk: false,
+        signatureOk: false,
+        certChainOk: false,
+        expired: false,
+        signedAt: pdfM ? formatIsoFromPdfDate(pdfM) : '',
+        reason,
+        location,
+        digestAlgorithm: 'UNKNOWN',
+        byteRange,
+        error: 'Missing /Contents CMS signature payload.',
+      });
+      continue;
+    }
+
+    try {
+      // Slice exact DER TLV envelope to discard trailing 0x00 placeholder padding in /Contents
+      let exactDer = derBinary;
+      if (derBinary.length >= 4 && derBinary.charCodeAt(0) === 0x30) {
+        const lenByte = derBinary.charCodeAt(1);
+        let totalLen = 0;
+        if ((lenByte & 0x80) === 0) {
+          totalLen = 2 + lenByte;
+        } else {
+          const numOctets = lenByte & 0x7f;
+          if (numOctets > 0 && numOctets <= 4 && derBinary.length >= 2 + numOctets) {
+            let bodyLen = 0;
+            for (let k = 0; k < numOctets; k++) {
+              bodyLen = (bodyLen << 8) | derBinary.charCodeAt(2 + k);
+            }
+            totalLen = 2 + numOctets + bodyLen;
+          }
+        }
+        if (totalLen > 0 && totalLen <= derBinary.length) {
+          exactDer = derBinary.slice(0, totalLen);
+        }
+      }
+      const asn1 = forge.asn1.fromDer(exactDer);
+      const p7 = forge.pkcs7.messageFromAsn1(asn1) as unknown as {
+        certificates?: import('node-forge').pki.Certificate[];
+        rawCapture?: {
+          digestAlgorithm?: string;
+          authenticatedAttributes?: import('node-forge').asn1.Asn1[];
+          signature?: string;
+          serial?: string;
+        };
+      };
+
+      const certs = p7.certificates || [];
+      const rawCapture = p7.rawCapture || {};
+
+      // Identify digest algorithm
+      let digestAlg: 'SHA-256' | 'SHA-1' | 'SHA-384' | 'SHA-512' = 'SHA-256';
+      if (rawCapture.digestAlgorithm) {
+        const oid = forge.asn1.derToOid(rawCapture.digestAlgorithm);
+        if (oid === forge.pki.oids.sha1) digestAlg = 'SHA-1';
+        else if (oid === forge.pki.oids.sha384) digestAlg = 'SHA-384';
+        else if (oid === forge.pki.oids.sha512) digestAlg = 'SHA-512';
+        else digestAlg = 'SHA-256';
+      }
+
+      // Build signed payload from ByteRange [a..a+b) + [c..c+d)
+      const signedPayload = new Uint8Array(b + d);
+      signedPayload.set(rawBytes.subarray(a, a + b), 0);
+      signedPayload.set(rawBytes.subarray(c, c + d), b);
+      const computedDigestHex = await computeDigestHex(forge, signedPayload, digestAlg);
+
+      // Extract messageDigest & signingTime from authenticatedAttributes
+      let expectedDigestHex = '';
+      let attrSigningTime = '';
+      const authAttrs = rawCapture.authenticatedAttributes || [];
+      for (const attr of authAttrs) {
+        const seq = Array.isArray(attr.value) ? (attr.value as import('node-forge').asn1.Asn1[]) : [];
+        if (seq.length < 2) continue;
+        const attrOid = forge.asn1.derToOid(String(seq[0].value || ''));
+        const setVals = Array.isArray(seq[1].value) ? (seq[1].value as import('node-forge').asn1.Asn1[]) : [];
+        if (attrOid === forge.pki.oids.messageDigest && setVals[0]) {
+          expectedDigestHex = forge.util.bytesToHex(String(setVals[0].value || '')).toLowerCase();
+        } else if (attrOid === forge.pki.oids.signingTime && setVals[0]) {
+          attrSigningTime = String(setVals[0].value || '');
+        }
+      }
+
+      const digestOk = expectedDigestHex.length > 0 && computedDigestHex === expectedDigestHex;
+
+      // Match leaf certificate by signer serial or first non-CA cert
+      const signerSerialHex = rawCapture.serial
+        ? forge.util.bytesToHex(rawCapture.serial).replace(/^0+/, '').toLowerCase()
+        : '';
+      let leafCert = certs.find(
+        (cert) =>
+          signerSerialHex &&
+          (cert.serialNumber || '').replace(/^0+/, '').toLowerCase() === signerSerialHex
+      );
+      if (!leafCert) {
+        leafCert =
+          certs.find((cert) => {
+            const bc = cert.getExtension('basicConstraints') as {cA?: boolean} | null;
+            return !bc?.cA;
+          }) || certs[0];
+      }
+
+      // Verify cryptographic RSA signature over authenticatedAttributes SET when possible
+      let signatureOk = digestOk;
+      if (leafCert && rawCapture.signature && authAttrs.length > 0) {
+        try {
+          const attrSetAsn1 = forge.asn1.create(
+            forge.asn1.Class.UNIVERSAL,
+            forge.asn1.Type.SET,
+            true,
+            authAttrs
+          );
+          const attrDer = forge.asn1.toDer(attrSetAsn1).getBytes();
+          const md =
+            digestAlg === 'SHA-1'
+              ? forge.md.sha1.create()
+              : digestAlg === 'SHA-384'
+                ? forge.md.sha384.create()
+                : digestAlg === 'SHA-512'
+                  ? forge.md.sha512.create()
+                  : forge.md.sha256.create();
+          md.update(attrDer, 'raw');
+          const pubKey = leafCert.publicKey as import('node-forge').pki.rsa.PublicKey;
+          if (pubKey && typeof pubKey.verify === 'function') {
+            signatureOk = pubKey.verify(md.digest().getBytes(), rawCapture.signature);
+          }
+        } catch {
+          signatureOk = false;
+        }
+      }
+
+      // Check X.509 validity window and chain signature
+      const expired = leafCert
+        ? now < leafCert.validity.notBefore || now > leafCert.validity.notAfter
+        : true;
+      let certChainOk = false;
+      if (leafCert) {
+        try {
+          if (certs.length <= 1) {
+            certChainOk = leafCert.verify(leafCert);
+          } else {
+            const caStore = forge.pki.createCaStore(certs);
+            certChainOk = forge.pki.verifyCertificateChain(caStore, certs);
+          }
+        } catch {
+          certChainOk = false;
+        }
+      }
+
+      const cnVal = leafCert?.subject.getField('CN')?.value;
+      const issuerVal = leafCert?.issuer.getField('CN')?.value;
+      const signerCN = cnVal ? forge.util.decodeUtf8(String(cnVal)) : fallbackSignerName;
+      const issuerCN = issuerVal ? forge.util.decodeUtf8(String(issuerVal)) : 'Self-Signed';
+
+      results.push({
+        fieldName: name,
+        signerCN,
+        issuerCN,
+        digestOk,
+        signatureOk: digestOk && signatureOk,
+        certChainOk,
+        expired,
+        signedAt: pdfM ? formatIsoFromPdfDate(pdfM) : attrSigningTime,
+        reason,
+        location,
+        digestAlgorithm: digestAlg,
+        byteRange,
+      });
+    } catch (err) {
+      results.push({
+        fieldName: name,
+        signerCN: fallbackSignerName,
+        issuerCN: 'Unknown',
+        digestOk: false,
+        signatureOk: false,
+        certChainOk: false,
+        expired: false,
+        signedAt: pdfM ? formatIsoFromPdfDate(pdfM) : '',
+        reason,
+        location,
+        digestAlgorithm: 'UNKNOWN',
+        byteRange,
+        error: err instanceof Error ? err.message : 'Failed to parse PKCS#7 signature.',
+      });
+    }
+  }
+
+  return results;
+}

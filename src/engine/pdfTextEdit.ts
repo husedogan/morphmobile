@@ -9,6 +9,12 @@
  */
 
 import {PDFDocument, StandardFonts, degrees, rgb} from 'pdf-lib';
+import {
+  decodePageContent,
+  removeTextOpsInRect,
+  replacePageContent,
+  type PdfRectBox,
+} from './pdfContentEdit';
 
 export interface NormRect {
   x: number; // 0..1 from left
@@ -89,6 +95,13 @@ export interface PdfEditorApplyPayload {
   shapes?: PdfShapeOverlay[];
   stamps?: PdfStampOverlay[];
   blankPages?: PdfBlankPageInsert[];
+}
+
+export interface PdfEditorApplyReport {
+  bytes: Uint8Array;
+  surgicalCount: number;
+  fallbackOverlayCount: number;
+  encryptedBlocked: boolean;
 }
 
 export interface RawPdfJsTextItem {
@@ -483,14 +496,15 @@ export function wrapTextToWidth(
 }
 
 /**
- * Applies PDF-11 text edits, whiteouts, vector shapes, stamps/images, and blank/lined note pages
- * directly onto the original PDF vector bytes without rasterizing untouched pages.
+ * Applies PDF-11 text edits (with P1 surgical content-stream operator removal + safe overlay fallback),
+ * whiteouts, vector shapes, stamps/images, and blank/lined note pages onto original PDF vector bytes.
  */
-export async function applyPdfTextAndOverlayEdits(
+export async function applyPdfTextAndOverlayEditsWithReport(
   pdfBytes: Uint8Array | ArrayBuffer,
   payload: PdfEditorApplyPayload
-): Promise<Uint8Array> {
+): Promise<PdfEditorApplyReport> {
   const doc = await PDFDocument.load(pdfBytes, {ignoreEncryption: true});
+  const encryptedBlocked = Boolean(doc.isEncrypted);
 
   // Lazy-load fontkit + bundled Unicode TTF only when text/stamp glyphs are actually written
   const needsTextFont =
@@ -545,10 +559,64 @@ export async function applyPdfTextAndOverlayEdits(
     return {cb, rot, visW, visH};
   };
 
+  // P1: Attempt true content-stream surgical text removal BEFORE drawText appends to Contents
+  const surgicalByPage = new Map<number, PdfTextEditItem[]>();
+  for (const edit of payload.textEdits || []) {
+    if (edit.whiteoutOnly || edit.isNewBox) continue;
+    if ((edit.newText || '').trim() === (edit.originalText || '').trim()) continue;
+    const list = surgicalByPage.get(edit.pageNumber) || [];
+    list.push(edit);
+    surgicalByPage.set(edit.pageNumber, list);
+  }
+
+  const surgicallyEditedIds = new Set<string>();
+  let fallbackOverlayCount = 0;
+
+  for (const [pageNumber, pageEdits] of surgicalByPage) {
+    const pageIdx = pageNumber - 1;
+    if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
+    const page = doc.getPage(pageIdx);
+    const {cb, rot} = getPageVisualMetrics(page);
+    const decoded = decodePageContent(doc, pageIdx);
+    if (decoded == null || decoded.length === 0) {
+      fallbackOverlayCount += pageEdits.length;
+      continue;
+    }
+
+    let content = decoded;
+    let removedOnPage = 0;
+
+    for (const edit of pageEdits) {
+      const a = visualToPdfPoint(edit.rect.x, edit.rect.y, cb, rot);
+      const b = visualToPdfPoint(edit.rect.x + edit.rect.w, edit.rect.y + edit.rect.h, cb, rot);
+      const box: PdfRectBox = {
+        x0: Math.min(a.x, b.x),
+        y0: Math.min(a.y, b.y),
+        x1: Math.max(a.x, b.x),
+        y1: Math.max(a.y, b.y),
+      };
+      const res = removeTextOpsInRect(content, box);
+      if (res.removed > 0) {
+        content = res.content;
+        removedOnPage += res.removed;
+        surgicallyEditedIds.add(edit.id);
+      } else {
+        fallbackOverlayCount += 1;
+      }
+    }
+
+    if (removedOnPage > 0) {
+      replacePageContent(doc, pageIdx, content);
+    }
+  }
+
   // 1. Apply PDF-11 text edits & whiteouts on original pages
   for (const edit of payload.textEdits || []) {
     const pageIdx = edit.pageNumber - 1;
     if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
+    if (!edit.whiteoutOnly && !edit.isNewBox && (edit.newText || '').trim() === (edit.originalText || '').trim()) {
+      continue;
+    }
     const page = doc.getPage(pageIdx);
     const {cb, rot, visW: pw, visH: ph} = getPageVisualMetrics(page);
 
@@ -572,8 +640,9 @@ export async function applyPdfTextAndOverlayEdits(
     const bgTop = Math.max(0, boxYTop - 1.5);
     const bgClampedH = Math.min(ph - bgTop, bgHeight);
 
-    // Cover old text area cleanly with border-sampled background color (unless transparent free box)
-    if (!edit.isNewBox || edit.whiteoutOnly || edit.bgColor !== 'transparent') {
+    // Only draw cover rectangle when surgical removal did NOT succeed (fallback / whiteout / filled new box)
+    const isSurgical = surgicallyEditedIds.has(edit.id);
+    if (!isSurgical && (!edit.isNewBox || edit.whiteoutOnly || edit.bgColor !== 'transparent')) {
       const [br, bg, bb] = hexToRgbTuple(edit.bgColor, [1, 1, 1]);
       const bl = visualToPdfPoint(bgLeft / pw, (bgTop + bgClampedH) / ph, cb, rot);
       page.drawRectangle({
@@ -773,5 +842,19 @@ export async function applyPdfTextAndOverlayEdits(
     }
   }
 
-  return doc.save({useObjectStreams: true});
+  const saved = await doc.save({useObjectStreams: true});
+  return {
+    bytes: new Uint8Array(saved),
+    surgicalCount: surgicallyEditedIds.size,
+    fallbackOverlayCount,
+    encryptedBlocked,
+  };
+}
+
+export async function applyPdfTextAndOverlayEdits(
+  pdfBytes: Uint8Array | ArrayBuffer,
+  payload: PdfEditorApplyPayload
+): Promise<Uint8Array> {
+  const report = await applyPdfTextAndOverlayEditsWithReport(pdfBytes, payload);
+  return report.bytes;
 }

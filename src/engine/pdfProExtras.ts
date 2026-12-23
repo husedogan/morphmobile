@@ -12,18 +12,28 @@ let cachedUnicodeTtfBytes: Uint8Array | null = null;
 
 export async function loadBundledUnicodeTtf(): Promise<Uint8Array | null> {
   if (cachedUnicodeTtfBytes) return cachedUnicodeTtfBytes;
-  if (typeof fetch === 'undefined') return null;
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    try {
+      const base = window.location?.origin ? window.location.origin : '';
+      const resp = await fetch(`${base}/fonts/DejaVuSans.ttf`);
+      if (!resp.ok) return null;
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      if (buf.byteLength < 10_000) return null;
+      cachedUnicodeTtfBytes = buf;
+      return buf;
+    } catch {
+      return null;
+    }
+  }
+  // Node.js test/runtime fallback so Turkish Unicode PDF tests load the real bundled font
   try {
-    const base =
-      typeof window !== 'undefined' && window.location?.origin
-        ? window.location.origin
-        : '';
-    const resp = await fetch(`${base}/fonts/DejaVuSans.ttf`);
-    if (!resp.ok) return null;
-    const buf = new Uint8Array(await resp.arrayBuffer());
+    const fs = await import(/* @vite-ignore */ 'node:fs/promises');
+    const path = await import(/* @vite-ignore */ 'node:path');
+    const abs = path.resolve(process.cwd(), 'public/fonts/DejaVuSans.ttf');
+    const buf = await fs.readFile(abs);
     if (buf.byteLength < 10_000) return null;
-    cachedUnicodeTtfBytes = buf;
-    return buf;
+    cachedUnicodeTtfBytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    return cachedUnicodeTtfBytes;
   } catch {
     return null;
   }
@@ -232,6 +242,106 @@ export async function readPdfFormFields(file: File): Promise<PdfFormFieldEntry[]
     // PDF has no AcroForm dictionary
   }
   return out;
+}
+
+export interface PdfNewFormFieldSpec {
+  kind: 'text' | 'checkbox' | 'dropdown';
+  name?: string;
+  /** Either normalized 0..1 top-left coordinates (`normalized: true`) or PDF points (`x, y` bottom-left) */
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+  normalized?: boolean;
+  defaultValue?: string | boolean;
+  options?: string[];
+}
+
+/**
+ * P7: Creates interactive AcroForm fields (TextField, CheckBox, Dropdown) on a given 0-based page
+ * with automatic collision-safe naming (`morph.field.N` / `_2`).
+ */
+export async function addFormFields(
+  pdfBytes: Uint8Array | ArrayBuffer,
+  pageIndex: number,
+  fields: PdfNewFormFieldSpec[]
+): Promise<Uint8Array> {
+  const doc = await PDFDocument.load(pdfBytes, {ignoreEncryption: true});
+  if (doc.getPageCount() === 0 || !fields || fields.length === 0) {
+    return new Uint8Array(await doc.save({useObjectStreams: true}));
+  }
+  const idx = Math.max(0, Math.min(doc.getPageCount() - 1, pageIndex));
+  const page = doc.getPage(idx);
+  const {width: pw, height: ph} = page.getSize();
+  const form = doc.getForm();
+
+  const usedNames = new Set<string>();
+  try {
+    for (const existing of form.getFields()) {
+      usedNames.add(existing.getName());
+    }
+  } catch {
+    // No existing form fields
+  }
+
+  let autoCounter = usedNames.size + 1;
+  const resolveUniqueName = (rawName?: string, kindPrefix = 'field'): string => {
+    const base = (rawName || '').trim() || `morph.${kindPrefix}.${autoCounter++}`;
+    if (!usedNames.has(base)) {
+      usedNames.add(base);
+      return base;
+    }
+    let suffix = 2;
+    while (usedNames.has(`${base}_${suffix}`)) {
+      suffix++;
+    }
+    const unique = `${base}_${suffix}`;
+    usedNames.add(unique);
+    return unique;
+  };
+
+  for (const spec of fields) {
+    const defaultW = spec.kind === 'checkbox' ? 18 : spec.kind === 'dropdown' ? 140 : 200;
+    const defaultH = spec.kind === 'checkbox' ? 18 : 22;
+    let w = spec.width ?? defaultW;
+    let h = spec.height ?? defaultH;
+    let pdfX = spec.x;
+    let pdfY = spec.y;
+
+    if (spec.normalized) {
+      w = spec.width !== undefined && spec.width <= 1 ? Math.max(18, spec.width * pw) : defaultW;
+      h = spec.height !== undefined && spec.height <= 1 ? Math.max(16, spec.height * ph) : defaultH;
+      pdfX = Math.max(8, Math.min(pw - w - 8, spec.x * pw));
+      pdfY = Math.max(8, Math.min(ph - h - 8, ph - spec.y * ph - h));
+    }
+
+    const name = resolveUniqueName(spec.name, spec.kind);
+    if (spec.kind === 'text') {
+      const tf = form.createTextField(name);
+      if (typeof spec.defaultValue === 'string' && spec.defaultValue.length > 0) {
+        tf.setText(toAsciiSafePdfText(spec.defaultValue));
+      }
+      tf.addToPage(page, {x: pdfX, y: pdfY, width: w, height: h});
+    } else if (spec.kind === 'checkbox') {
+      const cb = form.createCheckBox(name);
+      if (spec.defaultValue === true) cb.check();
+      cb.addToPage(page, {x: pdfX, y: pdfY, width: w, height: h});
+    } else if (spec.kind === 'dropdown') {
+      const dd = form.createDropdown(name);
+      const opts = (spec.options && spec.options.length > 0 ? spec.options : ['Option A', 'Option B']).map(
+        (o) => toAsciiSafePdfText(o)
+      );
+      dd.addOptions(opts);
+      if (typeof spec.defaultValue === 'string' && opts.includes(toAsciiSafePdfText(spec.defaultValue))) {
+        dd.select(toAsciiSafePdfText(spec.defaultValue));
+      } else if (opts.length > 0) {
+        dd.select(opts[0]);
+      }
+      dd.addToPage(page, {x: pdfX, y: pdfY, width: w, height: h});
+    }
+  }
+
+  return new Uint8Array(await doc.save({useObjectStreams: true}));
 }
 
 export async function fillAndFlattenPdfForm(

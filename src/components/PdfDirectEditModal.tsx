@@ -2,17 +2,22 @@ import React, {useEffect, useRef, useState} from 'react';
 import {
   ArrowRight,
   Check,
+  CheckSquare,
   Circle,
   Eraser,
   FilePlus2,
+  Highlighter,
   ImagePlus,
   Loader2,
+  MessageSquarePlus,
   Minus,
+  PenLine,
   Plus,
   Save,
   ScanText,
   Square,
   Stamp,
+  Trash2,
   Type,
   Undo2,
   X,
@@ -28,6 +33,12 @@ import type {
   PdfTextBlock,
   PdfTextEditItem,
 } from '../engine/pdfTextEdit';
+import type {
+  PdfAnnotKind,
+  PdfAnnotationEntry,
+  PdfBatchAnnotationDraft,
+} from '../engine/pdfAnnotations';
+import type {PdfNewFormFieldSpec} from '../engine/pdfProExtras';
 
 export interface PdfDirectEditModalProps {
   pdfDoc: unknown;
@@ -41,7 +52,38 @@ export interface PdfDirectEditModalProps {
   onSavedPdf: (blob: Blob, name: string) => void;
 }
 
-type EditorToolMode = 'edit_text' | 'new_box' | 'whiteout' | 'shape' | 'stamp' | 'eraser';
+type EditorToolMode =
+  | 'edit_text'
+  | 'new_box'
+  | 'whiteout'
+  | 'shape'
+  | 'stamp'
+  | 'annotate'
+  | 'form_field'
+  | 'eraser';
+
+type UndoEntryKind = 'text' | 'shape' | 'stamp' | 'blank' | 'annot' | 'form';
+
+interface QueuedFormField {
+  id: string;
+  pageNumber: number;
+  spec: PdfNewFormFieldSpec;
+}
+
+function hexToRgb01(hex: string): [number, number, number] {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return [1, 0.9, 0.2];
+  const n = parseInt(m[1], 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+function rgb01ToHex(rgb: [number, number, number]): string {
+  const toHex = (v: number) =>
+    Math.max(0, Math.min(255, Math.round(v * 255)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toHex(rgb[0])}${toHex(rgb[1])}${toHex(rgb[2])}`;
+}
 
 const STAMP_PRESETS = [
   {labelTr: 'ONAYLANDI', labelEn: 'APPROVED', color: '#16A34A'},
@@ -81,7 +123,29 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const [shapes, setShapes] = useState<PdfShapeOverlay[]>([]);
   const [stamps, setStamps] = useState<PdfStampOverlay[]>([]);
   const [blankPages, setBlankPages] = useState<PdfBlankPageInsert[]>([]);
-  const [undoStack, setUndoStack] = useState<Array<{kind: 'text' | 'shape' | 'stamp' | 'blank'; id: string}>>([]);
+  const [undoStack, setUndoStack] = useState<Array<{kind: UndoEntryKind; id: string}>>([]);
+
+  // P3: Native PDF annotations (/Annots)
+  const [annotKind, setAnnotKind] = useState<PdfAnnotKind>('Highlight');
+  const [annotColorHex, setAnnotColorHex] = useState('#FACC15');
+  const [annotNoteText, setAnnotNoteText] = useState('');
+  const [existingAnnots, setExistingAnnots] = useState<PdfAnnotationEntry[]>([]);
+  const [removedAnnotKeys, setRemovedAnnotKeys] = useState<Array<{pageNumber: number; index: number}>>([]);
+  const [draftAnnots, setDraftAnnots] = useState<PdfBatchAnnotationDraft[]>([]);
+  const [showAnnotsDrawer, setShowAnnotsDrawer] = useState(false);
+  const [inkActivePath, setInkActivePath] = useState<Array<[number, number]> | null>(null);
+
+  // P5: Searchable invisible OCR text layer
+  const [embedSearchableOcr, setEmbedSearchableOcr] = useState(false);
+  const [ocrLineCount, setOcrLineCount] = useState(0);
+
+  // P7: Interactive PDF Form Field placement
+  const [formFieldKind, setFormFieldKind] = useState<'text' | 'checkbox' | 'dropdown'>('text');
+  const [formFieldLabel, setFormFieldLabel] = useState('');
+  const [formFieldOptions, setFormFieldOptions] = useState(
+    isTr ? 'Seçenek 1, Seçenek 2' : 'Option 1, Option 2'
+  );
+  const [newFormFields, setNewFormFields] = useState<QueuedFormField[]>([]);
 
   // Active inline text editing state
   const [activeEdit, setActiveEdit] = useState<PdfTextEditItem | null>(null);
@@ -109,7 +173,40 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
 
   useEffect(() => {
     ocrBlocksByPageRef.current.clear();
+    setOcrLineCount(0);
+    setEmbedSearchableOcr(false);
   }, [pdfDoc, sourceBytes, fileName]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [{listAnnotations}, {PDFDocument}] = await Promise.all([
+          import('../engine/pdfAnnotations'),
+          import('pdf-lib'),
+        ]);
+        const [annots, probeDoc] = await Promise.all([
+          listAnnotations(sourceBytes).catch(() => []),
+          PDFDocument.load(sourceBytes, {ignoreEncryption: true}).catch(() => null),
+        ]);
+        if (!cancelled) {
+          setExistingAnnots(annots);
+          if (probeDoc?.isEncrypted) {
+            setStatusMsg(
+              isTr
+                ? 'Şifreli PDF algılandı: doğrudan içerik düzenleme yerine görsel katman kullanılacak veya önce kilidi açın.'
+                : 'Encrypted PDF detected: unlock first or edits will apply as visual overlay.'
+            );
+          }
+        }
+      } catch {
+        // Ignore non-fatal metadata probe errors
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceBytes, isTr]);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -230,11 +327,15 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       );
       ocrBlocksByPageRef.current.set(pageNumber, ocrBlocks);
       setBlocks(ocrBlocks);
+      let countSum = 0;
+      for (const list of ocrBlocksByPageRef.current.values()) countSum += list.length;
+      setOcrLineCount(countSum);
+      if (countSum > 0) setEmbedSearchableOcr(true);
       setStatusMsg(
         ocrBlocks.length > 0
           ? isTr
-            ? `${ocrBlocks.length} düzenlenebilir satır bulundu.`
-            : `Found ${ocrBlocks.length} editable lines.`
+            ? `${ocrBlocks.length} düzenlenebilir satır bulundu. Kaydederken görünmez aranabilir metin katmanı eklenebilir.`
+            : `Found ${ocrBlocks.length} editable lines. You can save with an invisible searchable OCR text layer.`
           : isTr
             ? 'OCR metin bulamadı.'
             : 'OCR found no text.'
@@ -290,10 +391,14 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
           offCanvas.height = 0;
         }
       }
+      let countSum = 0;
+      for (const list of ocrBlocksByPageRef.current.values()) countSum += list.length;
+      setOcrLineCount(countSum);
+      if (countSum > 0) setEmbedSearchableOcr(true);
       setStatusMsg(
         isTr
-          ? `Toplu OCR tamamlandı: ${totalPages} sayfa, ${totalLines} satır.`
-          : `Batch OCR complete: ${totalPages} page(s), ${totalLines} line(s).`
+          ? `Toplu OCR tamamlandı: ${totalPages} sayfa, ${totalLines} satır. Aranabilir PDF olarak kaydedebilirsiniz.`
+          : `Batch OCR complete: ${totalPages} page(s), ${totalLines} line(s). Ready to save as searchable PDF.`
       );
     } catch {
       setStatusMsg(isTr ? 'Toplu OCR çalıştırılamadı.' : 'Could not run batch OCR.');
@@ -326,7 +431,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     });
   };
 
-  const pushUndo = (entry: {kind: 'text' | 'shape' | 'stamp' | 'blank'; id: string}) => {
+  const pushUndo = (entry: {kind: UndoEntryKind; id: string}) => {
     setUndoStack((prev) => [...prev.filter((u) => u.id !== entry.id), entry].slice(-100));
   };
 
@@ -422,6 +527,75 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       return;
     }
 
+    if (toolMode === 'form_field') {
+      const id = `field-${Date.now()}`;
+      const isCb = formFieldKind === 'checkbox';
+      const w = isCb ? 0.045 : 0.28;
+      const h = isCb ? 0.032 : 0.045;
+      const opts =
+        formFieldKind === 'dropdown'
+          ? formFieldOptions
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined;
+      const spec: PdfNewFormFieldSpec = {
+        kind: formFieldKind,
+        name: formFieldLabel.trim() || undefined,
+        x: Math.max(0.01, Math.min(1 - w - 0.01, pt.x - w / 2)),
+        y: Math.max(0.01, Math.min(1 - h - 0.01, pt.y - h / 2)),
+        width: w,
+        height: h,
+        normalized: true,
+        options: opts && opts.length > 0 ? opts : undefined,
+      };
+      setNewFormFields((prev) => [...prev, {id, pageNumber, spec}]);
+      pushUndo({kind: 'form', id});
+      setStatusMsg(
+        isTr
+          ? `${formFieldKind === 'text' ? 'Metin' : formFieldKind === 'checkbox' ? 'Onay kutusu' : 'Açılır liste'} form alanı eklendi.`
+          : `Added ${formFieldKind} form field.`
+      );
+      return;
+    }
+
+    if (toolMode === 'annotate') {
+      if (annotKind === 'Text') {
+        const id = `annot-${Date.now()}`;
+        const draft: PdfBatchAnnotationDraft = {
+          id,
+          pageNumber,
+          kind: 'Text',
+          point: pt,
+          color: hexToRgb01(annotColorHex),
+          author: 'MorphMobile',
+          note: annotNoteText.trim() || (isTr ? 'Yapışkan not' : 'Sticky note'),
+          icon: 'Comment',
+        };
+        setDraftAnnots((prev) => [...prev, draft]);
+        pushUndo({kind: 'annot', id});
+        setStatusMsg(isTr ? 'Yapışkan not eklendi.' : 'Sticky note placed.');
+        return;
+      }
+      if (annotKind === 'Ink') {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore unsupported capture
+        }
+        setInkActivePath([[pt.x, pt.y]]);
+        return;
+      }
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore unsupported capture
+      }
+      setDragStart(pt);
+      setDragNow(pt);
+      return;
+    }
+
     if (toolMode === 'shape' || toolMode === 'whiteout') {
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -434,12 +608,43 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   };
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (inkActivePath) {
+      const pt = getNormPoint(e);
+      if (pt) {
+        const last = inkActivePath[inkActivePath.length - 1];
+        if (!last || Math.hypot(pt.x - last[0], pt.y - last[1]) >= 0.004) {
+          setInkActivePath((prev) => (prev ? [...prev, [pt.x, pt.y]] : [[pt.x, pt.y]]));
+        }
+      }
+      return;
+    }
     if (!dragStart) return;
     const pt = getNormPoint(e);
     if (pt) setDragNow(pt);
   };
 
-  const handleStagePointerUp = () => {
+  const handleStagePointerUp = async () => {
+    if (inkActivePath) {
+      const path = inkActivePath;
+      setInkActivePath(null);
+      if (path.length >= 2) {
+        const id = `annot-ink-${Date.now()}`;
+        const draft: PdfBatchAnnotationDraft = {
+          id,
+          pageNumber,
+          kind: 'Ink',
+          paths: [path],
+          color: hexToRgb01(annotColorHex),
+          author: 'MorphMobile',
+          note: annotNoteText.trim() || undefined,
+          strokeWidth: 2,
+        };
+        setDraftAnnots((prev) => [...prev, draft]);
+        pushUndo({kind: 'annot', id});
+      }
+      return;
+    }
+
     if (!dragStart || !dragNow) return;
     const x1 = dragStart.x;
     const y1 = dragStart.y;
@@ -449,15 +654,29 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     setDragNow(null);
     if (Math.hypot(x2 - x1, y2 - y1) < 0.015) return;
 
+    const normBox: NormRect = {
+      x: Math.min(x1, x2),
+      y: Math.min(y1, y2),
+      w: Math.abs(x2 - x1),
+      h: Math.abs(y2 - y1),
+    };
+
     if (toolMode === 'whiteout') {
       const id = `whiteout-${Date.now()}`;
+      let sampledBg = '#ffffff';
+      try {
+        const {sampleCanvasBoxColors} = await import('../engine/pdfTextEdit');
+        sampledBg = sampleCanvasBoxColors(canvasRef.current, normBox).bgColor;
+      } catch {
+        sampledBg = '#ffffff';
+      }
       const edit: PdfTextEditItem = {
         id,
         pageNumber,
-        rect: {x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1)},
+        rect: normBox,
         originalText: '',
         newText: '',
-        bgColor: '#ffffff',
+        bgColor: sampledBg,
         textColor: '#111827',
         fontSize: 12,
         whiteoutOnly: true,
@@ -471,6 +690,21 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         {id, pageNumber, kind: shapeKind, x1, y1, x2, y2, strokeColor, strokeWidth: 2.5},
       ]);
       pushUndo({kind: 'shape', id});
+    } else if (toolMode === 'annotate' && annotKind !== 'Text' && annotKind !== 'Ink') {
+      const id = `annot-${Date.now()}`;
+      const draft: PdfBatchAnnotationDraft = {
+        id,
+        pageNumber,
+        kind: annotKind,
+        rect: normBox,
+        color: hexToRgb01(annotColorHex),
+        author: 'MorphMobile',
+        note:
+          annotNoteText.trim() ||
+          (annotKind === 'FreeText' ? (isTr ? 'Serbest not' : 'Free text note') : undefined),
+      };
+      setDraftAnnots((prev) => [...prev, draft]);
+      pushUndo({kind: 'annot', id});
     }
   };
 
@@ -515,21 +749,85 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     else if (last.kind === 'shape') setShapes((prev) => prev.filter((x) => x.id !== last.id));
     else if (last.kind === 'stamp') setStamps((prev) => prev.filter((x) => x.id !== last.id));
     else if (last.kind === 'blank') setBlankPages((prev) => prev.slice(0, -1));
+    else if (last.kind === 'annot') setDraftAnnots((prev) => prev.filter((x) => x.id !== last.id));
+    else if (last.kind === 'form') setNewFormFields((prev) => prev.filter((x) => x.id !== last.id));
   };
 
-  const totalPendingChanges = textEdits.length + shapes.length + stamps.length + blankPages.length;
+  const hasSearchableOcrPending = embedSearchableOcr && ocrLineCount > 0;
+  const totalPendingChanges =
+    textEdits.length +
+    shapes.length +
+    stamps.length +
+    blankPages.length +
+    draftAnnots.length +
+    removedAnnotKeys.length +
+    newFormFields.length +
+    (hasSearchableOcrPending ? 1 : 0);
 
   const handleSave = async () => {
     if (totalPendingChanges === 0 || saving) return;
     setSaving(true);
     try {
-      const {applyPdfTextAndOverlayEdits} = await import('../engine/pdfTextEdit');
-      const outBytes = await applyPdfTextAndOverlayEdits(sourceBytes, {
-        textEdits,
-        shapes,
-        stamps,
-        blankPages,
-      });
+      let outBytes: Uint8Array = sourceBytes;
+
+      if (textEdits.length + shapes.length + stamps.length + blankPages.length > 0) {
+        const {applyPdfTextAndOverlayEditsWithReport} = await import('../engine/pdfTextEdit');
+        const report = await applyPdfTextAndOverlayEditsWithReport(outBytes, {
+          textEdits,
+          shapes,
+          stamps,
+          blankPages,
+        });
+        outBytes = report.bytes;
+        if (report.fallbackOverlayCount > 0) {
+          setStatusMsg(
+            isTr
+              ? 'Bazı metinler akış kısıtı nedeniyle görsel katmanla düzenlendi.'
+              : 'Some text edits used visual overlay fallback.'
+          );
+        }
+      }
+
+      if (draftAnnots.length > 0 || removedAnnotKeys.length > 0) {
+        const {applyPdfAnnotationsBatch} = await import('../engine/pdfAnnotations');
+        outBytes = await applyPdfAnnotationsBatch(
+          outBytes,
+          draftAnnots,
+          removedAnnotKeys.map((r) => ({pageNumber: r.pageNumber, annotIndex: r.index}))
+        );
+      }
+
+      if (newFormFields.length > 0) {
+        const {addFormFields} = await import('../engine/pdfProExtras');
+        const byPage = new Map<number, PdfNewFormFieldSpec[]>();
+        for (const item of newFormFields) {
+          const list = byPage.get(item.pageNumber) || [];
+          list.push(item.spec);
+          byPage.set(item.pageNumber, list);
+        }
+        for (const [pNum, specs] of byPage.entries()) {
+          outBytes = await addFormFields(outBytes, pNum - 1, specs);
+        }
+      }
+
+      if (hasSearchableOcrPending) {
+        const {appendInvisibleTextLayer} = await import('../engine/pdfContentEdit');
+        const wordsByPage: Record<number, Array<{text: string; x: number; y: number; w: number; h: number; fontSize?: number}>> = {};
+        for (const [pNum, ocrList] of ocrBlocksByPageRef.current.entries()) {
+          if (ocrList.length > 0) {
+            wordsByPage[pNum] = ocrList.map((b) => ({
+              text: b.text,
+              x: b.rect.x,
+              y: b.rect.y,
+              w: b.rect.w,
+              h: b.rect.h,
+              fontSize: b.fontSize,
+            }));
+          }
+        }
+        outBytes = await appendInvisibleTextLayer(outBytes, wordsByPage);
+      }
+
       const blob = new Blob([new Uint8Array(outBytes)], {type: 'application/pdf'});
       const base = fileName.replace(/\.pdf$/i, '') || 'document';
       onSavedPdf(blob, `${base}_duzenli.pdf`);
@@ -544,6 +842,11 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const pageEdits = textEdits.filter((e) => e.pageNumber === pageNumber);
   const pageShapes = shapes.filter((s) => s.pageNumber === pageNumber);
   const pageStamps = stamps.filter((s) => s.pageNumber === pageNumber);
+  const pageDraftAnnots = draftAnnots.filter((a) => a.pageNumber === pageNumber);
+  const pageNewFields = newFormFields.filter((f) => f.pageNumber === pageNumber);
+  const activeExistingAnnots = existingAnnots.filter(
+    (a) => !removedAnnotKeys.some((r) => r.pageNumber === a.pageNumber && r.index === a.index)
+  );
 
   return (
     <div
@@ -604,6 +907,8 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
             {id: 'edit_text', icon: Type, tr: 'Metin Düzenle', en: 'Edit Text'},
             {id: 'new_box', icon: Plus, tr: 'Metin Ekle', en: 'Add Text'},
             {id: 'whiteout', icon: Square, tr: 'Daksil', en: 'Whiteout'},
+            {id: 'annotate', icon: Highlighter, tr: 'Yorum', en: 'Annotate'},
+            {id: 'form_field', icon: CheckSquare, tr: 'Form Alanı', en: 'Form Field'},
             {id: 'shape', icon: ArrowRight, tr: 'Şekil', en: 'Shape'},
             {id: 'stamp', icon: Stamp, tr: 'Kaşe', en: 'Stamp'},
             {id: 'eraser', icon: Eraser, tr: 'Silgi', en: 'Eraser'},
@@ -616,7 +921,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
               key={item.id}
               type="button"
               onClick={() => setToolMode(item.id)}
-              className={`flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold whitespace-nowrap ${
+              className={`flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold whitespace-nowrap ${
                 active ? 'morph-accent-btn' : 'border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'
               }`}
             >
@@ -629,11 +934,22 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         <button
           type="button"
           onClick={() => handleInsertBlankPage('lined')}
-          className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)] whitespace-nowrap"
+          className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)] whitespace-nowrap"
         >
           <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
           <span>{isTr ? '+ Sayfa' : '+ Page'}</span>
         </button>
+
+        {ocrLineCount > 0 && (
+          <label className="flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-2.5 text-[11px] font-bold text-[var(--accent-text)] whitespace-nowrap">
+            <input
+              type="checkbox"
+              checked={embedSearchableOcr}
+              onChange={(e) => setEmbedSearchableOcr(e.target.checked)}
+            />
+            <span>{isTr ? 'Aranabilir PDF olarak kaydet' : 'Save as Searchable PDF'}</span>
+          </label>
+        )}
 
         {blocks.length === 0 && !loadingPage && (
           <div className="flex flex-wrap items-center gap-1.5">
@@ -756,6 +1072,182 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         </div>
       )}
 
+      {toolMode === 'annotate' && (
+        <div className="space-y-1.5 border-b border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                {id: 'Highlight', tr: 'Vurgula', en: 'Highlight'},
+                {id: 'Underline', tr: 'Altı Çizili', en: 'Underline'},
+                {id: 'StrikeOut', tr: 'Üstü Çizili', en: 'StrikeOut'},
+                {id: 'Text', tr: 'Yapışkan Not', en: 'Sticky Note'},
+                {id: 'FreeText', tr: 'Serbest Metin', en: 'FreeText'},
+                {id: 'Ink', tr: 'Serbest Kalem', en: 'Ink'},
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setAnnotKind(opt.id)}
+                className={`flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 font-bold whitespace-nowrap ${
+                  annotKind === opt.id
+                    ? 'morph-accent-btn'
+                    : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                }`}
+              >
+                {opt.id === 'Ink' ? <PenLine className="h-3 w-3" /> : opt.id === 'Text' ? <MessageSquarePlus className="h-3 w-3" /> : null}
+                <span>{isTr ? opt.tr : opt.en}</span>
+              </button>
+            ))}
+            <div className="flex items-center gap-1.5 pl-1">
+              {['#FACC15', '#22C55E', '#38BDF8', '#F43F5E', '#A855F7'].map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  aria-label={c}
+                  onClick={() => setAnnotColorHex(c)}
+                  className={`h-6 w-6 rounded-full border-2 ${annotColorHex === c ? 'border-[var(--ink)] scale-110' : 'border-transparent'}`}
+                  style={{backgroundColor: c}}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowAnnotsDrawer((v) => !v)}
+              className="ml-auto flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2.5 font-bold text-[var(--ink)] whitespace-nowrap"
+            >
+              <span>
+                {isTr
+                  ? `Yorum Listesi (${activeExistingAnnots.length + draftAnnots.length})`
+                  : `Annotations (${activeExistingAnnots.length + draftAnnots.length})`}
+              </span>
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              value={annotNoteText}
+              onChange={(e) => setAnnotNoteText(e.target.value)}
+              placeholder={
+                annotKind === 'Text' || annotKind === 'FreeText'
+                  ? isTr
+                    ? 'Not metnini yazın, ardından sayfaya dokunun veya sürükleyin…'
+                    : 'Type note text, then tap or drag on the page…'
+                  : isTr
+                    ? 'İsteğe bağlı yorum notu (eklemek için sayfada sürükleyin)…'
+                    : 'Optional comment note (drag on page to apply)…'
+              }
+              className="h-9 min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)]"
+            />
+          </div>
+          {showAnnotsDrawer && (
+            <div className="max-h-36 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2 space-y-1.5">
+              {activeExistingAnnots.length === 0 && draftAnnots.length === 0 ? (
+                <p className="text-center text-[11px] text-[var(--muted)]">
+                  {isTr ? 'Bu PDF üzerinde kayıtlı yorum yok.' : 'No PDF annotations yet.'}
+                </p>
+              ) : (
+                <>
+                  {activeExistingAnnots.map((a) => (
+                    <div
+                      key={`ex-${a.pageNumber}-${a.index}`}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-bold text-[var(--ink)]">
+                          S.{a.pageNumber} · {a.subtype}
+                          {a.author ? ` · ${a.author}` : ''}
+                        </p>
+                        {a.contents && <p className="truncate text-[10.5px] text-[var(--muted)]">{a.contents}</p>}
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={isTr ? 'Yorumu sil' : 'Delete annotation'}
+                        onClick={() =>
+                          setRemovedAnnotKeys((prev) => [...prev, {pageNumber: a.pageNumber, index: a.index}])
+                        }
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] text-rose-500"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                  {draftAnnots.map((d) => (
+                    <div
+                      key={d.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-[var(--accent)]/40 bg-[var(--surface)] px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-bold text-[var(--accent-text)]">
+                          {isTr ? 'Yeni' : 'New'} · S.{d.pageNumber} · {d.kind}
+                        </p>
+                        {d.note && <p className="truncate text-[10.5px] text-[var(--muted)]">{d.note}</p>}
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={isTr ? 'Taslak yorumu sil' : 'Remove draft annotation'}
+                        onClick={() => {
+                          setDraftAnnots((prev) => prev.filter((x) => x.id !== d.id));
+                          setUndoStack((prev) => prev.filter((u) => u.id !== d.id));
+                        }}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] text-rose-500"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {toolMode === 'form_field' && (
+        <div className="space-y-1.5 border-b border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                {id: 'text', tr: 'Metin Kutusu', en: 'Text Field'},
+                {id: 'checkbox', tr: 'Onay Kutusu', en: 'CheckBox'},
+                {id: 'dropdown', tr: 'Açılır Liste', en: 'Dropdown'},
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setFormFieldKind(opt.id)}
+                className={`flex min-h-[36px] items-center rounded-lg px-2.5 font-bold whitespace-nowrap ${
+                  formFieldKind === opt.id
+                    ? 'morph-accent-btn'
+                    : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                }`}
+              >
+                {isTr ? opt.tr : opt.en}
+              </button>
+            ))}
+            <span className="text-[10.5px] text-[var(--muted)]">
+              {isTr ? 'Eklemek için sayfada konuma dokunun.' : 'Tap anywhere on the page to place.'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              value={formFieldLabel}
+              onChange={(e) => setFormFieldLabel(e.target.value)}
+              placeholder={isTr ? 'Alan adı (isteğe bağlı, ör. ad_soyad)' : 'Field name (optional, e.g. full_name)'}
+              className="h-9 min-w-[160px] flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)]"
+            />
+            {formFieldKind === 'dropdown' && (
+              <input
+                value={formFieldOptions}
+                onChange={(e) => setFormFieldOptions(e.target.value)}
+                placeholder={isTr ? 'Seçenekler (virgülle)' : 'Options (comma-separated)'}
+                className="h-9 min-w-[160px] flex-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs text-[var(--ink)]"
+              />
+            )}
+          </div>
+        </div>
+      )}
+
       {statusMsg && (
         <div className="border-b border-[var(--line)] bg-[var(--inset)] px-3 py-1 text-center text-[11px] font-medium text-[var(--muted)]">
           {statusMsg}
@@ -850,20 +1342,26 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 setDraggingOverlay(null);
                 return;
               }
-              handleStagePointerUp();
+              void handleStagePointerUp();
             }}
             onPointerCancel={() => {
               setDraggingOverlay(null);
               setDragStart(null);
               setDragNow(null);
+              setInkActivePath(null);
             }}
             onLostPointerCapture={() => {
               setDraggingOverlay(null);
               setDragStart(null);
               setDragNow(null);
+              setInkActivePath(null);
             }}
             className={`relative w-full select-none overflow-hidden rounded-xl border border-[var(--line)] bg-white shadow-md ${
-              toolMode === 'shape' || toolMode === 'whiteout' || toolMode === 'new_box'
+              toolMode === 'shape' ||
+              toolMode === 'whiteout' ||
+              toolMode === 'new_box' ||
+              toolMode === 'annotate' ||
+              toolMode === 'form_field'
                 ? 'touch-none'
                 : 'touch-manipulation'
             }`}
@@ -1070,14 +1568,130 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     y={Math.min(dy1, dy2)}
                     width={Math.abs(dx2 - dx1)}
                     height={Math.abs(dy2 - dy1)}
-                    fill="rgba(56,189,248,0.12)"
-                    stroke={toolMode === 'shape' ? strokeColor : '#0284C7'}
+                    fill={toolMode === 'annotate' ? `${annotColorHex}44` : 'rgba(56,189,248,0.12)'}
+                    stroke={toolMode === 'shape' ? strokeColor : toolMode === 'annotate' ? annotColorHex : '#0284C7'}
                     strokeWidth="0.5"
                     strokeDasharray="1.5 1"
                   />
                 );
               })()}
+              {/* P3: Live preview of Ink annotations (committed + active stroke) */}
+              {pageDraftAnnots
+                .filter((a) => a.kind === 'Ink' && a.paths)
+                .map((a) =>
+                  (a.paths || []).map((pts, idx) => (
+                    <polyline
+                      key={`${a.id}-${idx}`}
+                      points={pts.map(([x, y]) => `${x * 100},${y * 100}`).join(' ')}
+                      fill="none"
+                      stroke={rgb01ToHex(a.color)}
+                      strokeWidth="0.7"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ))
+                )}
+              {inkActivePath && inkActivePath.length >= 2 && (
+                <polyline
+                  points={inkActivePath.map(([x, y]) => `${x * 100},${y * 100}`).join(' ')}
+                  fill="none"
+                  stroke={annotColorHex}
+                  strokeWidth="0.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
             </svg>
+
+            {/* P3: Live preview of Markup, StickyNote & FreeText Draft Annotations */}
+            {pageDraftAnnots.map((a) => {
+              const hex = rgb01ToHex(a.color);
+              if (a.kind === 'Text' && a.point) {
+                return (
+                  <div
+                    key={a.id}
+                    onClick={(e) => {
+                      if (toolMode === 'eraser') {
+                        e.stopPropagation();
+                        setDraftAnnots((prev) => prev.filter((x) => x.id !== a.id));
+                        setUndoStack((prev) => prev.filter((u) => u.id !== a.id));
+                      }
+                    }}
+                    title={a.note || 'Note'}
+                    className={`absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border border-black/30 text-[10px] font-bold text-black shadow ${
+                      toolMode === 'eraser' ? 'cursor-pointer ring-2 ring-rose-500' : 'pointer-events-none'
+                    }`}
+                    style={{
+                      left: `${a.point.x * 100}%`,
+                      top: `${a.point.y * 100}%`,
+                      backgroundColor: hex,
+                    }}
+                  >
+                    ✎
+                  </div>
+                );
+              }
+              if (!a.rect) return null;
+              return (
+                <div
+                  key={a.id}
+                  onClick={(e) => {
+                    if (toolMode === 'eraser') {
+                      e.stopPropagation();
+                      setDraftAnnots((prev) => prev.filter((x) => x.id !== a.id));
+                      setUndoStack((prev) => prev.filter((u) => u.id !== a.id));
+                    }
+                  }}
+                  className={`absolute flex items-center overflow-hidden px-1 text-[10px] font-semibold ${
+                    toolMode === 'eraser' ? 'cursor-pointer ring-2 ring-rose-500' : 'pointer-events-none'
+                  }`}
+                  style={{
+                    left: `${a.rect.x * 100}%`,
+                    top: `${a.rect.y * 100}%`,
+                    width: `${a.rect.w * 100}%`,
+                    height: `${a.rect.h * 100}%`,
+                    backgroundColor: a.kind === 'Highlight' ? `${hex}55` : a.kind === 'FreeText' ? `${hex}28` : 'transparent',
+                    borderBottom: a.kind === 'Underline' ? `2px solid ${hex}` : undefined,
+                    border: a.kind === 'FreeText' ? `1.5px solid ${hex}` : undefined,
+                    color: '#111827',
+                  }}
+                >
+                  {a.kind === 'StrikeOut' && (
+                    <span className="h-[2px] w-full" style={{backgroundColor: hex}} />
+                  )}
+                  {a.kind === 'FreeText' && <span className="truncate">{a.note || 'Text'}</span>}
+                </div>
+              );
+            })}
+
+            {/* P7: Live preview of Queued Interactive Form Fields */}
+            {pageNewFields.map((f) => (
+              <div
+                key={f.id}
+                onClick={(e) => {
+                  if (toolMode === 'eraser') {
+                    e.stopPropagation();
+                    setNewFormFields((prev) => prev.filter((x) => x.id !== f.id));
+                    setUndoStack((prev) => prev.filter((u) => u.id !== f.id));
+                  }
+                }}
+                className={`absolute flex items-center justify-between gap-1 rounded border-2 border-dashed border-sky-600 bg-sky-500/15 px-1.5 text-[10px] font-bold text-sky-900 ${
+                  toolMode === 'eraser' ? 'cursor-pointer ring-2 ring-rose-500' : 'pointer-events-none'
+                }`}
+                style={{
+                  left: `${f.spec.x * 100}%`,
+                  top: `${f.spec.y * 100}%`,
+                  width: `${(f.spec.width ?? 0.25) * 100}%`,
+                  height: `${(f.spec.height ?? 0.045) * 100}%`,
+                }}
+              >
+                <span className="truncate">
+                  {f.spec.kind === 'checkbox'
+                    ? '☐'
+                    : f.spec.name || (f.spec.kind === 'dropdown' ? (isTr ? 'Liste ▾' : 'List ▾') : 'Aa')}
+                </span>
+              </div>
+            ))}
 
             {/* Live Preview of Stamps (F-68 draggable + F-71 synced date label) */}
             {pageStamps.map((st) => {
@@ -1214,7 +1828,15 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                   />
                 </label>
                 <label className="flex items-center gap-1">
-                  <span className="text-[var(--muted)]">{isTr ? 'Zemin' : 'Bg'}</span>
+                  <span className="text-[var(--muted)]">
+                    {activeEdit.isNewBox
+                      ? isTr
+                        ? 'Zemin'
+                        : 'Bg'
+                      : isTr
+                        ? 'Yedek kapatma'
+                        : 'Fallback fill'}
+                  </span>
                   <input
                     type="color"
                     value={activeEdit.bgColor}

@@ -771,6 +771,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
   const [savedToast, setSavedToast] = useState<string | null>(null);
   const [showDirectEdit, setShowDirectEdit] = useState(false);
   const [safeBurnRedact, setSafeBurnRedact] = useState(true);
+  const [redactMode, setRedactMode] = useState<'vector' | 'raster'>('vector');
 
   useEffect(() => {
     onNestedOverlayChange?.(showDirectEdit || pendingNote !== null);
@@ -1318,6 +1319,7 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
           const {burnRedactionsSafely} = await import('../engine/pdfPostProcess');
           finalBytes = new Uint8Array(
             await burnRedactionsSafely(finalBytes, boxesByPage, {
+              mode: redactMode,
               renderPageToPng: async (pageNum: number) => {
                 const pg = await pdfDoc.getPage(pageNum);
                 const vp1 = pg.getViewport({scale: 1});
@@ -1965,18 +1967,34 @@ export const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({
                   </div>
                 )}
                 {annotTool === 'redact' && (
-                  <button
-                    type="button"
-                    onClick={() => setSafeBurnRedact((v) => !v)}
-                    className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-[10px] font-bold whitespace-nowrap transition-colors ${
-                      safeBurnRedact
-                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
-                        : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
-                    }`}
-                  >
-                    <ShieldAlert className="h-3 w-3 shrink-0" />
-                    <span>{isTr ? (safeBurnRedact ? 'Güvenli Yak: Açık' : 'Yalnızca Ört') : (safeBurnRedact ? 'Safe Burn: On' : 'Visual Only')}</span>
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setSafeBurnRedact((v) => !v)}
+                      className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-[10px] font-bold whitespace-nowrap transition-colors ${
+                        safeBurnRedact
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent-text)]'
+                          : 'border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
+                      }`}
+                    >
+                      <ShieldAlert className="h-3 w-3 shrink-0" />
+                      <span>{isTr ? (safeBurnRedact ? 'Güvenli Yak: Açık' : 'Yalnızca Ört') : (safeBurnRedact ? 'Safe Burn: On' : 'Visual Only')}</span>
+                    </button>
+                    {safeBurnRedact && (
+                      <button
+                        type="button"
+                        onClick={() => setRedactMode((m) => (m === 'vector' ? 'raster' : 'vector'))}
+                        title={
+                          isTr
+                            ? 'Vektör karartma metin operatörlerini cerrahi olarak silip sayfa kalitesini korur; Raster karartma sayfayı görüntüye çevirir.'
+                            : 'Vector redaction strips underlying text while keeping vector sharpness; Raster flattens redacted pages.'
+                        }
+                        className="flex h-8 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--inset)] px-2 text-[10px] font-bold text-[var(--ink)] whitespace-nowrap"
+                      >
+                        <span>{redactMode === 'vector' ? (isTr ? 'Mod: Vektör' : 'Mode: Vector') : (isTr ? 'Mod: Raster' : 'Mode: Raster')}</span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
