@@ -18,6 +18,7 @@ import {
   PDFRawStream,
   PDFRef,
   PDFStream,
+  PDFString,
   StandardFonts,
   decodePDFRawStream,
 } from 'pdf-lib';
@@ -169,6 +170,8 @@ function skipInlineImage(src: string, afterBi: number): number {
   const dataStart = i;
 
   if (explicitLength !== null) {
+    // P2.6: When `/L` or `/Length` is declared, enforce exact payload boundary;
+    // NEVER fall back to scanning arbitrary binary bytes for `EI` on mismatch.
     const afterData = dataStart + explicitLength;
     if (afterData > n) return -1;
     let j = afterData;
@@ -176,8 +179,7 @@ function skipInlineImage(src: string, afterBi: number): number {
     if (src.slice(j, j + 2) === 'EI' && isTokenBoundary(src, j + 2)) {
       return j + 2;
     }
-    // Some producers count length slightly differently; fall through to bounded EI search
-    i = afterData;
+    return -1;
   }
 
   // Scan forward for `EI` preceded by whitespace (or at dataStart) and followed by token boundary
@@ -874,16 +876,130 @@ function opIntersectsRect(op: ContentTextOp, rect: PdfRectBox): {hit: boolean; f
  * subsequent glyphs remain at their exact original coordinates.
  * Returns `null` if all strings are stripped (caller should delete the entire operator), or the rewritten `TJ` string.
  */
+function formatKernNum(val: number): string {
+  if (!Number.isFinite(val) || Math.abs(val) < 0.005) return '0';
+  const rounded = Math.round(val * 100) / 100;
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+function unescapePdfLiteral(raw: string): string | null {
+  if (!raw.startsWith('(') || !raw.endsWith(')')) return null;
+  let out = '';
+  for (let i = 1; i < raw.length - 1; i++) {
+    const ch = raw[i];
+    if (ch === '\\' && i + 1 < raw.length - 1) {
+      const next = raw[++i];
+      if (next === 'n') out += '\n';
+      else if (next === 'r') out += '\r';
+      else if (next === 't') out += '\t';
+      else if (next === 'b') out += '\b';
+      else if (next === 'f') out += '\f';
+      else if (next === '(' || next === ')' || next === '\\') out += next;
+      else if (next >= '0' && next <= '7') {
+        let oct = next;
+        if (i + 1 < raw.length - 1 && raw[i + 1] >= '0' && raw[i + 1] <= '7') oct += raw[++i];
+        if (i + 1 < raw.length - 1 && raw[i + 1] >= '0' && raw[i + 1] <= '7') oct += raw[++i];
+        out += String.fromCharCode(parseInt(oct, 8) & 0xff);
+      } else {
+        out += next;
+      }
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function escapePdfLiteralText(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\' || ch === '(' || ch === ')') out += '\\' + ch;
+    else out += ch;
+  }
+  return `(${out})`;
+}
+
+/**
+ * Splits a multi-word PDF literal string on word boundaries when `rect` only covers a subset of words.
+ * Keeps untouched outer words in place and converts stripped words into precision kerning offsets.
+ */
+function splitLiteralByWords(
+  rawLit: string,
+  startCursorLocal: number,
+  totalAdvLocal: number,
+  op: ContentTextOp,
+  rect: PdfRectBox,
+  ux: number,
+  uy: number,
+  scaleX: number,
+  hScale: number,
+  isHoriz: boolean,
+  padX: number
+): {parts: string[]; kept: number; stripped: number} | null {
+  const decoded = unescapePdfLiteral(rawLit);
+  if (!decoded || decoded.length < 3 || !/\s/.test(decoded)) return null;
+  const segments = decoded.match(/\S+|\s+/g);
+  if (!segments || segments.length < 3) return null;
+
+  const totalChars = decoded.length || 1;
+  const denom = Math.abs(op.rawFontSize) * hScale;
+  const parts: string[] = [];
+  let kept = 0;
+  let stripped = 0;
+  let segOffset = 0;
+
+  for (const seg of segments) {
+    const segAdv = (seg.length / totalChars) * totalAdvLocal;
+    const segStart = startCursorLocal + segOffset;
+    const segEnd = segStart + segAdv;
+    const px0 = op.x + ux * (segStart * scaleX);
+    const py0 = op.y + uy * (segStart * scaleX);
+    const px1 = op.x + ux * (segEnd * scaleX);
+    const py1 = op.y + uy * (segEnd * scaleX);
+
+    let inRect: boolean;
+    if (isHoriz) {
+      const midX = (Math.min(px0, px1) + Math.max(px0, px1)) / 2;
+      inRect = midX >= rect.x0 - padX && midX <= rect.x1 + padX;
+    } else {
+      const midY = (Math.min(py0, py1) + Math.max(py0, py1)) / 2;
+      inRect = midY >= rect.y0 - padX && midY <= rect.y1 + padX;
+    }
+
+    if (inRect) {
+      stripped++;
+      if (denom > 0.01 && segAdv !== 0) {
+        const kern = (-segAdv / denom) * 1000;
+        const kStr = formatKernNum(kern);
+        if (kStr !== '0') parts.push(kStr);
+      }
+    } else {
+      if (seg.trim().length > 0) kept++;
+      parts.push(escapePdfLiteralText(seg));
+    }
+    segOffset += segAdv;
+  }
+
+  if (kept === 0 || stripped === 0) return null;
+  return {parts, kept, stripped};
+}
+
+/**
+ * Attempts partial splitting of a `TJ` operator when only a subset of its string elements (or words
+ * within a multi-word literal) fall inside `rect`. Preserves untouched strings/words and converts
+ * stripped segments into precision floating-point numeric kerning offsets.
+ */
 function splitPartialTjOp(
   opSlice: string,
   op: ContentTextOp,
   rect: PdfRectBox,
   twoByteFonts?: Set<string>
-): {rewritten: string | null; strippedAny: boolean} {
+): {rewritten: string | null; strippedAny: boolean; partialSplit: boolean} {
   const tokens = scanCtsTokens(opSlice);
   const openIdx = tokens.findIndex((t) => t.kind === 'arrOpen');
   const closeIdx = tokens.map((t) => t.kind).lastIndexOf('arrClose');
-  if (openIdx === -1 || closeIdx <= openIdx) return {rewritten: null, strippedAny: true};
+  if (openIdx === -1 || closeIdx <= openIdx) return {rewritten: null, strippedAny: true, partialSplit: false};
 
   const inner = tokens.slice(openIdx + 1, closeIdx);
   const dirLen = Math.hypot(op.tm[0], op.tm[1]) || 1;
@@ -923,26 +1039,45 @@ function splitPartialTjOp(
       const px1 = op.x + ux * ((cursorLocal + advLocal) * scaleX);
       const py1 = op.y + uy * ((cursorLocal + advLocal) * scaleX);
 
-      let elemInRect: boolean;
-      if (isHoriz) {
-        const minX = Math.min(px0, px1);
-        const maxX = Math.max(px0, px1);
-        const midX = (minX + maxX) / 2;
-        elemInRect = midX >= rect.x0 - padX && midX <= rect.x1 + padX;
-      } else {
-        const minY = Math.min(py0, py1);
-        const maxY = Math.max(py0, py1);
-        const midY = (minY + maxY) / 2;
-        elemInRect = midY >= rect.y0 - padX && midY <= rect.y1 + padX;
+      const minSpan = isHoriz ? Math.min(px0, px1) : Math.min(py0, py1);
+      const maxSpan = isHoriz ? Math.max(px0, px1) : Math.max(py0, py1);
+      const r0 = isHoriz ? rect.x0 - padX : rect.y0 - padX;
+      const r1 = isHoriz ? rect.x1 + padX : rect.y1 + padX;
+      const elemFullyInside = minSpan >= r0 && maxSpan <= r1;
+      const elemIntersects = maxSpan >= r0 && minSpan <= r1;
+
+      if (tok.kind === 'str' && !isTwoByte && elemIntersects && !elemFullyInside) {
+        const wordSplit = splitLiteralByWords(
+          tok.raw,
+          cursorLocal,
+          advLocal,
+          op,
+          rect,
+          ux,
+          uy,
+          scaleX,
+          hScale,
+          isHoriz,
+          padX
+        );
+        if (wordSplit) {
+          keptStrings += wordSplit.kept;
+          strippedStrings += wordSplit.stripped;
+          outParts.push(...wordSplit.parts);
+          cursorLocal += advLocal;
+          continue;
+        }
       }
+
+      const mid = (minSpan + maxSpan) / 2;
+      const elemInRect = mid >= r0 && mid <= r1;
 
       if (elemInRect) {
         strippedStrings++;
-        // Replace removed string with an equivalent kerning offset so later strings don't shift left
         const denom = Math.abs(op.rawFontSize) * hScale;
         if (denom > 0.01 && advLocal !== 0) {
-          const kern = Math.round((-advLocal / denom) * 1000);
-          if (kern !== 0) outParts.push(String(kern));
+          const kernStr = formatKernNum((-advLocal / denom) * 1000);
+          if (kernStr !== '0') outParts.push(kernStr);
         }
       } else {
         keptStrings++;
@@ -952,24 +1087,65 @@ function splitPartialTjOp(
     }
   }
 
-  if (strippedStrings === 0) return {rewritten: opSlice, strippedAny: false};
-  if (keptStrings === 0) return {rewritten: null, strippedAny: true};
-  return {rewritten: `[${outParts.join(' ')}] TJ`, strippedAny: true};
+  if (strippedStrings === 0) return {rewritten: opSlice, strippedAny: false, partialSplit: false};
+  if (keptStrings === 0) return {rewritten: null, strippedAny: true, partialSplit: false};
+  return {rewritten: `[${outParts.join(' ')}] TJ`, strippedAny: true, partialSplit: true};
 }
 
 /**
- * Removes (or partially splits for `TJ`) text-showing operators intersecting `rect` and returns
- * both the updated stream and the list of removed `ContentTextOp` snapshots (for exact placement).
+ * Attempts word-level partial splitting of a multi-word `Tj` literal when `rect` only covers part of it.
+ */
+function splitPartialTjSingleOp(
+  opSlice: string,
+  op: ContentTextOp,
+  rect: PdfRectBox,
+  twoByteFonts?: Set<string>
+): {rewritten: string | null; partialSplit: boolean} {
+  const isTwoByte = twoByteFonts ? twoByteFonts.has(op.fontKey) : false;
+  if (isTwoByte) return {rewritten: null, partialSplit: false};
+  const tokens = scanCtsTokens(opSlice);
+  const strTok = tokens.find((t) => t.kind === 'str');
+  if (!strTok) return {rewritten: null, partialSplit: false};
+
+  const dirLen = Math.hypot(op.tm[0], op.tm[1]) || 1;
+  const ux = op.tm[0] / dirLen;
+  const uy = op.tm[1] / dirLen;
+  const scaleX = dirLen;
+  const hScale = op.tz / 100 || 1;
+  const isHoriz = Math.abs(ux) >= Math.abs(uy);
+  const advLocal = estimateStringAdvanceTextSpace(strTok, op.rawFontSize, op.tz, op.tc, op.tw, false);
+  const split = splitLiteralByWords(
+    strTok.raw,
+    0,
+    advLocal,
+    op,
+    rect,
+    ux,
+    uy,
+    scaleX,
+    hScale,
+    isHoriz,
+    2.5
+  );
+  if (!split) return {rewritten: null, partialSplit: false};
+  return {rewritten: `[${split.parts.join(' ')}] TJ`, partialSplit: true};
+}
+
+/**
+ * Removes (or partially splits for `TJ` / multi-word `Tj`) text-showing operators intersecting `rect`
+ * and returns the updated stream, removed `ContentTextOp` snapshots, and any ops where partial overlap
+ * required either partial splitting or full-run fallback replacement.
  */
 export function removeTextOpsInRectDetailed(
   content: string,
   rect: PdfRectBox,
   options?: ScanContentOptions
-): {content: string; removed: ContentTextOp[]} {
+): {content: string; removed: ContentTextOp[]; partialWarnings: ContentTextOp[]} {
   const ops = scanContentTextOps(content, options);
-  if (!ops) return {content, removed: []};
+  if (!ops) return {content, removed: [], partialWarnings: []};
 
   const edits: Array<{op: ContentTextOp; replacement: string}> = [];
+  const partialWarnings: ContentTextOp[] = [];
   for (const op of ops) {
     const check = opIntersectsRect(op, rect);
     if (!check.hit) continue;
@@ -981,18 +1157,29 @@ export function removeTextOpsInRectDetailed(
         options?.twoByteFonts
       );
       if (!split.strippedAny) continue;
+      if (split.partialSplit) partialWarnings.push(op);
       edits.push({op, replacement: split.rewritten ?? ''});
+    } else if (op.op === 'Tj' && !check.fullyInside) {
+      const split = splitPartialTjSingleOp(
+        content.slice(op.start, op.end),
+        op,
+        rect,
+        options?.twoByteFonts
+      );
+      partialWarnings.push(op);
+      edits.push({op, replacement: split.rewritten ?? (op.replacementOp ?? '')});
     } else {
+      if (!check.fullyInside) partialWarnings.push(op);
       edits.push({op, replacement: op.replacementOp ?? ''});
     }
   }
 
-  if (edits.length === 0) return {content, removed: []};
+  if (edits.length === 0) return {content, removed: [], partialWarnings: []};
   let out = content;
   for (const e of [...edits].sort((a, b) => b.op.start - a.op.start)) {
     out = out.slice(0, e.op.start) + e.replacement + out.slice(e.op.end);
   }
-  return {content: out, removed: edits.map((e) => e.op)};
+  return {content: out, removed: edits.map((e) => e.op), partialWarnings};
 }
 
 /**
@@ -1394,21 +1581,55 @@ export function isWinAnsiEncodable(text: string): boolean {
   return true;
 }
 
-function decodeUtf16BeHex(hex: string): string {
+/**
+ * Decodes a PDF `/ToUnicode` hex string as full UTF-16BE (including surrogate pairs for non-BMP
+ * codepoints such as emojis or supplementary CJK) or single-byte Latin for 2-hex-digit entries.
+ */
+export function decodeUtf16BeHex(hex: string): string {
   const clean = hex.replace(/\s+/g, '');
+  if (!clean) return '';
   if (clean.length === 2) {
     return String.fromCharCode(parseInt(clean, 16));
   }
-  let out = '';
-  for (let i = 0; i + 3 < clean.length; i += 4) {
-    out += String.fromCharCode(parseInt(clean.slice(i, i + 4), 16));
+  const padded = clean.length % 4 === 0 ? clean : clean.padStart(Math.ceil(clean.length / 4) * 4, '0');
+  const codeUnits: number[] = [];
+  for (let i = 0; i + 3 < padded.length; i += 4) {
+    codeUnits.push(parseInt(padded.slice(i, i + 4), 16));
   }
-  return out;
+  return String.fromCharCode(...codeUnits);
 }
 
-/** Parses a PDF `/ToUnicode` CMap stream into a reverse map `unicodeChar -> uppercase hex code`. */
-function parseToUnicodeReverseMap(cmapText: string): Map<string, string> {
+/** Increments a UTF-16BE hex string's last code unit by `offset` (PDF spec §9.10.3 bfrange). */
+function incrementUtf16BeHex(baseHex: string, offset: number): string {
+  const clean = baseHex.replace(/\s+/g, '');
+  if (clean.length <= 4) {
+    const val = parseInt(clean, 16) + offset;
+    return decodeUtf16BeHex(val.toString(16).padStart(clean.length <= 2 ? 2 : 4, '0'));
+  }
+  const prefix = clean.slice(0, -4);
+  const lowUnit = parseInt(clean.slice(-4), 16) + offset;
+  return decodeUtf16BeHex(prefix + (lowUnit & 0xffff).toString(16).padStart(4, '0'));
+}
+
+/**
+ * Parses a PDF `/ToUnicode` CMap stream into a reverse map `unicodeScalar -> uppercase hex code`.
+ * Supports full UTF-16BE surrogate pairs, array-form `beginbfrange` targets, and excludes ambiguous
+ * multi-codepoint ligature entries so single-codepoint encoding falls back safely.
+ */
+export function parseToUnicodeReverseMap(cmapText: string): Map<string, string> {
   const reverse = new Map<string, string>();
+  const registerSingleScalar = (dstStr: string, srcHex: string) => {
+    if (!dstStr) return;
+    // Multi-codepoint ligatures (e.g., "fi", "fl") cannot be safely round-tripped per-codepoint
+    const scalars = Array.from(dstStr);
+    if (scalars.length !== 1) return;
+    const ch = scalars[0];
+    const existing = reverse.get(ch);
+    const isZero = /^0+$/.test(srcHex);
+    if (!existing || (/^0+$/.test(existing) && !isZero)) {
+      reverse.set(ch, srcHex);
+    }
+  };
 
   // 1. beginbfchar ... endbfchar
   const bfcharBlocks = cmapText.matchAll(/beginbfchar([\s\S]*?)endbfchar/g);
@@ -1417,9 +1638,7 @@ function parseToUnicodeReverseMap(cmapText: string): Map<string, string> {
     for (const p of pairs) {
       const srcHex = p[1].toUpperCase();
       const dstStr = decodeUtf16BeHex(p[2]);
-      if (dstStr && !reverse.has(dstStr)) {
-        reverse.set(dstStr, srcHex);
-      }
+      registerSingleScalar(dstStr, srcHex);
     }
   }
 
@@ -1437,9 +1656,10 @@ function parseToUnicodeReverseMap(cmapText: string): Map<string, string> {
       const count = Math.min(dests.length, Math.max(0, endCode - startCode + 1));
       for (let k = 0; k < count && k < 4096; k++) {
         const dstStr = decodeUtf16BeHex(dests[k][1]);
-        if (dstStr && !reverse.has(dstStr)) {
-          reverse.set(dstStr, (startCode + k).toString(16).toUpperCase().padStart(srcWidth, '0'));
-        }
+        registerSingleScalar(
+          dstStr,
+          (startCode + k).toString(16).toUpperCase().padStart(srcWidth, '0')
+        );
       }
     }
     // Scalar range form: <start> <end> <destStart>
@@ -1448,13 +1668,14 @@ function parseToUnicodeReverseMap(cmapText: string): Map<string, string> {
       const startCode = parseInt(m[1], 16);
       const endCode = parseInt(m[2], 16);
       const srcWidth = m[1].length;
-      const destStart = parseInt(m[3], 16);
+      const destHex = m[3];
       const count = Math.min(4096, Math.max(0, endCode - startCode + 1));
       for (let k = 0; k < count; k++) {
-        const dstChar = String.fromCharCode(destStart + k);
-        if (dstChar && !reverse.has(dstChar)) {
-          reverse.set(dstChar, (startCode + k).toString(16).toUpperCase().padStart(srcWidth, '0'));
-        }
+        const dstStr = incrementUtf16BeHex(destHex, k);
+        registerSingleScalar(
+          dstStr,
+          (startCode + k).toString(16).toUpperCase().padStart(srcWidth, '0')
+        );
       }
     }
   }
@@ -1486,12 +1707,53 @@ export interface PdfFontResourceInfo {
   italic: boolean;
   isType3: boolean;
   isSymbolic: boolean;
+  isSubset: boolean;
   encode: (text: string) => string | null;
+  /** Exact text width in PDF points computed from `/Widths` or CID `/W`+`/DW`, or `null` when unavailable. */
+  measureWidth?: (text: string, fontSize: number) => number | null;
+}
+
+/** Reads CIDFont `/W` width array into a `cid -> width(1/1000 em)` lookup map (PDF spec §9.7.4.3). */
+function parseCidWidthsMap(doc: PDFDocument, cidFontDict: PDFDict): Map<number, number> {
+  const map = new Map<number, number>();
+  const wArr = cidFontDict.lookupMaybe(PDFName.of('W'), PDFArray);
+  if (!wArr) return map;
+  let i = 0;
+  const len = wArr.size();
+  while (i + 1 < len) {
+    const first = doc.context.lookup(wArr.get(i));
+    if (!(first instanceof PDFNumber)) {
+      i++;
+      continue;
+    }
+    const cFirst = first.asNumber();
+    const second = doc.context.lookup(wArr.get(i + 1));
+    if (second instanceof PDFArray) {
+      for (let k = 0; k < second.size(); k++) {
+        const wNum = doc.context.lookup(second.get(k));
+        if (wNum instanceof PDFNumber) map.set(cFirst + k, wNum.asNumber());
+      }
+      i += 2;
+    } else if (second instanceof PDFNumber && i + 2 < len) {
+      const cLast = second.asNumber();
+      const third = doc.context.lookup(wArr.get(i + 2));
+      if (third instanceof PDFNumber) {
+        const wVal = third.asNumber();
+        const span = Math.min(4096, Math.max(0, cLast - cFirst + 1));
+        for (let k = 0; k < span; k++) map.set(cFirst + k, wVal);
+      }
+      i += 3;
+    } else {
+      i++;
+    }
+  }
+  return map;
 }
 
 /**
  * Inspects a PDF font resource (`/Resources /Font /<fontKey>`) to determine its family, bold/italic
- * style flags (from `/FontDescriptor` + `/BaseFont`), and produces a strict encoder (`null` on missing glyph).
+ * style flags (from `/FontDescriptor` + `/BaseFont`), exact width metrics (`/Widths` / `/W`),
+ * and produces a strict encoder (`null` on missing/out-of-subset glyph).
  */
 export function inspectPdfFontResource(
   doc: PDFDocument,
@@ -1510,18 +1772,30 @@ export function inspectPdfFontResource(
     const subtype = subtypeObj ? subtypeObj.toString().replace(/^\//, '') : '';
     const baseFontObj = fDict.lookup(PDFName.of('BaseFont'));
     const rawBaseFont = baseFontObj ? baseFontObj.toString().replace(/^\//, '') : '';
+    const hasSubsetPrefix = /^[A-Z]{6}\+/.test(rawBaseFont);
     const baseFontName = rawBaseFont.replace(/^[A-Z]{6}\+/, '');
     const isType3 = subtype === 'Type3';
 
-    // Locate FontDescriptor (directly or via DescendantFonts[0] for Type0)
+    // Locate FontDescriptor & Descendant CIDFont (for Type0)
     let descriptor = fDict.lookupMaybe(PDFName.of('FontDescriptor'), PDFDict);
-    if (!descriptor && subtype === 'Type0') {
+    let cidFontDict: PDFDict | undefined;
+    if (subtype === 'Type0') {
       const descArr = fDict.lookupMaybe(PDFName.of('DescendantFonts'), PDFArray);
       if (descArr && descArr.size() > 0) {
-        const cidFont = doc.context.lookupMaybe(descArr.get(0), PDFDict);
-        descriptor = cidFont?.lookupMaybe(PDFName.of('FontDescriptor'), PDFDict);
+        cidFontDict = doc.context.lookupMaybe(descArr.get(0), PDFDict);
+        if (!descriptor) {
+          descriptor = cidFontDict?.lookupMaybe(PDFName.of('FontDescriptor'), PDFDict);
+        }
       }
     }
+
+    const hasEmbeddedFontFile = Boolean(
+      descriptor &&
+        (descriptor.has(PDFName.of('FontFile')) ||
+          descriptor.has(PDFName.of('FontFile2')) ||
+          descriptor.has(PDFName.of('FontFile3')))
+    );
+    const isSubset = hasSubsetPrefix || hasEmbeddedFontFile;
 
     const flagsNum = descriptor?.lookupMaybe(PDFName.of('Flags'), PDFNumber)?.asNumber() ?? 0;
     const weightNum = descriptor?.lookupMaybe(PDFName.of('FontWeight'), PDFNumber)?.asNumber() ?? 400;
@@ -1569,9 +1843,9 @@ export function inspectPdfFontResource(
       lower.includes('slant');
 
     let encode: (text: string) => string | null = () => null;
+    let measureWidth: ((text: string, fontSize: number) => number | null) | undefined;
 
     if (!isType3) {
-      // Check /ToUnicode CMap first (essential for Type0/Identity-H subset fonts)
       const toUnicodeObj = fDict.get(PDFName.of('ToUnicode'));
       const toUnicodeStream = toUnicodeObj ? doc.context.lookup(toUnicodeObj) : undefined;
       let toUnicodeMap: Map<string, string> | null = null;
@@ -1590,6 +1864,8 @@ export function inspectPdfFontResource(
         const encName = encObj ? encObj.toString().replace(/^\//, '') : '';
         if (toUnicodeMap && (encName === 'Identity-H' || encName === 'Identity-V' || encName === '')) {
           const mapRef = toUnicodeMap;
+          const cidWidths = cidFontDict ? parseCidWidthsMap(doc, cidFontDict) : new Map<number, number>();
+          const defaultW = cidFontDict?.lookupMaybe(PDFName.of('DW'), PDFNumber)?.asNumber() ?? 1000;
           encode = (text: string) => {
             if (!text) return '<>';
             const hexParts: string[] = [];
@@ -1600,10 +1876,23 @@ export function inspectPdfFontResource(
             }
             return `<${hexParts.join('')}>`;
           };
+          if (cidWidths.size > 0 || cidFontDict?.has(PDFName.of('DW'))) {
+            measureWidth = (text: string, fontSize: number) => {
+              let sum = 0;
+              for (const ch of Array.from(text)) {
+                const cidHex = mapRef.get(ch);
+                if (!cidHex) return null;
+                const cid = parseInt(cidHex, 16);
+                sum += cidWidths.get(cid) ?? defaultW;
+              }
+              return (sum * fontSize) / 1000;
+            };
+          }
         }
       } else if (subtype === 'Type1' || subtype === 'TrueType' || subtype === 'MMType1') {
         const encObj = fDict.lookup(PDFName.of('Encoding'));
         const charToByte = buildDefaultWinAnsiCharToByte();
+        const byteToGlyphName = new Map<number, string>();
 
         if (encObj instanceof PDFDict) {
           const baseEnc = encObj.lookup(PDFName.of('BaseEncoding'));
@@ -1620,6 +1909,7 @@ export function inspectPdfFontResource(
                 code = item.asNumber();
               } else if (item instanceof PDFName) {
                 const gName = item.toString().replace(/^\//, '');
+                byteToGlyphName.set(code, gName);
                 let mappedChar: string | undefined = ADOBE_GLYPH_TO_CHAR[gName];
                 if (!mappedChar && gName.length === 1) mappedChar = gName;
                 if (!mappedChar && /^uni([0-9A-Fa-f]{4})$/.test(gName)) {
@@ -1648,16 +1938,90 @@ export function inspectPdfFontResource(
           }
         }
 
+        // P1.3: Inspect /FirstChar, /LastChar, /Widths, and /CharSet for subset glyph coverage validation
+        const firstChar = fDict.lookupMaybe(PDFName.of('FirstChar'), PDFNumber)?.asNumber();
+        const lastChar = fDict.lookupMaybe(PDFName.of('LastChar'), PDFNumber)?.asNumber();
+        const widthsArr = fDict.lookupMaybe(PDFName.of('Widths'), PDFArray);
+        const missingWidth = descriptor?.lookupMaybe(PDFName.of('MissingWidth'), PDFNumber)?.asNumber() ?? 0;
+        const widthsByCode = new Map<number, number>();
+        if (firstChar !== undefined && widthsArr) {
+          for (let i = 0; i < widthsArr.size(); i++) {
+            const wObj = doc.context.lookup(widthsArr.get(i));
+            if (wObj instanceof PDFNumber) {
+              widthsByCode.set(firstChar + i, wObj.asNumber());
+            }
+          }
+        }
+
+        // Parse Type1 /FontDescriptor /CharSet if present (e.g., `/A/B/C/space`)
+        let charSetGlyphs: Set<string> | null = null;
+        const charSetRaw = descriptor?.lookup(PDFName.of('CharSet'));
+        if (charSetRaw instanceof PDFString) {
+          const rawStr = charSetRaw.decodeText();
+          const names = rawStr.match(/\/[^\s/()<>[\]{}%]+/g);
+          if (names && names.length > 0) {
+            charSetGlyphs = new Set(names.map((nm) => nm.slice(1)));
+          }
+        }
+
+        // Build reverse Adobe glyph-name lookup for /CharSet checks
+        const charToAdobeGlyph = new Map<string, string>();
+        for (const [gName, ch] of Object.entries(ADOBE_GLYPH_TO_CHAR)) {
+          if (!charToAdobeGlyph.has(ch)) charToAdobeGlyph.set(ch, gName);
+        }
+
+        const hasStrictRange = firstChar !== undefined && lastChar !== undefined;
+        const isByteCoveredInFont = (ch: string, b: number): boolean => {
+          if (hasStrictRange && (b < firstChar! || b > lastChar!)) {
+            return false;
+          }
+          if (widthsByCode.size > 0) {
+            const w = widthsByCode.get(b);
+            if (w === undefined) return false;
+            // Zero width for a non-whitespace character strongly indicates an unencoded/missing subset glyph
+            if (w <= 0 && ch !== ' ' && b !== 32) return false;
+            if (isSubset && missingWidth > 0 && w === missingWidth && !toUnicodeMap?.has(ch)) {
+              // If embedded subset has a /ToUnicode table, rely on /ToUnicode below; otherwise accept valid non-zero width
+            }
+          }
+          if (isSubset && toUnicodeMap && ch !== ' ') {
+            if (!toUnicodeMap.has(ch)) return false;
+          }
+          if (charSetGlyphs && ch !== ' ') {
+            const gName = byteToGlyphName.get(b) ?? (ch.length === 1 && /^[A-Za-z]$/.test(ch) ? ch : charToAdobeGlyph.get(ch));
+            if (!gName || !charSetGlyphs.has(gName)) return false;
+          }
+          // Embedded subset TrueType/Type1 with NO /Widths, NO /ToUnicode, and NO /CharSet cannot safely verify coverage
+          if (hasSubsetPrefix && !hasStrictRange && !toUnicodeMap && !charSetGlyphs) {
+            return false;
+          }
+          return true;
+        };
+
         if (!isSymbolic || toUnicodeMap) {
           encode = (text: string) => {
             const bytes: number[] = [];
             for (const ch of Array.from(text)) {
               const b = charToByte.get(ch);
               if (b === undefined) return null;
+              if (!isByteCoveredInFont(ch, b)) return null;
               bytes.push(b);
             }
             return formatPdfByteString(bytes);
           };
+          if (widthsByCode.size > 0) {
+            measureWidth = (text: string, fontSize: number) => {
+              let sum = 0;
+              for (const ch of Array.from(text)) {
+                const b = charToByte.get(ch);
+                if (b === undefined) return null;
+                const w = widthsByCode.get(b);
+                if (w === undefined) return null;
+                sum += w;
+              }
+              return (sum * fontSize) / 1000;
+            };
+          }
         }
       }
     }
@@ -1671,7 +2035,9 @@ export function inspectPdfFontResource(
       italic,
       isType3,
       isSymbolic,
+      isSubset,
       encode,
+      measureWidth,
     };
   } catch {
     return null;
@@ -1692,6 +2058,59 @@ export function encodeTextWithPdfFont(
   const info = inspectPdfFontResource(doc, resources, fontKey);
   if (!info) return null;
   return info.encode(text);
+}
+
+export interface ProbedBlockStyle {
+  family: 'sans' | 'serif' | 'mono';
+  bold: boolean;
+  italic: boolean;
+  fillColor: [number, number, number];
+  fontSize: number;
+}
+
+/**
+ * Probes the actual PDF content stream (including Form XObjects) to read the true font family,
+ * bold/italic style, ink color, and font size for a target rect on a page. Used so preview UI
+ * and surgical export start from the exact same ground truth.
+ */
+export function probePageBlockStyle(
+  doc: PDFDocument,
+  pageIndex: number,
+  rect: PdfRectBox
+): ProbedBlockStyle | null {
+  try {
+    const scanned = scanPageTextOpsRecursive(doc, pageIndex);
+    if (!scanned.supported || scanned.streams.length === 0) return null;
+    const matches: Array<{op: ContentTextOp; unit: PageStreamUnit}> = [];
+    for (const unit of scanned.streams) {
+      for (const op of unit.ops) {
+        if (opIntersectsRect(op, rect).hit) {
+          matches.push({op, unit});
+        }
+      }
+    }
+    if (matches.length === 0) return null;
+    const dirRef = matches[0].op;
+    const dirLen = Math.hypot(dirRef.tm[0], dirRef.tm[1]) || 1;
+    const ux = dirRef.tm[0] / dirLen;
+    const uy = dirRef.tm[1] / dirLen;
+    matches.sort(
+      (a, b) => (a.op.x * ux + a.op.y * uy) - (b.op.x * ux + b.op.y * uy)
+    );
+    const anchor = matches[0];
+    const fontInfo = anchor.op.fontKey
+      ? inspectPdfFontResource(doc, anchor.unit.resources, anchor.op.fontKey)
+      : null;
+    return {
+      family: fontInfo?.family ?? 'sans',
+      bold: fontInfo?.bold ?? false,
+      italic: fontInfo?.italic ?? false,
+      fillColor: anchor.op.fillColor,
+      fontSize: anchor.op.fontSize,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**

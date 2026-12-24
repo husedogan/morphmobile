@@ -7,7 +7,7 @@ import test from 'node:test';
 const root = process.cwd();
 
 function read(rel) {
-  return fs.readFileSync(path.join(root, rel), 'utf8');
+  return fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 }
 
 test('package.json pins Node >=22.12.0 and defines check:node, test, and qa:gate scripts', () => {

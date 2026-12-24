@@ -7,7 +7,7 @@ import {isSupportedNodeVersion} from '../scripts/check-node.mjs';
 const root = process.cwd();
 
 function read(rel) {
-  return fs.readFileSync(path.join(root, rel), 'utf8');
+  return fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 }
 
 test('F-39: isSupportedNodeVersion enforces Node >= 22.12.0 (rejects 20.x and 22.0-22.11)', () => {

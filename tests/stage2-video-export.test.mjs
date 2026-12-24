@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
-const readSrc = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const readSrc = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 
 test('S1-05 [F-43]: Text & Shape motionKeyframes flow from VideoEditor to FFmpeg video & snapshot export', () => {
   const veSrc = readSrc('src/components/VideoEditor.tsx');

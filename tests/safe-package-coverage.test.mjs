@@ -28,7 +28,7 @@ const {
 } = await tsImport('../src/engine/pdfProExtras.ts', import.meta.url);
 
 const root = process.cwd();
-const readSrc = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const readSrc = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 
 function makeVideoClip(id, timelineStart, sourceStart, sourceEnd, overrides = {}) {
   return {

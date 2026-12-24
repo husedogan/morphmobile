@@ -17,7 +17,9 @@ const {
   bytesToLatin1,
   decodePageContent,
   encodeTextWithPdfFont,
+  inspectPdfFontResource,
   latin1ToBytes,
+  parseToUnicodeReverseMap,
   redactTextInRects,
   removeTextOpsInRectDetailed,
   scanContentTextOps,
@@ -29,7 +31,12 @@ const {
   applyPdfTextAndOverlayEdits,
   applyPdfTextAndOverlayEditsWithReport,
   commitTextEditWithHistory,
+  executePdfDirectSaveFlow,
+  extractEditableTextLines,
+  formatStampDisplayText,
+  probePdfBlockTrueStyle,
   undoLastTextEditSnapshot,
+  wrapTextToWidth,
 } = await tsImport('../src/engine/pdfTextEdit.ts', import.meta.url);
 
 const {burnRedactionsSafely} = await tsImport('../src/engine/pdfPostProcess.ts', import.meta.url);
@@ -421,17 +428,30 @@ test('v2 #6: 3-line single-column paragraph reflow shifts downstream lines witho
   assert.ok(header && Math.abs(header.y - 780) < 0.5, 'header above paragraph must NOT shift');
 });
 
-test('v2 #7: strict fallback report lists fallbackEditIds, refuses silent cover rect, and modal shows persistent 3-option warning before closing', async () => {
-  // Blank/scanned-like page with zero text operators
+test('v2 #7: runtime single-pass save flow returns needs_fallback_confirm, skips fallbacks cleanly, or draws confirmed fallback overlay', async () => {
+  // Page 1 has real surgical text + a second unmatchable OCR-like edit on blank region -> tests single-pass surgical caching + 3-option flow
   const doc = await PDFDocument.create();
-  doc.addPage([595, 842]);
-  const blankBytes = new Uint8Array(await doc.save());
+  const helv = await doc.embedFont(StandardFonts.Helvetica);
+  const p1 = doc.addPage([595, 842]);
+  p1.drawText('Surgical Header', {x: 72, y: 760, size: 16, font: helv});
+  doc.addPage([595, 842]); // blank scanned-like page 2
+  const srcBytes = new Uint8Array(await doc.save());
 
   const payload = {
     textEdits: [
       {
-        id: 'scan-line-1',
+        id: 'surg-1',
         pageNumber: 1,
+        rect: {x: 68 / 595, y: (842 - 778) / 842, w: 200 / 595, h: 24 / 842},
+        originalText: 'Surgical Header',
+        newText: 'Updated Header',
+        bgColor: '#FFFFFF',
+        textColor: '#111827',
+        fontSize: 16,
+      },
+      {
+        id: 'scan-line-1',
+        pageNumber: 2,
         rect: {x: 0.1, y: 0.1, w: 0.4, h: 0.04},
         originalText: 'Scanned OCR Text',
         newText: 'Edited OCR Text',
@@ -442,75 +462,80 @@ test('v2 #7: strict fallback report lists fallbackEditIds, refuses silent cover 
     ],
   };
 
-  // Default strict mode: reports fallbackEditIds and does NOT silently draw an opaque cover rect
-  const strictReport = await applyPdfTextAndOverlayEditsWithReport(blankBytes, payload);
-  assert.equal(strictReport.surgicalCount, 0);
-  assert.equal(strictReport.fallbackOverlayCount, 1);
-  assert.deepEqual(strictReport.fallbackEditIds, ['scan-line-1']);
-  const strictDoc = await PDFDocument.load(strictReport.bytes);
-  assert.equal(/\bre\s+f\b/.test(decodePageContent(strictDoc, 0) || ''), false, 'strict mode must not draw silent cover rect');
+  // Step 1: Strict trial stops with `needs_fallback_confirm` & cached post-surgical bytes (zero cover rect)
+  const strictOutcome = await executePdfDirectSaveFlow(srcBytes, payload, 'strict');
+  assert.equal(strictOutcome.status, 'needs_fallback_confirm');
+  assert.deepEqual(strictOutcome.session.fallbackEditIds, ['scan-line-1']);
+  assert.deepEqual(strictOutcome.session.pages, [2]);
+  assert.equal(strictOutcome.session.count, 1);
+  assert.ok(strictOutcome.session.surgicalBytes.byteLength > 0);
+  const strictDoc = await PDFDocument.load(strictOutcome.session.surgicalBytes);
+  assert.equal(/\bre\s+f\b/.test(decodePageContent(strictDoc, 1) || ''), false, 'strict pass must not draw silent cover rect on page 2');
 
-  // Confirmed allowFallbackOverlay: draws fallback overlay cleanly
-  const confirmedReport = await applyPdfTextAndOverlayEditsWithReport(blankBytes, {
-    ...payload,
-    allowFallbackOverlay: true,
-  });
-  assert.equal(confirmedReport.fallbackOverlayCount, 1);
-  const confDoc = await PDFDocument.load(confirmedReport.bytes);
-  const confOps = scanContentTextOps(decodePageContent(confDoc, 0) || '') || [];
-  assert.ok(confOps.length >= 1, 'confirmed fallback must draw replacement text');
+  // Step 2a: User chooses "Yedekleri atla" (`skip_fallback`) reusing cached session -> page 1 surgical saved, page 2 untouched
+  const skipOutcome = await executePdfDirectSaveFlow(srcBytes, payload, 'skip_fallback', strictOutcome.session);
+  assert.equal(skipOutcome.status, 'ready');
+  assert.equal(skipOutcome.surgicalCount, 1);
+  assert.equal(skipOutcome.fallbackOverlayCount, 0);
+  const skipDoc = await PDFDocument.load(skipOutcome.bytes);
+  assert.ok(decodeStreamHexStrings(decodePageContent(skipDoc, 0) || '').includes('Updated Header'));
+  assert.equal((scanContentTextOps(decodePageContent(skipDoc, 1) || '') || []).length, 0, 'skip_fallback must leave fallback page untouched');
 
-  // Verify PdfDirectEditModal.tsx implements persistent 3-option warning + transparent preview + in-place editor (CRLF-normalized)
-  const modalSrc = readNormalized('src/components/PdfDirectEditModal.tsx');
-  assert.ok(modalSrc.includes('pendingFallbackConfirm'), 'modal must hold persistent fallback confirmation state');
-  assert.ok(modalSrc.includes('Yine de kaydet') && modalSrc.includes('Yedekleri atla') && modalSrc.includes('Vazgeç'), 'modal must render all 3 fallback confirmation options');
-  assert.ok(modalSrc.includes("ed.whiteoutOnly ? ed.bgColor : 'transparent'"), 'committed text edit previews must be transparent (opaque only for whiteoutOnly)');
-  assert.ok(modalSrc.includes('inPlaceTextareaRef'), 'modal must render in-place on-page textarea');
+  // Step 2b: User chooses "Yine de kaydet" (`allow_fallback`) reusing cached session -> page 1 surgical + page 2 fallback drawn
+  const allowOutcome = await executePdfDirectSaveFlow(srcBytes, payload, 'allow_fallback', strictOutcome.session);
+  assert.equal(allowOutcome.status, 'ready');
+  assert.equal(allowOutcome.surgicalCount, 1);
+  assert.equal(allowOutcome.fallbackOverlayCount, 1);
+  const allowDoc = await PDFDocument.load(allowOutcome.bytes);
+  assert.ok(decodeStreamHexStrings(decodePageContent(allowDoc, 0) || '').includes('Updated Header'));
+  assert.ok((scanContentTextOps(decodePageContent(allowDoc, 1) || '') || []).length >= 1, 'confirmed fallback must draw replacement text on page 2');
 });
 
-test('v2 #8: encrypted PDF is blocked from saving (encryptedBlocked === true and throws in wrapper)', async () => {
-  // Create a real encrypted PDF via @cantoo/pdf-lib (already installed in workspace)
+test('v2 #8: encrypted PDF (owner & user password) is blocked at runtime across engine, wrapper, and annotation-only save flow', async () => {
   const {PDFDocument: CantooPDFDocument} = await import('@cantoo/pdf-lib');
+
+  // Fixture A: owner-password encrypted
   const encDoc = await CantooPDFDocument.create();
-  const page = encDoc.addPage([595, 842]);
-  page.drawText('CONFIDENTIAL', {x: 72, y: 720, size: 14});
+  encDoc.addPage([595, 842]).drawText('CONFIDENTIAL', {x: 72, y: 720, size: 14});
   encDoc.encrypt({userPassword: '', ownerPassword: 'owner-secret-password'});
-  const encBytes = new Uint8Array(await encDoc.save());
+  const ownerEncBytes = new Uint8Array(await encDoc.save());
 
-  const probe = await PDFDocument.load(encBytes, {ignoreEncryption: true});
-  assert.equal(probe.isEncrypted, true, 'fixture must be recognized as encrypted by pdf-lib');
+  // Fixture B: user-password encrypted
+  const userEncDoc = await CantooPDFDocument.create();
+  userEncDoc.addPage([595, 842]).drawText('TOP SECRET', {x: 72, y: 720, size: 14});
+  userEncDoc.encrypt({userPassword: 'open-password-123', ownerPassword: 'owner-password-456'});
+  const userEncBytes = new Uint8Array(await userEncDoc.save());
 
-  const report = await applyPdfTextAndOverlayEditsWithReport(encBytes, {
-    textEdits: [
-      {
-        id: 'enc-1',
-        pageNumber: 1,
-        rect: {x: 0.1, y: 0.1, w: 0.3, h: 0.04},
-        originalText: 'CONFIDENTIAL',
-        newText: 'MODIFIED',
-        bgColor: '#FFFFFF',
-        textColor: '#000000',
-        fontSize: 14,
-      },
-    ],
-  });
+  for (const encBytes of [ownerEncBytes, userEncBytes]) {
+    const probe = await PDFDocument.load(encBytes, {ignoreEncryption: true});
+    assert.equal(probe.isEncrypted, true, 'fixture must be recognized as encrypted');
 
-  assert.equal(report.encryptedBlocked, true, 'report must flag encryptedBlocked === true');
-  assert.equal(report.bytes.byteLength, 0, 'encrypted PDF must NOT produce saved output bytes');
+    const report = await applyPdfTextAndOverlayEditsWithReport(encBytes, {
+      textEdits: [
+        {
+          id: 'enc-1',
+          pageNumber: 1,
+          rect: {x: 0.1, y: 0.1, w: 0.3, h: 0.04},
+          originalText: 'CONFIDENTIAL',
+          newText: 'MODIFIED',
+          bgColor: '#FFFFFF',
+          textColor: '#000000',
+          fontSize: 14,
+        },
+      ],
+    });
+    assert.equal(report.encryptedBlocked, true);
+    assert.equal(report.bytes.byteLength, 0);
 
-  await assert.rejects(
-    () =>
-      applyPdfTextAndOverlayEdits(encBytes, {
-        textEdits: [],
-      }),
-    (err) => err instanceof PdfEncryptedError && err.encryptedBlocked === true,
-    'wrapper applyPdfTextAndOverlayEdits must throw PdfEncryptedError on encrypted PDFs'
-  );
+    await assert.rejects(
+      () => applyPdfTextAndOverlayEdits(encBytes, {textEdits: []}),
+      (err) => err instanceof PdfEncryptedError && err.encryptedBlocked === true
+    );
 
-  // Verify modal has persistent encrypted banner & disables save
-  const modalSrc = readNormalized('src/components/PdfDirectEditModal.tsx');
-  assert.ok(modalSrc.includes('Şifreli PDF — metin düzenlemek için önce şifresini kaldırın'), 'modal must show persistent TR encrypted banner');
-  assert.ok(modalSrc.includes('isEncryptedPdf'), 'modal must track and guard encrypted state');
+    // P3.2: executePdfDirectSaveFlow blocks even when textEdits/shapes/stamps are empty (annotation/OCR/form-only path)
+    const emptyFlow = await executePdfDirectSaveFlow(encBytes, {textEdits: [], shapes: [], stamps: [], blankPages: []}, 'strict');
+    assert.equal(emptyFlow.status, 'encrypted_blocked');
+  }
 });
 
 test('v2 #9: snapshot-based Undo restores previous edit on second-edit undo and removes on first-edit undo', () => {
@@ -613,3 +638,338 @@ test('v2 #10: real Bold/Italic uses Standard 14 variants for WinAnsi and PDF 2 T
   const baseFont = fontObj?.lookup(PDFName.of('BaseFont'))?.toString() || '';
   assert.ok(baseFont.includes('Times-BoldItalic'), `expected Times-BoldItalic Standard 14 variant, got ${baseFont}`);
 });
+
+/* ---------------- beta.23 P1 / P2 / P3 Hardening Tests ---------------- */
+
+test('v2.3 #11 (P1.1): Times-Bold line edited with bold:false & userModifiedStyle:false preserves Times-Bold and probes true style/color', async () => {
+  const doc = await PDFDocument.create();
+  const timesBold = await doc.embedFont(StandardFonts.TimesRomanBold);
+  const page = doc.addPage([595, 842]);
+  page.drawText('Bold Title', {x: 72, y: 740, size: 18, font: timesBold, color: rgb(0.1, 0.2, 0.4)});
+  const srcBytes = new Uint8Array(await doc.save());
+
+  const rect = {x: 68 / 595, y: (842 - 760) / 842, w: 180 / 595, h: 26 / 842};
+
+  // Probe true style & ink color directly from PDF stream
+  const probed = await probePdfBlockTrueStyle(srcBytes, 1, rect);
+  assert.ok(probed, 'probePdfBlockTrueStyle must detect PDF block style');
+  assert.equal(probed.fontFamily, 'serif');
+  assert.equal(probed.bold, true);
+  assert.equal(probed.italic, false);
+  assert.equal(probed.textColor.toLowerCase(), '#1a3366');
+
+  // Edit with PDF.js-like heuristic bold:false, userModifiedStyle:false -> must NOT downgrade to regular Times-Roman!
+  const report = await applyPdfTextAndOverlayEditsWithReport(srcBytes, {
+    textEdits: [
+      {
+        id: 'p1-bold',
+        pageNumber: 1,
+        rect,
+        originalText: 'Bold Title',
+        newText: 'Updated Bold Title',
+        bgColor: '#FFFFFF',
+        textColor: '#000000',
+        fontSize: 18,
+        bold: false,
+        italic: false,
+        userModifiedStyle: false,
+        userModifiedColor: false,
+      },
+    ],
+  });
+
+  assert.equal(report.surgicalCount, 1);
+  const outDoc = await PDFDocument.load(report.bytes);
+  const ops = scanContentTextOps(decodePageContent(outDoc, 0) || '') || [];
+  assert.equal(ops.length, 1);
+  const fonts = outDoc.getPage(0).node.Resources()?.lookup(PDFName.of('Font'));
+  const fontObj = fonts?.lookup(PDFName.of(ops[0].fontKey.replace(/^\//, '')));
+  const baseFont = fontObj?.lookup(PDFName.of('BaseFont'))?.toString() || '';
+  assert.ok(baseFont.includes('Times-Bold'), `expected original Times-Bold preserved, got ${baseFont}`);
+});
+
+test('v2.3 #12 (P1.2): multi-stream page + Form XObject selects anchor from its OWN stream (resources, CTM, and writeback)', async () => {
+  const doc = await PDFDocument.create();
+  const fPage = await doc.embedFont(StandardFonts.Helvetica);
+  const fFormBold = await doc.embedFont(StandardFonts.CourierBold);
+  const page = doc.addPage([595, 842]);
+
+  // Form XObject at x=60, y=700 (LEFT side of line) using Courier-Bold
+  const formBody = 'BT /FF1 14 Tf 1 0 0 1 10 20 Tm (LeftForm) Tj ET\n';
+  const formStream = doc.context.flateStream(latin1ToBytes(formBody));
+  formStream.dict.set(PDFName.of('Type'), PDFName.of('XObject'));
+  formStream.dict.set(PDFName.of('Subtype'), PDFName.of('Form'));
+  formStream.dict.set(PDFName.of('BBox'), doc.context.obj([0, 0, 200, 60]));
+  formStream.dict.set(PDFName.of('Matrix'), doc.context.obj([1, 0, 0, 1, 50, 680]));
+  formStream.dict.set(
+    PDFName.of('Resources'),
+    doc.context.obj({Font: {FF1: fFormBold.ref}})
+  );
+  const formRef = doc.context.register(formStream);
+
+  // Page stream draws right suffix at x=160, y=700 AND invokes /Fm1 (so page stream is scanned FIRST, Form XObject SECOND!)
+  const pageFontKey = page.node.newFontDictionary('F1', fPage.ref);
+  page.node.setXObject(PDFName.of('Fm1'), formRef);
+  const pageBody = [
+    `BT ${pageFontKey.toString()} 14 Tf 1 0 0 1 160 700 Tm (RightPage) Tj ET`,
+    'q /Fm1 Do Q',
+  ].join('\n');
+  const pStream = doc.context.flateStream(latin1ToBytes(pageBody));
+  page.node.set(PDFName.of('Contents'), doc.context.obj([doc.context.register(pStream)]));
+
+  const srcBytes = new Uint8Array(await doc.save());
+
+  // Target rect spans both Form XObject (x=60, y=700) and page text (x=160, y=700)
+  const report = await applyPdfTextAndOverlayEditsWithReport(srcBytes, {
+    textEdits: [
+      {
+        id: 'multi-stream-1',
+        pageNumber: 1,
+        rect: {x: 55 / 595, y: (842 - 716) / 842, w: 220 / 595, h: 24 / 842},
+        originalText: 'LeftForm RightPage',
+        newText: 'UnifiedAnchor',
+        bgColor: '#FFFFFF',
+        textColor: '#000000',
+        fontSize: 14,
+        bold: false,
+        userModifiedStyle: false,
+      },
+    ],
+  });
+
+  assert.equal(report.surgicalCount, 1);
+  const outDoc = await PDFDocument.load(report.bytes);
+  const scanned = scanPageTextOpsRecursive(outDoc, 0);
+  const formUnit = scanned.streams.find((s) => s.isFormXObject);
+  const pageUnit = scanned.streams.find((s) => !s.isFormXObject);
+  assert.ok(formUnit && pageUnit);
+  // New text must be written into anchor's OWN Form XObject stream at page x=60, y=700 using Courier-Bold (/FF1)!
+  assert.equal(pageUnit.ops.length, 0, 'page stream op must be stripped without misplacing new block onto page stream');
+  assert.equal(formUnit.ops.length, 1, 'new text block must be emitted into anchor Form XObject stream');
+  assert.ok(Math.abs(formUnit.ops[0].x - 60) <= 0.5, `expected page x=60, got ${formUnit.ops[0].x}`);
+  assert.ok(Math.abs(formUnit.ops[0].y - 700) <= 0.5, `expected page y=700, got ${formUnit.ops[0].y}`);
+  assert.equal(formUnit.ops[0].fontKey, '/FF1', 'must reuse anchor Form XObject font /FF1 (Courier-Bold)');
+});
+
+test('v2.3 #13 (P1.3): simple subset TrueType/Type1 validates /FirstChar-/LastChar-/Widths and rejects missing glyphs instead of emitting .notdef', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595, 842]);
+
+  // Synthetic subset TrueType font covering ONLY A(65), B(66), C(67); D(68) is outside /LastChar and zero-width
+  const fontDict = doc.context.obj({
+    Type: PDFName.of('Font'),
+    Subtype: PDFName.of('TrueType'),
+    BaseFont: PDFName.of('ABCDEE+CustomSubset'),
+    Encoding: PDFName.of('WinAnsiEncoding'),
+    FirstChar: 65,
+    LastChar: 67,
+    Widths: [650, 620, 680],
+  });
+  const fRef = doc.context.register(fontDict);
+  const fKey = page.node.newFontDictionary('FSub', fRef);
+  const res = page.node.Resources();
+
+  const info = inspectPdfFontResource(doc, res, fKey.toString());
+  assert.ok(info, 'must inspect subset TrueType font');
+  assert.equal(info.isSubset, true);
+  assert.equal(info.encode('ABC'), '(ABC)', 'covered subset glyphs must encode');
+  assert.equal(info.encode('ABD'), null, 'out-of-range glyph D must return null to prevent .notdef box');
+  assert.ok(info.measureWidth, 'must expose native /Widths measurement');
+  // Width of "AB" at 10pt = (650 + 620) * 10 / 1000 = 12.7pt
+  assert.ok(Math.abs((info.measureWidth('AB', 10) || 0) - 12.7) < 0.01);
+});
+
+test('v2.3 #14 (P2.1/P2.2/P2.5/P2.6): word-level Tj split, no mid-word prose break (URL/hash exception only), UTF-16BE CMap, and strict /L inline image', () => {
+  // P2.1: Multi-word Tj partial selection preserves outer words as TJ with kerning
+  const stream = 'BT /F1 12 Tf 1 0 0 1 72 700 Tm (KeepLeft TargetWord KeepRight) Tj ET';
+  const stripped = removeTextOpsInRectDetailed(stream, {x0: 122, y0: 694, x1: 190, y1: 714});
+  assert.equal(stripped.removed.length, 1);
+  assert.equal(stripped.partialWarnings.length, 1);
+  assert.ok(stripped.content.includes('(KeepLeft)'), 'left outer word must be preserved');
+  assert.ok(stripped.content.includes('(KeepRight)'), 'right outer word must be preserved');
+  assert.ok(!stripped.content.includes('TargetWord'), 'targeted middle word must be removed');
+
+  // P2.2 + Rubik #3: wrapTextToWidth NEVER splits normal prose word mid-word, ONLY URLs and SHA-256 hashes
+  const measure = (s) => s.length * 8;
+  const proseLines = wrapTextToWidth('Merhaba Supercalifragilistic', 80, measure);
+  assert.deepEqual(proseLines, ['Merhaba', 'Supercalifragilistic'], 'normal words must never split mid-word');
+  const urlLines = wrapTextToWidth('https://example.com/very/long/download/path', 120, measure);
+  assert.ok(urlLines.length >= 2, 'long URLs may wrap via break-all exception');
+  const hashLines = wrapTextToWidth('4c5555e7a7bcdbce9e738b21b724e123456789abcdef', 120, measure);
+  assert.ok(hashLines.length >= 2, 'long hex hashes may wrap via break-all exception');
+
+  // P2.5: UTF-16BE surrogate pair in ToUnicode CMap + ligature exclusion
+  const cmap = [
+    'beginbfchar',
+    '<0001> <D83DDE00>', // 😀 (U+1F600)
+    '<0002> <00660069>', // "fi" ligature (2 codepoints -> excluded from single-scalar reverse map)
+    'endbfchar',
+    'beginbfrange',
+    '<0010> <0011> <D83DDE01>', // 😁, 😂
+    'endbfrange',
+  ].join('\n');
+  const rev = parseToUnicodeReverseMap(cmap);
+  assert.equal(rev.get('😀'), '0001');
+  assert.equal(rev.get('😁'), '0010');
+  assert.equal(rev.get('😂'), '0011');
+  assert.equal(rev.has('fi'), false, 'multi-codepoint ligature must not pollute single-codepoint reverse map');
+
+  // P2.6: Inline image with mismatched /L MUST fail closed (null), NOT fall back to binary EI scan
+  const badInline = 'BI /W 2 /H 2 /L 20 ID abc EI defg EI BT /F1 12 Tf 1 0 0 1 72 700 Tm (After) Tj ET';
+  assert.equal(scanContentTextOps(badInline), null, 'mismatched /L must reject stream rather than early-matching EI');
+});
+
+test('v2.3 #15 (P2.3): reflow safely skips rotated pages and vector-underlined bands (populates reflowSkippedIds)', async () => {
+  // Case A: 90-degree rotated page expanding from 1 line -> 3 lines must skip reflow and record reflowSkippedIds
+  const rotDoc = await PDFDocument.create();
+  const helv = await rotDoc.embedFont(StandardFonts.Helvetica);
+  const rPage = rotDoc.addPage([595, 842]);
+  rPage.setRotation(degrees(90));
+  rPage.drawText('Line 1', {x: 100, y: 100, size: 12, font: helv, rotate: degrees(90)});
+  rPage.drawText('Line 2', {x: 120, y: 100, size: 12, font: helv, rotate: degrees(90)});
+  const rotBytes = new Uint8Array(await rotDoc.save());
+
+  const rotReport = await applyPdfTextAndOverlayEditsWithReport(rotBytes, {
+    textEdits: [
+      {
+        id: 'rot-reflow-1',
+        pageNumber: 1,
+        rect: {x: 95 / 842, y: (100 - 10) / 595, w: 60 / 842, h: 18 / 595},
+        originalText: 'Line 1',
+        newText: 'Long rotated text that wraps across multiple lines cleanly',
+        bgColor: '#FFFFFF',
+        textColor: '#000000',
+        fontSize: 12,
+      },
+    ],
+  });
+  assert.ok(rotReport.reflowSkippedIds?.includes('rot-reflow-1'), 'rotated reflow must be skipped safely');
+
+  // Case B: Vector horizontal rule inside downstream band must abort reflow cleanly
+  const vecDoc = await PDFDocument.create();
+  const f = await vecDoc.embedFont(StandardFonts.Helvetica);
+  const vPage = vecDoc.addPage([595, 842]);
+  vPage.drawText('First line', {x: 72, y: 740, size: 12, font: f});
+  vPage.drawLine({start: {x: 72, y: 730}, end: {x: 240, y: 730}, thickness: 1});
+  vPage.drawText('Second line', {x: 72, y: 720, size: 12, font: f});
+  const vecBytes = new Uint8Array(await vecDoc.save());
+
+  const vecReport = await applyPdfTextAndOverlayEditsWithReport(vecBytes, {
+    textEdits: [
+      {
+        id: 'vec-reflow-1',
+        pageNumber: 1,
+        rect: {x: 70 / 595, y: (842 - 754) / 842, w: 120 / 595, h: 18 / 842},
+        originalText: 'First line',
+        newText: 'First line expanded across multiple lines here',
+        bgColor: '#FFFFFF',
+        textColor: '#000000',
+        fontSize: 12,
+      },
+    ],
+  });
+  assert.equal(vecReport.reflowedCount, 0);
+  assert.ok(vecReport.reflowSkippedIds?.includes('vec-reflow-1'), 'vector divider in band must skip reflow safely');
+});
+
+test('v2.3 #16 (P3.1): multi-stream /Contents array and nested depth-2 Form XObject both edit surgically', async () => {
+  const doc = await PDFDocument.create();
+  const helv = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([595, 842]);
+
+  // Nested Form XObject: page -> FormOuter -> FormInner
+  const innerStream = doc.context.flateStream(
+    latin1ToBytes('BT /FI 12 Tf 1 0 0 1 10 10 Tm (NestedInner) Tj ET\n')
+  );
+  innerStream.dict.set(PDFName.of('Type'), PDFName.of('XObject'));
+  innerStream.dict.set(PDFName.of('Subtype'), PDFName.of('Form'));
+  innerStream.dict.set(PDFName.of('BBox'), doc.context.obj([0, 0, 200, 40]));
+  innerStream.dict.set(PDFName.of('Matrix'), doc.context.obj([1, 0, 0, 1, 20, 30]));
+  innerStream.dict.set(PDFName.of('Resources'), doc.context.obj({Font: {FI: helv.ref}}));
+  const innerRef = doc.context.register(innerStream);
+
+  const outerStream = doc.context.flateStream(latin1ToBytes('q /FmInner Do Q\n'));
+  outerStream.dict.set(PDFName.of('Type'), PDFName.of('XObject'));
+  outerStream.dict.set(PDFName.of('Subtype'), PDFName.of('Form'));
+  outerStream.dict.set(PDFName.of('BBox'), doc.context.obj([0, 0, 300, 100]));
+  outerStream.dict.set(PDFName.of('Matrix'), doc.context.obj([1, 0, 0, 1, 42, 600]));
+  outerStream.dict.set(PDFName.of('Resources'), doc.context.obj({XObject: {FmInner: innerRef}}));
+  const outerRef = doc.context.register(outerStream);
+
+  const fk = page.node.newFontDictionary('F1', helv.ref);
+  page.node.setXObject(PDFName.of('FmOuter'), outerRef);
+
+  // Page /Contents as a 2-element PDFArray!
+  const s1 = doc.context.register(
+    doc.context.flateStream(latin1ToBytes(`BT ${fk.toString()} 12 Tf 1 0 0 1 72 760 Tm (ArrayPartOne) Tj ET\n`))
+  );
+  const s2 = doc.context.register(doc.context.flateStream(latin1ToBytes('q /FmOuter Do Q\n')));
+  page.node.set(PDFName.of('Contents'), doc.context.obj([s1, s2]));
+
+  const srcBytes = new Uint8Array(await doc.save());
+
+  // Nested inner op sits at page x = 42 + 20 + 10 = 72, y = 600 + 30 + 10 = 640
+  const report = await applyPdfTextAndOverlayEditsWithReport(srcBytes, {
+    textEdits: [
+      {
+        id: 'arr-1',
+        pageNumber: 1,
+        rect: {x: 68 / 595, y: (842 - 774) / 842, w: 160 / 595, h: 20 / 842},
+        originalText: 'ArrayPartOne',
+        newText: 'ArrayEdited',
+        bgColor: '#FFFFFF',
+        textColor: '#000000',
+        fontSize: 12,
+      },
+      {
+        id: 'nest-2',
+        pageNumber: 1,
+        rect: {x: 68 / 595, y: (842 - 654) / 842, w: 160 / 595, h: 20 / 842},
+        originalText: 'NestedInner',
+        newText: 'NestedEdited',
+        bgColor: '#FFFFFF',
+        textColor: '#000000',
+        fontSize: 12,
+      },
+    ],
+  });
+
+  assert.equal(report.surgicalCount, 2);
+  const outDoc = await PDFDocument.load(report.bytes);
+  const scanned = scanPageTextOpsRecursive(outDoc, 0);
+  const innerUnit = scanned.streams.find((s) => s.owner.includes('FmInner'));
+  assert.ok(innerUnit, 'depth-2 Form XObject must remain valid');
+  assert.ok(decodeStreamHexStrings(innerUnit.content).includes('NestedEdited'));
+  assert.ok(decodeStreamHexStrings(decodePageContent(outDoc, 0) || '').includes('ArrayEdited'));
+});
+
+test('v2.3 #17 (P3.2): formatStampDisplayText uses local calendar date and extractEditableTextLines keeps adjacent columns separate', () => {
+  // Local date at 2026-05-15 23:45 local time must always format as 2026-05-15 (independent of UTC rollover)
+  const localLateNight = new Date(2026, 4, 15, 23, 45, 0);
+  const stamp = formatStampDisplayText('ONAYLANDI', true, localLateNight);
+  assert.equal(stamp, 'ONAYLANDI · 2026-05-15');
+
+  // Two columns separated by 1.8 * fontSize (21.6pt for 12pt font) must stay 2 distinct blocks (threshold is 1.45x)
+  const lines = extractEditableTextLines(
+    [
+      {str: 'LeftCol', transform: [12, 0, 0, 12, 50, 700], width: 48, height: 12, fontName: 'F1'},
+      {str: 'RightCol', transform: [12, 0, 0, 12, 120, 700], width: 52, height: 12, fontName: 'F1'},
+    ],
+    595,
+    842,
+    1
+  );
+  assert.equal(lines.length, 2, 'closely spaced adjacent columns must not merge into a single line');
+});
+
+test('v2.3 #18 (P2.4): DejaVu Sans @font-face is registered in fonts.css and preview avoids break-words & artificial 7/8px clamps', () => {
+  const fontsCss = readNormalized('src/fonts.css');
+  assert.match(fontsCss, /font-family:\s*['"]DejaVu Sans['"]/, 'src/fonts.css must register DejaVu Sans @font-face');
+  assert.ok(fontsCss.includes('/fonts/DejaVuSans.ttf'), 'DejaVu Sans @font-face must point to bundled /fonts/DejaVuSans.ttf');
+
+  const modalSrc = readNormalized('src/components/PdfDirectEditModal.tsx');
+  assert.equal(modalSrc.includes('whitespace-pre-wrap break-words'), false, 'committed PDF preview must not use break-words');
+  assert.equal(modalSrc.includes('Math.max(7, ed.fontSize * scaleRatio)'), false, 'preview must not artificially clamp small font sizes at 7px');
+  assert.ok(modalSrc.includes('overflow-visible break-normal'), 'in-place textarea must auto-grow without clipping or mid-word breaks');
+});
+

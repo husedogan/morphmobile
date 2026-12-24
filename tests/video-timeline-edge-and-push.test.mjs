@@ -10,7 +10,7 @@ const {slideTouchingRowVideoClips} = await tsImport(
 );
 
 const root = process.cwd();
-const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 
 function makeClip(id, timelineStart, durSec, overrides = {}) {
   return {

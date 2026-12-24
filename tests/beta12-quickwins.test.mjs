@@ -10,7 +10,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
 function readRepo(relPath) {
-  return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+  return fs.readFileSync(path.join(ROOT, relPath), 'utf8').replace(/\r\n/g, '\n');
 }
 
 const {computeTargetMbVideoPlan} = await tsImport('../src/engine/ffmpegOps.ts', import.meta.url);

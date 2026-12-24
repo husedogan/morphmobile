@@ -6,7 +6,7 @@ import test from 'node:test';
 const root = process.cwd();
 
 function read(rel) {
-  return fs.readFileSync(path.join(root, rel), 'utf8');
+  return fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 }
 
 test('libraryDb.ts handles tx.onabort, uses shared openVersionedDb with oldVersion migration, and does not silently swallow saveExportItems errors', () => {

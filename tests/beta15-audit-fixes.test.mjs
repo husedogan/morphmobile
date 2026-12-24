@@ -135,9 +135,9 @@ test('O-8: renderStylizedQrSvg honors dots/rounded modules, circular eyes, and g
 });
 
 test('K-2 / K-3 / K-4 / O-2: Android native plugin & TS bridge wire all downloader and sniffer flags', () => {
-  const javaSrc = fs.readFileSync(path.join(ROOT, 'scripts/android-plugin/MorphEnginesPlugin.java'), 'utf8');
-  const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/engine/morphEnginesBridge.ts'), 'utf8');
-  const dlUiSrc = fs.readFileSync(path.join(ROOT, 'src/components/LinkDownloaderPro.tsx'), 'utf8');
+  const javaSrc = fs.readFileSync(path.join(ROOT, 'scripts/android-plugin/MorphEnginesPlugin.java'), 'utf8').replace(/\r\n/g, '\n');
+  const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/engine/morphEnginesBridge.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const dlUiSrc = fs.readFileSync(path.join(ROOT, 'src/components/LinkDownloaderPro.tsx'), 'utf8').replace(/\r\n/g, '\n');
 
   // K-2: allowlist, ephemeral, blockedCount, bookmarks
   assert.ok(bridgeSrc.includes('allowlist?: string[]'));
@@ -170,13 +170,13 @@ test('K-2 / K-3 / K-4 / O-2: Android native plugin & TS bridge wire all download
 });
 
 test('K-5..K-8 / O-9 / O-11 / O-12: Studio actions, native FFmpeg routing, PDF OCR cache, and EXIF native hydration', () => {
-  const videoExtrasSrc = fs.readFileSync(path.join(ROOT, 'src/components/VideoExtrasDrawer.tsx'), 'utf8');
-  const mediaConvSrc = fs.readFileSync(path.join(ROOT, 'src/components/MediaConvertersDrawer.tsx'), 'utf8');
-  const ffmpegOpsSrc = fs.readFileSync(path.join(ROOT, 'src/engine/ffmpegOps.ts'), 'utf8');
-  const pdfEditSrc = fs.readFileSync(path.join(ROOT, 'src/components/PdfDirectEditModal.tsx'), 'utf8');
-  const libDrawerSrc = fs.readFileSync(path.join(ROOT, 'src/components/LibrarySmartDrawer.tsx'), 'utf8');
-  const videoEditorSrc = fs.readFileSync(path.join(ROOT, 'src/components/VideoEditor.tsx'), 'utf8');
-  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+  const videoExtrasSrc = fs.readFileSync(path.join(ROOT, 'src/components/VideoExtrasDrawer.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const mediaConvSrc = fs.readFileSync(path.join(ROOT, 'src/components/MediaConvertersDrawer.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const ffmpegOpsSrc = fs.readFileSync(path.join(ROOT, 'src/engine/ffmpegOps.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const pdfEditSrc = fs.readFileSync(path.join(ROOT, 'src/components/PdfDirectEditModal.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const libDrawerSrc = fs.readFileSync(path.join(ROOT, 'src/components/LibrarySmartDrawer.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const videoEditorSrc = fs.readFileSync(path.join(ROOT, 'src/components/VideoEditor.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8').replace(/\r\n/g, '\n');
 
   // K-5 / K-6 / K-7: VideoExtrasDrawer actions
   assert.ok(videoExtrasSrc.includes('handleRenderReframe'));

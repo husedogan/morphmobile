@@ -5,7 +5,7 @@ import test from 'node:test';
 import {PDFDocument} from 'pdf-lib';
 
 const root = process.cwd();
-const readText = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const readText = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 
 // ---------------------------------------------------------------------------
 // 1. Server /api/download-range forbidden header guard contract (DL-06)

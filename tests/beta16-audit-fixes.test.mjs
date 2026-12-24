@@ -13,7 +13,7 @@ const {decryptMorphLockArchive} = await tsImport('../src/engine/fileCrypto.ts', 
 const {packMultiFileMorphLock} = await tsImport('../src/engine/docOfficeExtras.ts', import.meta.url);
 
 test('beta.16 Kritik #1: Slideshow FFmpeg passes single-frame inputs with framesPerSlide-normalized zoompan and guards empty plan export', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src/components/VideoExtrasDrawer.tsx'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'src/components/VideoExtrasDrawer.tsx'), 'utf8').replace(/\r\n/g, '\n');
 
   assert.ok(
     !src.includes("'-loop', '1', '-t', String(slideDuration)"),
@@ -38,7 +38,7 @@ test('beta.16 Kritik #1: Slideshow FFmpeg passes single-frame inputs with frames
 });
 
 test('beta.16 Orta #1: PdfDirectEditModal clears ocrBlocksByPageRef when document changes', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src/components/PdfDirectEditModal.tsx'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'src/components/PdfDirectEditModal.tsx'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(
     src.includes('ocrBlocksByPageRef.current.clear()'),
     'Expected ocrBlocksByPageRef.current.clear() on PDF switch'
@@ -50,8 +50,8 @@ test('beta.16 Orta #1: PdfDirectEditModal clears ocrBlocksByPageRef when documen
 });
 
 test('beta.16 Orta #2: Android EXIF strip overwrites native disk file or clears nativeUri reference', () => {
-  const dbSrc = fs.readFileSync(path.join(ROOT, 'src/engine/libraryDb.ts'), 'utf8');
-  const drawerSrc = fs.readFileSync(path.join(ROOT, 'src/components/LibrarySmartDrawer.tsx'), 'utf8');
+  const dbSrc = fs.readFileSync(path.join(ROOT, 'src/engine/libraryDb.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const drawerSrc = fs.readFileSync(path.join(ROOT, 'src/components/LibrarySmartDrawer.tsx'), 'utf8').replace(/\r\n/g, '\n');
 
   assert.ok(dbSrc.includes('clearNativeRef?: boolean'));
   assert.ok(dbSrc.includes('delete nextRec.nativeUri;'));
@@ -72,9 +72,9 @@ test('beta.16 Orta #3: package-lock.json root and packages[""] versions match pa
 });
 
 test('beta.16 Orta #4 & Düşük #1: Android native tokenRefresh across multi/HLS/DASH and integrityGuard .txt/.xml exclusion', () => {
-  const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/engine/morphEnginesBridge.ts'), 'utf8');
-  const dlSrc = fs.readFileSync(path.join(ROOT, 'src/engine/linkDownloader.ts'), 'utf8');
-  const javaSrc = fs.readFileSync(path.join(ROOT, 'scripts/android-plugin/MorphEnginesPlugin.java'), 'utf8');
+  const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/engine/morphEnginesBridge.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const dlSrc = fs.readFileSync(path.join(ROOT, 'src/engine/linkDownloader.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const javaSrc = fs.readFileSync(path.join(ROOT, 'scripts/android-plugin/MorphEnginesPlugin.java'), 'utf8').replace(/\r\n/g, '\n');
 
   // Bridge + TS forwarding for HLS and DASH tokenRefresh
   const bridgeTokenCount = (bridgeSrc.match(/tokenRefresh\?: boolean;/g) || []).length;
@@ -126,7 +126,7 @@ test('beta.16 Düşük #2: MLK2 vault strips Windows-invalid chars including col
 });
 
 test('beta.16 Düşük #3: MediaConvertersDrawer logs console.warn on native FFmpeg fallback', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src/components/MediaConvertersDrawer.tsx'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'src/components/MediaConvertersDrawer.tsx'), 'utf8').replace(/\r\n/g, '\n');
   const warnMatches = src.match(/console\.warn\('\[Morph\] Native FFmpeg fallback to WASM/g) || [];
   assert.ok(warnMatches.length >= 2, 'Expected console.warn in both runCustomFfmpeg and runExtendedAudio fallback blocks');
 });

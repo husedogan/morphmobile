@@ -28,6 +28,8 @@ import type {Lang} from '../data/i18n';
 import {useModalFocusTrap} from '../utils/focusTrap';
 import {
   commitTextEditWithHistory,
+  executePdfDirectSaveFlow,
+  probePdfBlockTrueStyle,
   undoLastTextEditSnapshot,
   type NormRect,
   type PdfBlankPageInsert,
@@ -37,6 +39,7 @@ import {
   type PdfTextBlock,
   type PdfTextEditItem,
   type PdfTextUndoEntry,
+  type PendingFallbackSession,
 } from '../engine/pdfTextEdit';
 import type {
   PdfAnnotKind,
@@ -134,11 +137,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const [blankPages, setBlankPages] = useState<PdfBlankPageInsert[]>([]);
   const [undoStack, setUndoStack] = useState<PdfTextUndoEntry[]>([]);
   const [isEncryptedPdf, setIsEncryptedPdf] = useState(false);
-  const [pendingFallbackConfirm, setPendingFallbackConfirm] = useState<{
-    fallbackEditIds: string[];
-    pages: number[];
-    count: number;
-  } | null>(null);
+  const [pendingFallbackConfirm, setPendingFallbackConfirm] = useState<PendingFallbackSession | null>(null);
 
   // P3: Native PDF annotations (/Annots)
   const [annotKind, setAnnotKind] = useState<PdfAnnotKind>('Highlight');
@@ -205,8 +204,8 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   useEffect(() => {
     const ta = inPlaceTextareaRef.current;
     if (!ta || !activeEdit) return;
-    ta.style.height = 'auto';
-    ta.style.height = `${Math.max(ta.scrollHeight, 22)}px`;
+    ta.style.height = '0px';
+    ta.style.height = `${Math.max(ta.scrollHeight, 16)}px`;
   }, [activeEdit?.id, activeEdit?.newText, activeEdit?.fontSize, stageWidthPx]);
 
   useEffect(() => {
@@ -452,8 +451,12 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       setActiveEdit({...existing});
       return;
     }
-    const {sampleCanvasBoxColors} = await import('../engine/pdfTextEdit');
+    const [{sampleCanvasBoxColors}, probed] = await Promise.all([
+      import('../engine/pdfTextEdit'),
+      probePdfBlockTrueStyle(sourceBytes, pageNumber, block.rect).catch(() => null),
+    ]);
     const sampled = sampleCanvasBoxColors(canvasRef.current, block.rect);
+    const trueFontSize = probed?.fontSize && probed.fontSize >= 6 ? probed.fontSize : block.fontSize;
     setActiveEdit({
       id: block.id,
       pageNumber,
@@ -461,11 +464,11 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       originalText: block.text,
       newText: block.text,
       bgColor: sampled.bgColor,
-      textColor: sampled.textColor,
-      fontSize: Math.max(8, Math.min(72, Math.round(block.fontSize * 10) / 10)),
-      fontFamily: block.fontFamily,
-      bold: block.bold,
-      italic: block.italic,
+      textColor: probed?.textColor || sampled.textColor,
+      fontSize: Math.max(6, Math.min(96, Math.round(trueFontSize * 10) / 10)),
+      fontFamily: probed?.fontFamily ?? block.fontFamily,
+      bold: probed ? probed.bold : block.bold,
+      italic: probed ? probed.italic : block.italic,
       isNewBox: false,
       userModifiedFontSize: false,
       userModifiedColor: false,
@@ -497,6 +500,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   };
 
   const handleStagePointerDown = async (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isEncryptedPdf) return;
     if (toolMode === 'edit_text') return;
     const pt = getNormPoint(e);
     if (!pt) return;
@@ -816,7 +820,8 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     (hasSearchableOcrPending ? 1 : 0);
 
   const handleSave = async (
-    fallbackPolicy: 'strict' | 'allow_fallback' | 'skip_fallback' = 'strict'
+    fallbackPolicy: 'strict' | 'allow_fallback' | 'skip_fallback' = 'strict',
+    cachedSession?: PendingFallbackSession | null
   ) => {
     if (totalPendingChanges === 0 || saving) return;
     if (isEncryptedPdf) {
@@ -829,53 +834,41 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     }
     setSaving(true);
     try {
-      let outBytes: Uint8Array = sourceBytes;
+      const flow = await executePdfDirectSaveFlow(
+        sourceBytes,
+        {textEdits, shapes, stamps, blankPages},
+        fallbackPolicy,
+        cachedSession
+      );
 
-      if (textEdits.length + shapes.length + stamps.length + blankPages.length > 0) {
-        const {applyPdfTextAndOverlayEditsWithReport} = await import('../engine/pdfTextEdit');
-        const report = await applyPdfTextAndOverlayEditsWithReport(outBytes, {
-          textEdits,
-          shapes,
-          stamps,
-          blankPages,
-          allowFallbackOverlay: fallbackPolicy === 'allow_fallback',
-          skipFallbackEdits: fallbackPolicy === 'skip_fallback',
-        });
+      if (flow.status === 'encrypted_blocked') {
+        setIsEncryptedPdf(true);
+        setStatusMsg(
+          isTr
+            ? 'Şifreli PDF — metin düzenlemek için önce şifresini kaldırın.'
+            : 'Encrypted PDF — remove password protection before editing text.'
+        );
+        return;
+      }
 
-        if (report.encryptedBlocked) {
-          setIsEncryptedPdf(true);
-          setStatusMsg(
-            isTr
-              ? 'Şifreli PDF — metin düzenlemek için önce şifresini kaldırın.'
-              : 'Encrypted PDF — remove password protection before editing text.'
-          );
-          return;
-        }
+      if (flow.status === 'needs_fallback_confirm') {
+        setPendingFallbackConfirm(flow.session);
+        return;
+      }
 
-        if (fallbackPolicy === 'strict' && report.fallbackEditIds.length > 0) {
-          const affectedPages = Array.from(
-            new Set(
-              textEdits
-                .filter((e) => report.fallbackEditIds.includes(e.id))
-                .map((e) => e.pageNumber)
-            )
-          ).sort((a, b) => a - b);
-          setPendingFallbackConfirm({
-            fallbackEditIds: report.fallbackEditIds,
-            pages: affectedPages,
-            count: report.fallbackEditIds.length,
-          });
-          return;
-        }
-
-        outBytes = report.bytes;
-        if (report.reflowSkippedIds && report.reflowSkippedIds.length > 0) {
-          setStatusMsg(
-            isTr
-              ? 'Karmaşık çok kolonlu düzen nedeniyle bazı satırlarda otomatik kaydırma (reflow) atlandı.'
-              : 'Automatic reflow was skipped for some lines due to a complex multi-column layout.'
-          );
-        }
+      let outBytes: Uint8Array = flow.bytes;
+      if (flow.reflowSkippedIds.length > 0) {
+        setStatusMsg(
+          isTr
+            ? 'Karmaşık düzen/dönüş nedeniyle bazı satırlarda otomatik kaydırma (reflow) atlandı.'
+            : 'Automatic reflow was skipped for some lines due to complex or rotated layout.'
+        );
+      } else if (flow.partialWarningEditIds.length > 0) {
+        setStatusMsg(
+          isTr
+            ? 'Bazı satırlarda kısmi metin bölme uygulandı; komşu metin korundu.'
+            : 'Partial line split was applied on some runs while preserving neighbor text.'
+        );
       }
 
       if (draftAnnots.length > 0 || removedAnnotKeys.length > 0) {
@@ -1547,7 +1540,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                       setActiveEdit({...ed});
                     }
                   }}
-                  className={`absolute whitespace-pre-wrap break-words leading-[1.2] ${
+                  className={`absolute whitespace-pre-wrap break-normal leading-[1.2] ${
                     toolMode === 'eraser'
                       ? 'cursor-pointer ring-2 ring-rose-500'
                       : ed.isNewBox
@@ -1562,7 +1555,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     backgroundColor: ed.whiteoutOnly ? ed.bgColor : 'transparent',
                     color: ed.textColor,
                     fontFamily: resolvePreviewFontFamily(ed.fontFamily),
-                    fontSize: `${Math.max(7, ed.fontSize * scaleRatio).toFixed(2)}px`,
+                    fontSize: `${Math.max(2, ed.fontSize * scaleRatio).toFixed(2)}px`,
                     fontWeight: ed.bold ? 700 : 400,
                     fontStyle: ed.italic ? 'italic' : 'normal',
                   }}
@@ -1577,18 +1570,24 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
               const scaleRatio =
                 (stageWidthPx > 0 ? stageWidthPx : pageSizeRef.current.w) /
                 Math.max(1, pageSizeRef.current.w);
-              const pxFontSize = Math.max(8, activeEdit.fontSize * scaleRatio);
+              const pxFontSize = Math.max(2, activeEdit.fontSize * scaleRatio);
+              const veilBg =
+                activeEdit.bgColor && activeEdit.bgColor !== 'transparent'
+                  ? activeEdit.bgColor
+                  : '#ffffff';
               return (
                 <>
-                  {/* Temporary soft veil behind active edit ONLY while typing (removed on commit/cancel) */}
+                  {/* Temporary soft veil matching sampled page background ONLY while typing (removed on commit/cancel) */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute rounded-sm bg-white/75"
+                    className="pointer-events-none absolute rounded-sm"
                     style={{
                       left: `${activeEdit.rect.x * 100}%`,
                       top: `${activeEdit.rect.y * 100}%`,
                       width: `${Math.max(activeEdit.rect.w * 100, 12)}%`,
                       minHeight: `${activeEdit.rect.h * 100}%`,
+                      backgroundColor: veilBg,
+                      opacity: 0.78,
                     }}
                   />
                   <textarea
@@ -1606,7 +1605,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     }}
                     onChange={(e) => setActiveEdit({...activeEdit, newText: e.target.value})}
                     placeholder={isTr ? 'Metni yazın (boş = sil)…' : 'Type text (empty = delete)…'}
-                    className="absolute z-20 resize-none overflow-hidden rounded-sm p-0 outline-none ring-2 ring-[var(--accent)]"
+                    className="absolute z-20 resize-none overflow-visible break-normal rounded-sm p-0 outline-none ring-2 ring-[var(--accent)]"
                     style={{
                       left: `${activeEdit.rect.x * 100}%`,
                       top: `${activeEdit.rect.y * 100}%`,
@@ -2104,8 +2103,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 type="button"
                 disabled={saving}
                 onClick={() => {
+                  const session = pendingFallbackConfirm;
                   setPendingFallbackConfirm(null);
-                  void handleSave('skip_fallback');
+                  void handleSave('skip_fallback', session);
                 }}
                 className="flex h-11 items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-3.5 text-xs font-bold text-[var(--accent-text)] disabled:opacity-50"
               >
@@ -2115,8 +2115,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 type="button"
                 disabled={saving}
                 onClick={() => {
+                  const session = pendingFallbackConfirm;
                   setPendingFallbackConfirm(null);
-                  void handleSave('allow_fallback');
+                  void handleSave('allow_fallback', session);
                 }}
                 className="morph-accent-btn flex h-11 items-center justify-center rounded-xl px-4 text-xs font-bold disabled:opacity-50"
               >

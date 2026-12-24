@@ -177,11 +177,11 @@ test('AI-01..05: Local AI model URL allowlist blocks insecure protocols, credent
 });
 
 test('Settings UI polish, System Guide/FAQ, and Global Search Experimental gating + Morph glyphs', () => {
-  const settingsSrc = fs.readFileSync(path.resolve('src/components/SettingsScreen.tsx'), 'utf8');
-  const guideSrc = fs.readFileSync(path.resolve('src/components/SystemGuideFaqPanel.tsx'), 'utf8');
-  const searchSrc = fs.readFileSync(path.resolve('src/components/GlobalSearchOverlay.tsx'), 'utf8');
-  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
-  const cssSrc = fs.readFileSync(path.resolve('src/index.css'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.resolve('src/components/SettingsScreen.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const guideSrc = fs.readFileSync(path.resolve('src/components/SystemGuideFaqPanel.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const searchSrc = fs.readFileSync(path.resolve('src/components/GlobalSearchOverlay.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const cssSrc = fs.readFileSync(path.resolve('src/index.css'), 'utf8').replace(/\r\n/g, '\n');
 
   assert.ok(settingsSrc.includes("key: 'expSystemGuideFaq'"));
   assert.ok(settingsSrc.includes("key: 'expLocalAiModels'"));

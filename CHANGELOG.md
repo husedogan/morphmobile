@@ -1,5 +1,14 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.23] - Pre-release
+- **PDF Direct Text Editing v2.3 Hardening (P1/P2/P3):**
+  - Preserves original PDF bold/italic style from `/FontDescriptor` when `userModifiedStyle` is false, and probes true PDF font style & ink color when opening blocks in-place.
+  - Stream-bound anchor selection ensures multi-stream / Form XObject edits use the anchor's own `/Resources`, CTM, and stream writeback.
+  - Simple Type1/TrueType subset glyph coverage checks (`/FirstChar`, `/LastChar`, `/Widths`, `/CharSet`, subset `/ToUnicode`) prevent `.notdef` boxes; native `/Widths` and CID `/W` width measurement improves wrap accuracy.
+  - Word-level partial `Tj`/`TJ` splitting with floating-point kerning, strict URL/hash-only `break-all` wrapping (zero mid-word prose breaks), full UTF-16BE `/ToUnicode` surrogate pair decoding, strict inline-image `/L` boundary enforcement, and strict single-line/unrotated/vector-safe reflow guards.
+  - Bundled `DejaVu Sans` `@font-face` preview parity, auto-grow `overflow-visible` in-place editor, sampled-background active veil, local-date stamps, tighter multi-column extraction, full encrypted-PDF tool locking, and single-pass fallback save caching.
+  - Normalized CRLF across test suite readers and upgraded `v2 #7–#8` + `v2.3 #11–#18` to real runtime tests.
+
 ## [1.4.9-beta.22] - Pre-release
 
 ### Improved

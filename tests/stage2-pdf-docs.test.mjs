@@ -6,7 +6,7 @@ import {PDFDocument, StandardFonts, degrees} from 'pdf-lib';
 import {tsImport} from 'tsx/esm/api';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
-const readSrc = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const readSrc = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 
 const {
   addBatesNumbers,
@@ -169,10 +169,19 @@ test('S1-24 & S1-48: rotated burnRedactionsSafely swaps dims, cropPdfPages prese
   assert.deepEqual(atts, []);
 });
 
-test('S1-25: pdfTextEdit handles viewportTransform rotation and breaks single long words', async () => {
-  const wrapped = wrapTextToWidth('SuperLongUnbrokenTokenWithoutSpaces123456', 50, (s) => s.length * 10);
-  assert.ok(wrapped.length >= 4);
-  assert.equal(wrapped.join(''), 'SuperLongUnbrokenTokenWithoutSpaces123456');
+test('S1-25: pdfTextEdit handles viewportTransform rotation and wraps URLs/explicit break-all tokens without splitting prose mid-word', async () => {
+  const proseKept = wrapTextToWidth('SuperLongUnbrokenWordWithoutSpaces', 50, (s) => s.length * 10);
+  assert.deepEqual(proseKept, ['SuperLongUnbrokenWordWithoutSpaces']);
+
+  const wrappedExplicit = wrapTextToWidth('SuperLongUnbrokenTokenWithoutSpaces123456', 50, (s) => s.length * 10, {
+    allowBreakAll: true,
+  });
+  assert.ok(wrappedExplicit.length >= 4);
+  assert.equal(wrappedExplicit.join(''), 'SuperLongUnbrokenTokenWithoutSpaces123456');
+
+  const wrappedUrl = wrapTextToWidth('https://example.com/very/long/path/segment', 80, (s) => s.length * 10);
+  assert.ok(wrappedUrl.length >= 4);
+  assert.equal(wrappedUrl.join(''), 'https://example.com/very/long/path/segment');
 
   // 0-degree viewport transform [1, 0, 0, -1, 0, 842] matches unrotated baseline
   const lines = extractEditableTextLines(

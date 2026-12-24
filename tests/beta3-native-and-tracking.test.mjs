@@ -43,11 +43,11 @@ test('MorphEnginesPlugin.java implements AndroidKeyStore AES-GCM vault and strea
 });
 
 test('Bridge, cookieVault, and archiveExtras contracts for v1.4.9-beta.3', () => {
-  const bridgeSrc = fs.readFileSync(path.resolve('src/engine/morphEnginesBridge.ts'), 'utf8');
-  const cookieSrc = fs.readFileSync(path.resolve('src/engine/cookieVault.ts'), 'utf8');
-  const drawerSrc = fs.readFileSync(path.resolve('src/components/DownloaderExtrasDrawer.tsx'), 'utf8');
-  const archiveSrc = fs.readFileSync(path.resolve('src/engine/archiveExtras.ts'), 'utf8');
-  const extrasDrawerSrc = fs.readFileSync(path.resolve('src/components/VideoExtrasDrawer.tsx'), 'utf8');
+  const bridgeSrc = fs.readFileSync(path.resolve('src/engine/morphEnginesBridge.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const cookieSrc = fs.readFileSync(path.resolve('src/engine/cookieVault.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const drawerSrc = fs.readFileSync(path.resolve('src/components/DownloaderExtrasDrawer.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const archiveSrc = fs.readFileSync(path.resolve('src/engine/archiveExtras.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const extrasDrawerSrc = fs.readFileSync(path.resolve('src/components/VideoExtrasDrawer.tsx'), 'utf8').replace(/\r\n/g, '\n');
 
   assert.ok(bridgeSrc.includes('export async function deleteNativeVaultSecret('));
   assert.ok(cookieSrc.includes('clearCookieVaultStorage'));
@@ -160,12 +160,12 @@ test('Round 9.3 fixes: focusTrap tabIndex>=0, relative PiP offset + zoom/opacity
   assert.ok(Math.abs(shifted[0].y - shifted[1].y - 0.25) < 1e-6);
 
   // F-42, F-52, F-48, F-54, F-67..F-71 source contracts
-  const trapSrc = fs.readFileSync(path.resolve('src/utils/focusTrap.ts'), 'utf8');
-  const guideSrc = fs.readFileSync(path.resolve('src/components/SystemGuideFaqPanel.tsx'), 'utf8');
-  const searchSrc = fs.readFileSync(path.resolve('src/components/GlobalSearchOverlay.tsx'), 'utf8');
-  const tabBarSrc = fs.readFileSync(path.resolve('src/components/MorphTabBar.tsx'), 'utf8');
-  const dlDrawerSrc = fs.readFileSync(path.resolve('src/components/DownloaderExtrasDrawer.tsx'), 'utf8');
-  const pdfEditSrc = fs.readFileSync(path.resolve('src/components/PdfDirectEditModal.tsx'), 'utf8');
+  const trapSrc = fs.readFileSync(path.resolve('src/utils/focusTrap.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const guideSrc = fs.readFileSync(path.resolve('src/components/SystemGuideFaqPanel.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const searchSrc = fs.readFileSync(path.resolve('src/components/GlobalSearchOverlay.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const tabBarSrc = fs.readFileSync(path.resolve('src/components/MorphTabBar.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const dlDrawerSrc = fs.readFileSync(path.resolve('src/components/DownloaderExtrasDrawer.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const pdfEditSrc = fs.readFileSync(path.resolve('src/components/PdfDirectEditModal.tsx'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(trapSrc.includes('el.tabIndex >= 0'));
   assert.ok(guideSrc.includes('useModalFocusTrap'));
   assert.ok(guideSrc.includes('queryCollapsedIds'));

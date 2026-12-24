@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 const root = process.cwd();
-const serverSource = fs.readFileSync(path.join(root, 'server.ts'), 'utf8');
+const serverSource = fs.readFileSync(path.join(root, 'server.ts'), 'utf8').replace(/\r\n/g, '\n');
 
 function extractApiMiddlewareBlock(source) {
   const start = source.indexOf("app.use('/api'");

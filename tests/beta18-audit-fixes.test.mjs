@@ -41,7 +41,7 @@ test('beta.18 #1: listSevenZipEntries lists .7z headers via 7z l -slt without ex
   assert.equal(inspected.details, '2 arşiv içi dosya (7Z)');
 
   // Verify fileInspector.ts no longer calls extractSevenZipArchive and enforces 8MB / 24MB TGZ caps
-  const inspectorSrc = fs.readFileSync(path.join(ROOT, 'src/engine/fileInspector.ts'), 'utf8');
+  const inspectorSrc = fs.readFileSync(path.join(ROOT, 'src/engine/fileInspector.ts'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(!inspectorSrc.includes('extractSevenZipArchive'), 'fileInspector must not fully extract 7z archives');
   assert.ok(inspectorSrc.includes('listSevenZipEntries(bytes)'));
   assert.ok(inspectorSrc.includes('MAX_TGZ_INSPECT_COMPRESSED = 8 * 1024 * 1024'));
@@ -59,7 +59,7 @@ test('beta.18 #1b: gunzipBytes enforces custom maxDecompressedBytes cap for zip-
 });
 
 test('beta.18 #2: SettingsScreen masks dlProxyUrl by default with show/hide eye buttons and resets on lock', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src/components/SettingsScreen.tsx'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'src/components/SettingsScreen.tsx'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(src.includes('const [showDlPoToken, setShowDlPoToken] = useState(false);'));
   assert.ok(src.includes('const [showDlProxyUrl, setShowDlProxyUrl] = useState(false);'));
   assert.ok(src.includes("type={showDlProxyUrl ? 'url' : 'password'}"));
@@ -69,7 +69,7 @@ test('beta.18 #2: SettingsScreen masks dlProxyUrl by default with show/hide eye 
 });
 
 test('beta.18 #3: resolveMotionTrackTargetLayer shape_first branch has no redundant selectedLayerType check', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src/engine/videoTimelineEngine.ts'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'src/engine/videoTimelineEngine.ts'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(
     src.includes("if (priority === 'shape_first') {\n    return resolveShape() ?? resolvePip();\n  }"),
     'Expected simplified single-line shape_first return branch'

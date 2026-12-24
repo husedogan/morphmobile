@@ -54,7 +54,7 @@ test('beta.20 #3: createSevenZipArchive + listSevenZipEntries + extractSevenZipA
 });
 
 test('beta.20 #4: server.ts enforces stream backpressure, bounded postJson reading, and body cancellation on rejects', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'server.ts'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'server.ts'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(!src.includes('text: await r.text(),'), 'postJson must use readTextWithLimit(r) instead of unbounded r.text()');
   assert.ok(src.includes('const writeWithBackpressure = async (chunk: Uint8Array): Promise<boolean> => {'));
   assert.ok(src.includes("res.once('drain', onDone);"));

@@ -16,7 +16,7 @@ const {DEFAULT_PREFS} = await tsImport('../src/engine/libraryDb.ts', import.meta
 const {validateImportedPrefsPatch} = await tsImport('../src/engine/prefsBackup.ts', import.meta.url);
 
 test('beta.17 O-3 & O-16: Settings -> Experimental -> Diğer exposes dlPoToken/dlProxyUrl/dlForceH264 (Slot 21) and expMotionTrackPriority (Slot 22)', () => {
-  const settingsSrc = fs.readFileSync(path.join(ROOT, 'src/components/SettingsScreen.tsx'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.join(ROOT, 'src/components/SettingsScreen.tsx'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(settingsSrc.includes('21 · İndirici Gelişmiş (PO Token · Proxy · H.264)'));
   assert.ok(settingsSrc.includes('prefs.dlPoToken'));
   assert.ok(settingsSrc.includes('prefs.dlProxyUrl'));
@@ -63,7 +63,7 @@ test('beta.17 O-16: resolveMotionTrackTargetLayer keeps label and apply strictly
   assert.equal(textRes?.id, 't1');
 
   // VideoEditor.tsx uses resolveMotionTrackTargetLayer in both targetLayerLabel and onApplyMotionTrackToLayer
-  const veSrc = fs.readFileSync(path.join(ROOT, 'src/components/VideoEditor.tsx'), 'utf8');
+  const veSrc = fs.readFileSync(path.join(ROOT, 'src/components/VideoEditor.tsx'), 'utf8').replace(/\r\n/g, '\n');
   const calls = veSrc.match(/resolveMotionTrackTargetLayer\(\{/g) || [];
   assert.ok(calls.length >= 2, 'VideoEditor must use resolveMotionTrackTargetLayer for both label and apply');
 });
@@ -119,8 +119,8 @@ test('beta.17 O-10: fileInspector inspects TAR and TAR.GZ archives accurately an
 });
 
 test('beta.17 O-13 & O-14: Boomerang and Video->GIF/WebP surface duration and mute caps in filenames and UI', () => {
-  const ffSrc = fs.readFileSync(path.join(ROOT, 'src/engine/ffmpegOps.ts'), 'utf8');
-  const tfSrc = fs.readFileSync(path.join(ROOT, 'src/components/ToolFlow.tsx'), 'utf8');
+  const ffSrc = fs.readFileSync(path.join(ROOT, 'src/engine/ffmpegOps.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const tfSrc = fs.readFileSync(path.join(ROOT, 'src/components/ToolFlow.tsx'), 'utf8').replace(/\r\n/g, '\n');
 
   assert.ok(ffSrc.includes('outName = `${curFile.baseName}-${gifDur}s.gif`;'));
   assert.ok(ffSrc.includes('outName = `${curFile.baseName}-${webpDur}s.webp`;'));
@@ -133,7 +133,7 @@ test('beta.17 O-13 & O-14: Boomerang and Video->GIF/WebP surface duration and mu
 });
 
 test('beta.17 O-15: AudioProStudio live Web Audio preview wires targetLufs gain and autoDucking envelope follower', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src/components/AudioProStudio.tsx'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'src/components/AudioProStudio.tsx'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(src.includes('lufsGain: GainNode;'));
   assert.ok(src.includes('duckAnalyser: AnalyserNode;'));
   assert.ok(src.includes('duckGain: GainNode;'));

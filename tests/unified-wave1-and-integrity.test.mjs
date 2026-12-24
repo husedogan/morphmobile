@@ -18,7 +18,7 @@ const {
 const {checkExportMemoryRisk} = await tsImport('../src/engine/deviceGuard.ts', import.meta.url);
 
 const root = process.cwd();
-const readFile = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const readFile = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 
 test('I-01: selectAutoCleanCandidates skips starred items, respects 0=off, and selects expired non-starred items', () => {
   const now = 1_750_000_000_000;

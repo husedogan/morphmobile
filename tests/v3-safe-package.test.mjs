@@ -15,7 +15,7 @@ const {getDebridOnlyHostName} = await tsImport(
 );
 
 const root = process.cwd();
-const readSrc = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const readSrc = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 
 test('P1-1: mimeFromExt resolves avif, heic, heif, m4v, aac, m3u8, mpd, tsv, and archive/office extensions', () => {
   assert.equal(mimeFromExt('avif'), 'image/avif');
