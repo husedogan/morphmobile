@@ -1,5 +1,16 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.24] - Pre-release
+- **PDF Direct Text Editing P3 Hardening & Interaction Polish (`pdfContentEdit.ts`, `PdfDirectEditModal.tsx`):**
+  - Upgraded `probePageBlockStyle` to horizontal-advance weighted majority vote across mixed-style runs so lines with a short regular prefix and longer bold body inherit the dominant font style and fill color.
+  - Hardened simple subset glyph coverage in `isByteCoveredInFont`: replaced the empty `/MissingWidth` branch with a strict guard and rejected unverifiable embedded subsets lacking `/Widths`, `/ToUnicode`, and `/CharSet` so safe fallback runs instead of risking `.notdef`.
+  - Replaced all 6 ineffective dynamic `import('../engine/pdfTextEdit')` calls with static imports (eliminating Vite `INEFFECTIVE_DYNAMIC_IMPORT` build warnings) and combined simultaneous `reflowSkipped` + `partialWarning` save notices without dropping either message.
+  - Removed permanent accent/red borders on committed PDF edits and eraser-mode items (hover-only subtle guidance, active textarea ring retained) and added a 2.2x live raster loupe magnifier bubble (`112px` circular lens with centered crosshair, edge clamping, and top-edge flip).
+  - Removed 3 unreferenced Rubik comparison JPG files (~1.5 MB) from `src/assets/images/`.
+- **Android APK Installer & WebView Resume Stability (`MorphEnginesPlugin.java`, `prepare-android.mjs`, `App.tsx`, `SettingsScreen.tsx`):**
+  - Launched Android APK installer intents (`ACTION_VIEW` / `ACTION_INSTALL_PACKAGE`) on the UI thread via `activity.runOnUiThread(...)` and removed `FLAG_ACTIVITY_CLEAR_TOP` from `installIntent`.
+  - Added `onResume()` and `onWindowFocusChanged(boolean hasFocus)` surface/insets refresh (`requestApplyInsets`, `WebView.invalidate`, `morphNativeResume`) in `MainActivity`, paired with native theme-token/compositor repaint recovery in `App.tsx` and keyed isolated category panels in `SettingsScreen.tsx` to prevent half-gray screen artifacts and stale Appearance color-swatch GPU tiles when dismissing the Android system installer.
+
 ## [1.4.9-beta.23] - Pre-release
 - **PDF Direct Text Editing v2.3 Hardening (P1/P2/P3):**
   - Preserves original PDF bold/italic style from `/FontDescriptor` when `userModifiedStyle` is false, and probes true PDF font style & ink color when opening blocks in-place.

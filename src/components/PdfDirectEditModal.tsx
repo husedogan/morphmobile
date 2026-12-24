@@ -29,7 +29,11 @@ import {useModalFocusTrap} from '../utils/focusTrap';
 import {
   commitTextEditWithHistory,
   executePdfDirectSaveFlow,
+  extractEditableTextLines,
+  extractOcrEditableBlocks,
+  formatStampDisplayText,
   probePdfBlockTrueStyle,
+  sampleCanvasBoxColors,
   undoLastTextEditSnapshot,
   type NormRect,
   type PdfBlankPageInsert,
@@ -167,6 +171,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const [dragNow, setDragNow] = useState<{x: number; y: number} | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inPlaceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -174,6 +179,14 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const ocrBlocksByPageRef = useRef<Map<number, PdfTextBlock[]>>(new Map());
   const [stageWidthPx, setStageWidthPx] = useState(0);
   const [zoomPct, setZoomPct] = useState(100);
+  const [loupe, setLoupe] = useState<{
+    xPx: number;
+    yPx: number;
+    stageW: number;
+    stageH: number;
+    normX: number;
+    normY: number;
+  } | null>(null);
   const [draggingOverlay, setDraggingOverlay] = useState<{
     kind: 'text' | 'stamp';
     id: string;
@@ -183,6 +196,42 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     moved: boolean;
   } | null>(null);
   const suppressNextClickRef = useRef(false);
+
+  const LOUPE_SIZE = 112;
+  const LOUPE_ZOOM = 2.2;
+  const LOUPE_OFFSET_Y = 56;
+
+  useEffect(() => {
+    if (!loupe) return;
+    const srcCanvas = canvasRef.current;
+    const dstCanvas = loupeCanvasRef.current;
+    if (!srcCanvas || !dstCanvas || srcCanvas.width <= 0 || srcCanvas.height <= 0) return;
+    const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+    const targetPx = Math.round(LOUPE_SIZE * dpr);
+    if (dstCanvas.width !== targetPx || dstCanvas.height !== targetPx) {
+      dstCanvas.width = targetPx;
+      dstCanvas.height = targetPx;
+    }
+    const ctx = dstCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, LOUPE_SIZE, LOUPE_SIZE);
+    const scaleX = srcCanvas.width / Math.max(1, loupe.stageW);
+    const scaleY = srcCanvas.height / Math.max(1, loupe.stageH);
+    const sw = (LOUPE_SIZE / LOUPE_ZOOM) * scaleX;
+    const sh = (LOUPE_SIZE / LOUPE_ZOOM) * scaleY;
+    const sx = loupe.normX * srcCanvas.width - sw / 2;
+    const sy = loupe.normY * srcCanvas.height - sh / 2;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, LOUPE_SIZE, LOUPE_SIZE);
+    ctx.restore();
+  }, [loupe]);
+
+  useEffect(() => {
+    if (activeEdit) setLoupe(null);
+  }, [activeEdit]);
 
   useModalFocusTrap(dialogRef, true);
 
@@ -307,8 +356,6 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         if (cancelled) return;
         const textContent = await page.getTextContent();
         if (cancelled) return;
-        const {extractEditableTextLines} = await import('../engine/pdfTextEdit');
-        if (cancelled) return;
         const extracted = extractEditableTextLines(
           textContent.items as Parameters<typeof extractEditableTextLines>[0],
           baseVp.width,
@@ -352,7 +399,6 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     setOcrProgress({current: pageNumber, total: totalPages});
     setStatusMsg(isTr ? 'Taranmış sayfa OCR ile okunuyor…' : 'Scanning page with OCR…');
     try {
-      const {extractOcrEditableBlocks} = await import('../engine/pdfTextEdit');
       const ocrBlocks = await extractOcrEditableBlocks(
         canvasRef.current,
         pageSizeRef.current.w,
@@ -390,7 +436,6 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     setRunningOcr(true);
     let totalLines = 0;
     try {
-      const {extractOcrEditableBlocks} = await import('../engine/pdfTextEdit');
       for (let p = 1; p <= totalPages; p++) {
         setOcrProgress({current: p, total: totalPages});
         setStatusMsg(isTr ? `Toplu OCR · Sayfa ${p} / ${totalPages}` : `Batch OCR · Page ${p} / ${totalPages}`);
@@ -451,10 +496,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       setActiveEdit({...existing});
       return;
     }
-    const [{sampleCanvasBoxColors}, probed] = await Promise.all([
-      import('../engine/pdfTextEdit'),
-      probePdfBlockTrueStyle(sourceBytes, pageNumber, block.rect).catch(() => null),
-    ]);
+    const probed = await probePdfBlockTrueStyle(sourceBytes, pageNumber, block.rect).catch(() => null);
     const sampled = sampleCanvasBoxColors(canvasRef.current, block.rect);
     const trueFontSize = probed?.fontSize && probed.fontSize >= 6 ? probed.fontSize : block.fontSize;
     setActiveEdit({
@@ -537,7 +579,6 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     if (toolMode === 'new_box') {
       if (isEncryptedPdf) return;
       const rect: NormRect = {x: Math.min(0.7, pt.x), y: Math.min(0.92, pt.y), w: 0.28, h: 0.045};
-      const {sampleCanvasBoxColors} = await import('../engine/pdfTextEdit');
       const sampled = sampleCanvasBoxColors(canvasRef.current, rect);
       setActiveEdit({
         id: `newbox-${Date.now()}`,
@@ -715,7 +756,6 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       const id = `whiteout-${Date.now()}`;
       let sampledBg = '#ffffff';
       try {
-        const {sampleCanvasBoxColors} = await import('../engine/pdfTextEdit');
         sampledBg = sampleCanvasBoxColors(canvasRef.current, normBox).bgColor;
       } catch {
         sampledBg = '#ffffff';
@@ -857,18 +897,23 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       }
 
       let outBytes: Uint8Array = flow.bytes;
+      const saveNotices: string[] = [];
       if (flow.reflowSkippedIds.length > 0) {
-        setStatusMsg(
+        saveNotices.push(
           isTr
             ? 'Karmaşık düzen/dönüş nedeniyle bazı satırlarda otomatik kaydırma (reflow) atlandı.'
             : 'Automatic reflow was skipped for some lines due to complex or rotated layout.'
         );
-      } else if (flow.partialWarningEditIds.length > 0) {
-        setStatusMsg(
+      }
+      if (flow.partialWarningEditIds.length > 0) {
+        saveNotices.push(
           isTr
             ? 'Bazı satırlarda kısmi metin bölme uygulandı; komşu metin korundu.'
             : 'Partial line split was applied on some runs while preserving neighbor text.'
         );
+      }
+      if (saveNotices.length > 0) {
+        setStatusMsg(saveNotices.join(' '));
       }
 
       if (draftAnnots.length > 0 || removedAnnotKeys.length > 0) {
@@ -1393,8 +1438,40 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         >
           <div
             ref={stageRef}
-            onPointerDown={(e) => void handleStagePointerDown(e)}
+            onPointerDown={(e) => {
+              if (!activeEdit && stageRef.current) {
+                const r = stageRef.current.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) {
+                  const xPx = Math.max(0, Math.min(r.width, e.clientX - r.left));
+                  const yPx = Math.max(0, Math.min(r.height, e.clientY - r.top));
+                  setLoupe({
+                    xPx,
+                    yPx,
+                    stageW: r.width,
+                    stageH: r.height,
+                    normX: xPx / r.width,
+                    normY: yPx / r.height,
+                  });
+                }
+              }
+              void handleStagePointerDown(e);
+            }}
             onPointerMove={(e) => {
+              if (!activeEdit && (loupe || e.buttons > 0) && stageRef.current) {
+                const r = stageRef.current.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) {
+                  const xPx = Math.max(0, Math.min(r.width, e.clientX - r.left));
+                  const yPx = Math.max(0, Math.min(r.height, e.clientY - r.top));
+                  setLoupe({
+                    xPx,
+                    yPx,
+                    stageW: r.width,
+                    stageH: r.height,
+                    normX: xPx / r.width,
+                    normY: yPx / r.height,
+                  });
+                }
+              }
               if (draggingOverlay && stageRef.current) {
                 const movedDist = Math.hypot(
                   e.clientX - draggingOverlay.startX,
@@ -1434,6 +1511,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
               handleStagePointerMove(e);
             }}
             onPointerUp={() => {
+              setLoupe(null);
               if (draggingOverlay) {
                 if (draggingOverlay.moved) {
                   suppressNextClickRef.current = true;
@@ -1444,12 +1522,17 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
               void handleStagePointerUp();
             }}
             onPointerCancel={() => {
+              setLoupe(null);
               setDraggingOverlay(null);
               setDragStart(null);
               setDragNow(null);
               setInkActivePath(null);
             }}
+            onPointerLeave={() => {
+              setLoupe(null);
+            }}
             onLostPointerCapture={() => {
+              setLoupe(null);
               setDraggingOverlay(null);
               setDragStart(null);
               setDragNow(null);
@@ -1482,7 +1565,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     title={block.text}
                     className={`absolute rounded-sm border transition-colors ${
                       edited
-                        ? 'border-[var(--accent)] bg-[var(--accent)]/10'
+                        ? 'border-transparent bg-transparent hover:border-[var(--accent)]/40 hover:bg-[var(--accent)]/5 focus-visible:border-[var(--accent)]/50'
                         : 'border-transparent bg-transparent hover:border-dashed hover:border-sky-500/70 hover:bg-sky-400/10 focus-visible:border-sky-500 focus-visible:bg-sky-400/12'
                     }`}
                     style={{
@@ -1540,12 +1623,12 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                       setActiveEdit({...ed});
                     }
                   }}
-                  className={`absolute whitespace-pre-wrap break-normal leading-[1.2] ${
+                  className={`absolute whitespace-pre-wrap break-normal leading-[1.2] transition-shadow ${
                     toolMode === 'eraser'
-                      ? 'cursor-pointer ring-2 ring-rose-500'
+                      ? 'cursor-pointer hover:ring-2 hover:ring-rose-500/80'
                       : ed.isNewBox
-                        ? 'cursor-move touch-none ring-1 ring-[var(--accent)]'
-                        : 'cursor-pointer ring-1 ring-[var(--accent)]'
+                        ? 'cursor-move touch-none hover:ring-1 hover:ring-[var(--accent)]/45'
+                        : 'cursor-pointer hover:ring-1 hover:ring-[var(--accent)]/40'
                   }`}
                   style={{
                     left: `${ed.rect.x * 100}%`,
@@ -1782,7 +1865,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     }}
                     title={a.note || 'Note'}
                     className={`absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border border-black/30 text-[10px] font-bold text-black shadow ${
-                      toolMode === 'eraser' ? 'cursor-pointer ring-2 ring-rose-500' : 'pointer-events-none'
+                      toolMode === 'eraser' ? 'cursor-pointer hover:ring-2 hover:ring-rose-500/80' : 'pointer-events-none'
                     }`}
                     style={{
                       left: `${a.point.x * 100}%`,
@@ -1806,7 +1889,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     }
                   }}
                   className={`absolute flex items-center overflow-hidden px-1 text-[10px] font-semibold ${
-                    toolMode === 'eraser' ? 'cursor-pointer ring-2 ring-rose-500' : 'pointer-events-none'
+                    toolMode === 'eraser' ? 'cursor-pointer hover:ring-2 hover:ring-rose-500/80' : 'pointer-events-none'
                   }`}
                   style={{
                     left: `${a.rect.x * 100}%`,
@@ -1839,7 +1922,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                   }
                 }}
                 className={`absolute flex items-center justify-between gap-1 rounded border-2 border-dashed border-sky-600 bg-sky-500/15 px-1.5 text-[10px] font-bold text-sky-900 ${
-                  toolMode === 'eraser' ? 'cursor-pointer ring-2 ring-rose-500' : 'pointer-events-none'
+                  toolMode === 'eraser' ? 'cursor-pointer hover:ring-2 hover:ring-rose-500/80' : 'pointer-events-none'
                 }`}
                 style={{
                   left: `${f.spec.x * 100}%`,
@@ -1856,10 +1939,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
               </div>
             ))}
 
-            {/* Live Preview of Stamps (F-68 draggable + F-71 synced date label) */}
+            {/* Live Preview of Stamps (F-68 draggable + F-71 synced local date label) */}
             {pageStamps.map((st) => {
-              const dateStr = st.includeDate ? new Date().toISOString().slice(0, 10) : '';
-              const stampLabel = [st.label || 'ONAYLANDI', dateStr].filter(Boolean).join(' · ');
+              const stampLabel = formatStampDisplayText(st.label, st.includeDate);
               return (
                 <div
                   key={st.id}
@@ -1895,7 +1977,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     }
                   }}
                   className={`absolute flex items-center justify-center rounded border-2 px-1 text-center text-[10px] font-extrabold ${
-                    toolMode === 'eraser' ? 'cursor-pointer' : 'cursor-move touch-none'
+                    toolMode === 'eraser' ? 'cursor-pointer hover:ring-2 hover:ring-rose-500/80' : 'cursor-move touch-none'
                   }`}
                   style={{
                     left: `${st.rect.x * 100}%`,
@@ -1910,6 +1992,39 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 </div>
               );
             })}
+
+            {/* 2.2x Live Raster Loupe Magnifier Bubble (follows pointer/touch ~56px above; flips below near top edge) */}
+            {loupe && !activeEdit && (() => {
+              const half = LOUPE_SIZE / 2;
+              const clampedLeft = Math.max(half + 4, Math.min(loupe.stageW - half - 4, loupe.xPx));
+              const aboveTop = loupe.yPx - LOUPE_OFFSET_Y - half;
+              const topPos =
+                aboveTop >= 4
+                  ? aboveTop
+                  : Math.max(4, Math.min(loupe.stageH - LOUPE_SIZE - 4, loupe.yPx + LOUPE_OFFSET_Y - half));
+              return (
+                <div
+                  aria-hidden="true"
+                  data-testid="pdf-loupe-bubble"
+                  className="pointer-events-none absolute z-30 overflow-hidden rounded-full border-2 border-[var(--accent)] bg-white shadow-2xl"
+                  style={{
+                    width: `${LOUPE_SIZE}px`,
+                    height: `${LOUPE_SIZE}px`,
+                    left: `${clampedLeft - half}px`,
+                    top: `${topPos}px`,
+                  }}
+                >
+                  <canvas
+                    ref={loupeCanvasRef}
+                    className="block h-full w-full"
+                  />
+                  {/* Centered red crosshair */}
+                  <span className="pointer-events-none absolute left-1/2 top-1/2 h-[1px] w-4 -translate-x-1/2 -translate-y-1/2 bg-rose-500/90" />
+                  <span className="pointer-events-none absolute left-1/2 top-1/2 h-4 w-[1px] -translate-x-1/2 -translate-y-1/2 bg-rose-500/90" />
+                  <span className="pointer-events-none absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-rose-500" />
+                </div>
+              );
+            })()}
           </div>
 
           {/* Page Navigation */}

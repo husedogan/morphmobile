@@ -2525,6 +2525,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         className="mt-4 md:inline-flex md:w-auto md:gap-1.5"
       />
 
+      <div key={category} className="relative isolate">
       {/* CATEGORY STUDIO: VIDEO, AUDIO, IMAGE DEFAULTS & WORKFLOW */}
       {category === 'studio' && (
         <div className="space-y-4">
@@ -9209,6 +9210,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </div>
         </div>
       )}
+      </div>
 
       {/* Compact Aesthetic Experimental Access Popup (triggered by 7 taps on Permissions shield) */}
       {expGateOpen && (

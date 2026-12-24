@@ -6683,44 +6683,66 @@ public class MorphEnginesPlugin extends Plugin {
             return false;
         }
 
-        android.app.Activity activity = getActivity();
-        Context launchCtx = (activity != null && !activity.isFinishing()) ? activity : appCtx;
+        final android.app.Activity activity = getActivity();
+        final boolean hasActiveActivity = activity != null && !activity.isFinishing() && !activity.isDestroyed();
+        final Context launchCtx = hasActiveActivity ? activity : appCtx;
 
-        try {
-            android.content.Intent installIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-            installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
-            installIntent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            installIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            if (launchCtx == appCtx) {
-                installIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-            }
-            launchCtx.startActivity(installIntent);
-            return true;
-        } catch (Exception ignoredView) {
+        final java.util.concurrent.atomic.AtomicBoolean launched = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final Runnable launchTask = () -> {
             try {
-                android.content.Intent fallbackIntent = new android.content.Intent(android.content.Intent.ACTION_INSTALL_PACKAGE);
-                fallbackIntent.setData(contentUri);
-                fallbackIntent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                if (launchCtx == appCtx) {
-                    fallbackIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                android.content.Intent installIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
+                installIntent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (!hasActiveActivity) {
+                    installIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
                 }
-                launchCtx.startActivity(fallbackIntent);
-                return true;
-            } catch (Exception ignoredInstall) {
+                launchCtx.startActivity(installIntent);
+                launched.set(true);
+            } catch (Exception ignoredView) {
                 try {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
-                        && !appCtx.getPackageManager().canRequestPackageInstalls()) {
-                        android.content.Intent permIntent = new android.content.Intent(
-                            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:" + appCtx.getPackageName())
-                        );
-                        permIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                        appCtx.startActivity(permIntent);
+                    android.content.Intent fallbackIntent = new android.content.Intent(android.content.Intent.ACTION_INSTALL_PACKAGE);
+                    fallbackIntent.setData(contentUri);
+                    fallbackIntent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    if (!hasActiveActivity) {
+                        fallbackIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
                     }
-                } catch (Exception ignoredPerm) {}
-                return false;
+                    launchCtx.startActivity(fallbackIntent);
+                    launched.set(true);
+                } catch (Exception ignoredInstall) {
+                    try {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+                            && !appCtx.getPackageManager().canRequestPackageInstalls()) {
+                            android.content.Intent permIntent = new android.content.Intent(
+                                android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + appCtx.getPackageName())
+                            );
+                            permIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                            appCtx.startActivity(permIntent);
+                        }
+                    } catch (Exception ignoredPerm) {}
+                    launched.set(false);
+                }
             }
+        };
+
+        if (hasActiveActivity && android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            activity.runOnUiThread(() -> {
+                try {
+                    launchTask.run();
+                } finally {
+                    latch.countDown();
+                }
+            });
+            try {
+                latch.await(3000L, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        } else {
+            launchTask.run();
         }
+        return launched.get();
     }
 
     private static long extractLongArg(PluginCall call, String key, long defaultVal) {

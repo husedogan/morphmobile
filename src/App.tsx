@@ -589,6 +589,36 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, [prefs]);
 
+  // Recover Android WebView surface & system bars cleanly after returning from translucent system dialogs (e.g. APK PackageInstaller)
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    let rafId: number | null = null;
+    const refreshCompositorSurface = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        setIsDark(applyThemeTokens(prefs.theme, prefs.preset, prefs));
+        const root = document.documentElement;
+        root.style.opacity = '0.999';
+        window.requestAnimationFrame(() => {
+          root.style.opacity = '';
+        });
+      });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshCompositorSurface();
+      }
+    };
+    window.addEventListener('morphNativeResume', refreshCompositorSurface);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('morphNativeResume', refreshCompositorSurface);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [prefs]);
+
   useEffect(() => {
     if (!prefs.videoEditorAutoSizing) return;
     let timer: number | null = null;

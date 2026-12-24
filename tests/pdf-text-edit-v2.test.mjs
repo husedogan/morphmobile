@@ -973,3 +973,131 @@ test('v2.3 #18 (P2.4): DejaVu Sans @font-face is registered in fonts.css and pre
   assert.ok(modalSrc.includes('overflow-visible break-normal'), 'in-place textarea must auto-grow without clipping or mid-word breaks');
 });
 
+/* ---------------- beta.24 P3, Loupe/UI & Android Installer Stability Tests ---------------- */
+
+test('v2.4 #19 (P3.3): probePageBlockStyle uses majority vote across mixed-style runs (short regular prefix + long bold body -> bold)', async () => {
+  const doc = await PDFDocument.create();
+  const timesReg = await doc.embedFont(StandardFonts.TimesRoman);
+  const timesBold = await doc.embedFont(StandardFonts.TimesRomanBold);
+  const page = doc.addPage([595, 842]);
+  // Short regular prefix ("No:") followed by much longer bold body ("Important Official Heading")
+  page.drawText('No:', {x: 72, y: 740, size: 14, font: timesReg, color: rgb(0.2, 0.2, 0.2)});
+  page.drawText('Important Official Heading', {x: 98, y: 740, size: 14, font: timesBold, color: rgb(0.1, 0.2, 0.4)});
+  const srcBytes = new Uint8Array(await doc.save());
+
+  const rect = {x: 68 / 595, y: (842 - 756) / 842, w: 280 / 595, h: 24 / 842};
+  const probed = await probePdfBlockTrueStyle(srcBytes, 1, rect);
+  assert.ok(probed, 'probePdfBlockTrueStyle must inspect mixed-style line');
+  assert.equal(probed.fontFamily, 'serif');
+  assert.equal(probed.bold, true, 'majority bold run must win over short regular prefix');
+  assert.equal(probed.textColor.toLowerCase(), '#1a3366', 'majority run fill color must win');
+});
+
+test('v2.4 #20 (P3.1/P3.2): subset simple font without /Widths, /ToUnicode, or /CharSet is rejected safely instead of risking .notdef', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595, 842]);
+
+  // Embedded subset font with /FirstChar../LastChar ONLY (no /Widths, no /ToUnicode, no /CharSet)
+  const unverifiableSubset = doc.context.obj({
+    Type: PDFName.of('Font'),
+    Subtype: PDFName.of('TrueType'),
+    BaseFont: PDFName.of('XYZABC+SparseSubset'),
+    Encoding: PDFName.of('WinAnsiEncoding'),
+    FirstChar: 32,
+    LastChar: 122,
+  });
+  const fRef1 = doc.context.register(unverifiableSubset);
+  const fKey1 = page.node.newFontDictionary('FSparse', fRef1);
+
+  // Embedded subset font with explicit /MissingWidth=500 where byte 68 ('D') has width===MissingWidth and no /ToUnicode
+  const missingDesc = doc.context.obj({
+    Type: PDFName.of('FontDescriptor'),
+    FontName: PDFName.of('XYZABC+MissingWidthSubset'),
+    MissingWidth: 500,
+  });
+  const missingDescRef = doc.context.register(missingDesc);
+  const missingWidthSubset = doc.context.obj({
+    Type: PDFName.of('Font'),
+    Subtype: PDFName.of('TrueType'),
+    BaseFont: PDFName.of('XYZABC+MissingWidthSubset'),
+    Encoding: PDFName.of('WinAnsiEncoding'),
+    FontDescriptor: missingDescRef,
+    FirstChar: 65,
+    LastChar: 68,
+    Widths: [650, 620, 680, 500],
+  });
+  const fRef2 = doc.context.register(missingWidthSubset);
+  const fKey2 = page.node.newFontDictionary('FMiss', fRef2);
+  const res = page.node.Resources();
+
+  const info1 = inspectPdfFontResource(doc, res, fKey1.toString());
+  assert.ok(info1);
+  assert.equal(info1.encode('Hello'), null, 'unverifiable subset without /Widths, /ToUnicode, or /CharSet must return null');
+
+  const info2 = inspectPdfFontResource(doc, res, fKey2.toString());
+  assert.ok(info2);
+  assert.equal(info2.encode('ABC'), '(ABC)', 'covered glyphs with distinct widths must encode');
+  assert.equal(info2.encode('ABD'), null, 'glyph matching MissingWidth without /ToUnicode must return null');
+});
+
+test('v2.4 #21 (P3.4/P3.6 + Ek): PdfDirectEditModal uses static pdfTextEdit imports, combines reflow+partial notices, removes permanent red rings, and adds 2.2x loupe', () => {
+  const modalSrc = readNormalized('src/components/PdfDirectEditModal.tsx');
+  assert.equal(
+    modalSrc.includes("import('../engine/pdfTextEdit')"),
+    false,
+    'PdfDirectEditModal must not contain ineffective dynamic imports of pdfTextEdit'
+  );
+  assert.ok(
+    modalSrc.includes('saveNotices.join('),
+    'PdfDirectEditModal must combine reflowSkipped and partialWarning notices instead of dropping one via else-if'
+  );
+  assert.equal(
+    modalSrc.includes("? 'cursor-pointer ring-2 ring-rose-500'"),
+    false,
+    'eraser mode must not force permanent ring-2 ring-rose-500 on committed items'
+  );
+  assert.equal(
+    modalSrc.includes(": 'cursor-pointer ring-1 ring-[var(--accent)]'"),
+    false,
+    'committed text previews must not force permanent accent rings'
+  );
+  assert.ok(
+    modalSrc.includes('data-testid="pdf-loupe-bubble"') && modalSrc.includes('LOUPE_ZOOM = 2.2'),
+    'PdfDirectEditModal must render 2.2x live raster loupe bubble'
+  );
+  assert.equal(
+    fs.existsSync(path.join(process.cwd(), 'src/assets/images/rubik_exp_flags_comparison_1798101852611.jpg')),
+    false,
+    'unreferenced Rubik comparison JPGs must be removed from src/assets/images'
+  );
+});
+
+test('v2.4 #22 (Android Installer Stability): APK installer launches on UI thread without FLAG_ACTIVITY_CLEAR_TOP, MainActivity refreshes surface/insets on resume, and SettingsScreen isolates category layers', () => {
+  const pluginSrc = readNormalized('scripts/android-plugin/MorphEnginesPlugin.java');
+  const launchIdx = pluginSrc.indexOf('private boolean launchApkInstaller(');
+  assert.ok(launchIdx > 0, 'launchApkInstaller must exist in MorphEnginesPlugin.java');
+  const launchBlock = pluginSrc.slice(launchIdx, launchIdx + 3600);
+  assert.ok(launchBlock.includes('activity.runOnUiThread('), 'launchApkInstaller must startActivity on the Android UI thread');
+  assert.equal(
+    launchBlock.includes('FLAG_ACTIVITY_CLEAR_TOP'),
+    false,
+    'launchApkInstaller must not attach FLAG_ACTIVITY_CLEAR_TOP on ACTION_VIEW installer intent'
+  );
+
+  const prepSrc = readNormalized('scripts/prepare-android.mjs');
+  assert.ok(prepSrc.includes('refreshWebViewSurfaceAndInsets()'), 'MainActivity must refresh WebView surface and insets');
+  assert.ok(prepSrc.includes('public void onResume()'), 'MainActivity must override onResume');
+  assert.ok(prepSrc.includes('public void onWindowFocusChanged(boolean hasFocus)'), 'MainActivity must override onWindowFocusChanged');
+  assert.ok(prepSrc.includes('morphNativeResume'), 'MainActivity must dispatch morphNativeResume event');
+
+  const appSrc = readNormalized('src/App.tsx');
+  assert.ok(appSrc.includes("window.addEventListener('morphNativeResume'"), 'App.tsx must listen to morphNativeResume');
+
+  const settingsSrc = readNormalized('src/components/SettingsScreen.tsx');
+  assert.ok(
+    settingsSrc.includes('<div key={category} className="relative isolate">'),
+    'SettingsScreen must isolate active category subtree to prevent stale GPU swatch bleed across tabs'
+  );
+});
+
+

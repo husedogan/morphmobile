@@ -879,7 +879,8 @@ public class MorphDownloadService extends Service {
     !mainActivityContent.includes('this.bridge.setWebViewClient') ||
     !mainActivityContent.includes('setMediaPlaybackRequiresUserGesture') ||
     !mainActivityContent.includes('BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE') ||
-    !mainActivityContent.includes('onPermissionRequest')
+    !mainActivityContent.includes('onPermissionRequest') ||
+    !mainActivityContent.includes('morphNativeResume')
   ) {
     const updatedMain = `package ${appPkg};
 
@@ -1024,6 +1025,49 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         });
+    }
+
+    private void refreshWebViewSurfaceAndInsets() {
+        try {
+            View decor = getWindow() != null ? getWindow().getDecorView() : null;
+            if (decor != null) {
+                WindowInsetsControllerCompat insetsCtrl = WindowCompat.getInsetsController(getWindow(), decor);
+                if (insetsCtrl != null) {
+                    insetsCtrl.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+                decor.requestApplyInsets();
+            }
+            if (this.bridge != null && this.bridge.getWebView() != null) {
+                WebView wv = this.bridge.getWebView();
+                wv.post(() -> {
+                    try {
+                        wv.requestLayout();
+                        wv.invalidate();
+                        wv.postInvalidateOnAnimation();
+                        wv.evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('morphNativeResume'))",
+                            null
+                        );
+                    } catch (Throwable ignored) {
+                    }
+                });
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        refreshWebViewSurfaceAndInsets();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            refreshWebViewSurfaceAndInsets();
+        }
     }
 
     @Override

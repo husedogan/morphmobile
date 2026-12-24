@@ -1980,8 +1980,17 @@ export function inspectPdfFontResource(
             if (w === undefined) return false;
             // Zero width for a non-whitespace character strongly indicates an unencoded/missing subset glyph
             if (w <= 0 && ch !== ' ' && b !== 32) return false;
-            if (isSubset && missingWidth > 0 && w === missingWidth && !toUnicodeMap?.has(ch)) {
-              // If embedded subset has a /ToUnicode table, rely on /ToUnicode below; otherwise accept valid non-zero width
+            // In an embedded subset font with explicit /MissingWidth, reject non-space bytes matching MissingWidth
+            // unless /ToUnicode explicitly confirms the glyph is mapped in the subset.
+            if (
+              isSubset &&
+              missingWidth > 0 &&
+              w === missingWidth &&
+              ch !== ' ' &&
+              b !== 32 &&
+              (!toUnicodeMap || !toUnicodeMap.has(ch))
+            ) {
+              return false;
             }
           }
           if (isSubset && toUnicodeMap && ch !== ' ') {
@@ -1991,8 +2000,9 @@ export function inspectPdfFontResource(
             const gName = byteToGlyphName.get(b) ?? (ch.length === 1 && /^[A-Za-z]$/.test(ch) ? ch : charToAdobeGlyph.get(ch));
             if (!gName || !charSetGlyphs.has(gName)) return false;
           }
-          // Embedded subset TrueType/Type1 with NO /Widths, NO /ToUnicode, and NO /CharSet cannot safely verify coverage
-          if (hasSubsetPrefix && !hasStrictRange && !toUnicodeMap && !charSetGlyphs) {
+          // Embedded subset TrueType/Type1 with NO /Widths, NO /ToUnicode, and NO /CharSet cannot safely verify
+          // which bytes inside /FirstChar../LastChar actually have glyphs in the subset -> force safe fallback.
+          if (isSubset && widthsByCode.size === 0 && !toUnicodeMap && !charSetGlyphs) {
             return false;
           }
           return true;
@@ -2097,16 +2107,76 @@ export function probePageBlockStyle(
     matches.sort(
       (a, b) => (a.op.x * ux + a.op.y * uy) - (b.op.x * ux + b.op.y * uy)
     );
-    const anchor = matches[0];
-    const fontInfo = anchor.op.fontKey
-      ? inspectPdfFontResource(doc, anchor.unit.resources, anchor.op.fontKey)
-      : null;
+    // Majority vote across all runs in the block weighted by run horizontal advance (fallback to token span)
+    // so mixed-style lines (e.g., regular prefix + bold body) inherit the dominant run style & color.
+    const fontCache = new Map<string, ReturnType<typeof inspectPdfFontResource>>();
+    const buckets = new Map<
+      string,
+      {
+        weight: number;
+        family: 'sans' | 'serif' | 'mono';
+        bold: boolean;
+        italic: boolean;
+        fillColor: [number, number, number];
+        fontSize: number;
+        bestOpWeight: number;
+      }
+    >();
+    let bestBucketKey: string | null = null;
+    let bestBucketWeight = -1;
+
+    for (const m of matches) {
+      const fKey = m.op.fontKey || '';
+      const cacheKey = `${m.unit.streamRef?.toString() ?? m.unit.owner}:${fKey}`;
+      let fontInfo = fontCache.get(cacheKey);
+      if (fontInfo === undefined) {
+        fontInfo = fKey ? inspectPdfFontResource(doc, m.unit.resources, fKey) : null;
+        fontCache.set(cacheKey, fontInfo);
+      }
+      const family: 'sans' | 'serif' | 'mono' = fontInfo?.family ?? 'sans';
+      const bold = fontInfo?.bold ?? false;
+      const italic = fontInfo?.italic ?? false;
+      const [r, g, b] = m.op.fillColor;
+      const colorSig = `${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)}`;
+      const bucketKey = `${family}|${bold ? 1 : 0}|${italic ? 1 : 0}|${colorSig}`;
+      const opWeight = Math.max(1, m.op.approxWidth > 0 ? m.op.approxWidth : m.op.end - m.op.start);
+
+      const prev = buckets.get(bucketKey);
+      if (prev) {
+        prev.weight += opWeight;
+        if (opWeight > prev.bestOpWeight) {
+          prev.bestOpWeight = opWeight;
+          prev.fontSize = m.op.fontSize;
+        }
+        if (prev.weight > bestBucketWeight) {
+          bestBucketWeight = prev.weight;
+          bestBucketKey = bucketKey;
+        }
+      } else {
+        buckets.set(bucketKey, {
+          weight: opWeight,
+          family,
+          bold,
+          italic,
+          fillColor: [r, g, b],
+          fontSize: m.op.fontSize,
+          bestOpWeight: opWeight,
+        });
+        if (opWeight > bestBucketWeight) {
+          bestBucketWeight = opWeight;
+          bestBucketKey = bucketKey;
+        }
+      }
+    }
+
+    const winner = bestBucketKey ? buckets.get(bestBucketKey) : null;
+    if (!winner) return null;
     return {
-      family: fontInfo?.family ?? 'sans',
-      bold: fontInfo?.bold ?? false,
-      italic: fontInfo?.italic ?? false,
-      fillColor: anchor.op.fillColor,
-      fontSize: anchor.op.fontSize,
+      family: winner.family,
+      bold: winner.bold,
+      italic: winner.italic,
+      fillColor: winner.fillColor,
+      fontSize: winner.fontSize,
     };
   } catch {
     return null;
