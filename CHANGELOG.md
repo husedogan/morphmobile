@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.29] - Pre-release
+
+### Fixed
+- **PDF Font-Size & Geometry Invariants (`src/engine/pdfTextEdit.ts`, `src/components/PdfDirectEditModal.tsx`, `tests/pdf-fontsize-invariants.test.mjs`):** Fixed font-size/style/color-only edits being skipped, prevented narrow-cell auto-fit from silently shrinking explicit user font-size changes, normalized `Tm` aspect ratios and rotated/non-uniform `CTM` page scaling (`actualPageScaleY`), wrapped unclosed top-level `cm` content streams in `q...Q` before surgical append, removed aggressive auto-zoom jumps (`100% → 200–275%`), fixed non-linear zoom container sizing, and replaced `<input type="number">` with decimal draft state (`fontSizeDraft`) so 2-digit font sizes never corrupt.
+- **Comfortable Mobile PDF Text Editing (`src/components/PdfDirectEditModal.tsx`):** Added a readable, horizontally scrollable bottom text edit input box (with 1-tap clear button and live 2-way sync) right above the `fontSize / color / B / I / Apply` bar so tiny invoice cells (`8.3pt`) and long lines can be edited comfortably while keeping exact unscaled PDF preview on the page, and expanded active single-line textarea width proportionally to font/text growth up to page bounds.
+
 ## [1.4.9-beta.28] - Pre-release
 
 ### Fixed

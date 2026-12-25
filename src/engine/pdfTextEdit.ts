@@ -1184,7 +1184,12 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     const surgicalByPage = new Map<number, PdfTextEditItem[]>();
     for (const edit of payload.textEdits || []) {
       if (edit.whiteoutOnly || edit.isNewBox) continue;
-      if ((edit.newText || '').trim() === (edit.originalText || '').trim()) continue;
+      const hasExplicitStyleEdit = Boolean(
+        edit.userModifiedFontSize || edit.userModifiedColor || edit.userModifiedStyle
+      );
+      if ((edit.newText || '').trim() === (edit.originalText || '').trim() && !hasExplicitStyleEdit) {
+        continue;
+      }
       const list = surgicalByPage.get(edit.pageNumber) || [];
       list.push(edit);
       surgicalByPage.set(edit.pageNumber, list);
@@ -1198,6 +1203,7 @@ export async function applyPdfTextAndOverlayEditsWithReport(
       isShared: boolean;
       clonedRef: PDFRef | null;
       doOccurrenceIdx: number;
+      wrappedForAppend?: boolean;
     };
 
     for (const [pageNumber, pageEdits] of surgicalByPage) {
@@ -1354,38 +1360,43 @@ export async function applyPdfTextAndOverlayEditsWithReport(
             ? Boolean(origFontInfo.italic)
             : Boolean(edit.italic);
 
-        // B3: Exact font size (preserve original unless user explicitly changed it)
+        // B3: Exact font size in PDF points (preserve original unless user explicitly changed it)
         const effectiveFontSize = edit.userModifiedFontSize
-          ? Math.max(6, Math.min(96, edit.fontSize || anchor.fontSize))
-          : Math.max(6, Math.min(96, anchor.fontSize));
+          ? Math.max(3, Math.min(200, edit.fontSize || anchor.fontSize))
+          : Math.max(3, Math.min(200, anchor.fontSize));
 
         // B3: Exact fill color (preserve original unless user explicitly changed it)
         const effectiveFillColor: [number, number, number] = edit.userModifiedColor
           ? hexToRgbTuple(edit.textColor, anchor.fillColor)
           : anchor.fillColor;
 
-        // P1.2 + B3: Compute stream-local base matrix using anchor's OWN stream CTM
+        // P1.2 + B3: Compute stream-local base matrix using anchor's OWN stream entry CTM.
+        // Normalize BOTH X and Y axes by sy so non-uniform condensed/expanded aspect ratios (sx != sy) are preserved.
         const invStreamCtm = invertMatrix(anchorEntry.unit.ctm) ?? IDENTITY_MATRIX;
         const streamTm = mulMatrix(invStreamCtm, anchor.tm);
         const sx = Math.hypot(streamTm[0], streamTm[1]) || 1;
         const sy = Math.hypot(streamTm[2], streamTm[3]) || sx;
         const baseTm: Matrix = [
-          streamTm[0] / sx,
-          streamTm[1] / sx,
+          streamTm[0] / sy,
+          streamTm[1] / sy,
           streamTm[2] / sy,
           streamTm[3] / sy,
           streamTm[4],
           streamTm[5],
         ];
-        const streamCtmScaleY = Math.hypot(anchorEntry.unit.ctm[2], anchorEntry.unit.ctm[3]) || 1;
-        const drawFontSize = effectiveFontSize / streamCtmScaleY;
+        // Compute exact page-space Y scale produced by (unit.ctm * baseTm) — works for rotated & non-uniform CTMs
+        const emittedPageTm = mulMatrix(anchorEntry.unit.ctm, baseTm);
+        const actualPageScaleY = Math.hypot(emittedPageTm[2], emittedPageTm[3]) || 1;
+        const drawFontSize = effectiveFontSize / actualPageScaleY;
 
-        // Determine line height for wrapping & reflow
+        // Determine line height for wrapping & reflow in consistent page-space points
+        const anchorTmScaleY = Math.hypot(anchor.tm[2], anchor.tm[3]) || 1;
+        const tlPage = anchor.tl * anchorTmScaleY;
         const lineHPage =
-          anchor.tl > effectiveFontSize * 0.9 && anchor.tl < effectiveFontSize * 2.5
-            ? anchor.tl * streamCtmScaleY
+          tlPage > effectiveFontSize * 0.9 && tlPage < effectiveFontSize * 2.5
+            ? tlPage
             : effectiveFontSize * 1.22;
-        const lineStepStream = lineHPage / streamCtmScaleY;
+        const lineStepStream = lineHPage / actualPageScaleY;
 
         // Determine available wrapping width along the text box
         const boxW = Math.max(16, edit.rect.w * visW);
@@ -1436,12 +1447,16 @@ export async function applyPdfTextAndOverlayEditsWithReport(
           };
           let fittedOrigDrawFontSize = drawFontSize;
           let wrapped: string[];
-          if (!isExplicitMultiLine && isNarrowCellOrShort && boxW > 4) {
+          if (!isExplicitMultiLine && isNarrowCellOrShort && !edit.userModifiedFontSize && boxW > 4) {
             const singleW = measureOrigWidth(newText, effectiveFontSize);
             if (singleW > boxW * 1.02) {
               const fitRatio = Math.max(0.55, Math.min(1, boxW / Math.max(1, singleW)));
-              fittedOrigDrawFontSize = Math.max(4, Number((drawFontSize * fitRatio).toFixed(3)));
+              const minStreamSize = 3 / actualPageScaleY;
+              fittedOrigDrawFontSize = Math.max(minStreamSize, Number((drawFontSize * fitRatio).toFixed(4)));
             }
+            wrapped = [newText];
+          } else if (!isExplicitMultiLine && edit.userModifiedFontSize && isNarrowCellOrShort) {
+            // Respect explicit user font size on single-line edits without silently shrinking or stacking
             wrapped = [newText];
           } else {
             wrapped = wrapTextToWidth(newText, boxW, (s) => measureOrigWidth(s, effectiveFontSize));
@@ -1495,13 +1510,17 @@ export async function applyPdfTextAndOverlayEditsWithReport(
           };
           let fittedDrawFontSize = drawFontSize;
           let wrapped: string[];
-          if (!isExplicitMultiLine && isNarrowCellOrShort && boxW > 4) {
-            // Single-line cell: keep on 1 line and auto-fit font size instead of stacking into overlapping rows
+          if (!isExplicitMultiLine && isNarrowCellOrShort && !edit.userModifiedFontSize && boxW > 4) {
+            // Single-line cell (unmodified font size): keep on 1 line and auto-fit instead of stacking into overlapping rows
             const singleW = measureWidth(picked.text, effectiveFontSize);
             if (singleW > boxW * 1.02) {
               const fitRatio = Math.max(0.55, Math.min(1, boxW / Math.max(1, singleW)));
-              fittedDrawFontSize = Math.max(4, Number((drawFontSize * fitRatio).toFixed(3)));
+              const minStreamSize = 3 / actualPageScaleY;
+              fittedDrawFontSize = Math.max(minStreamSize, Number((drawFontSize * fitRatio).toFixed(4)));
             }
+            wrapped = [picked.text];
+          } else if (!isExplicitMultiLine && edit.userModifiedFontSize && isNarrowCellOrShort) {
+            // Respect explicit user font size on single-line edits without silently shrinking or stacking
             wrapped = [picked.text];
           } else {
             wrapped = wrapTextToWidth(picked.text, boxW, (s) => measureWidth(s, effectiveFontSize));
@@ -1593,6 +1612,12 @@ export async function applyPdfTextAndOverlayEditsWithReport(
           }
         }
 
+        // Isolate original stream graphics state (protects against unclosed top-level `cm` like 0.1x or Y-flip)
+        // so appended surgical blocks always execute under exact `anchorEntry.unit.ctm`.
+        if (!anchorEntry.wrappedForAppend) {
+          anchorEntry.content = `q\n${anchorEntry.content}\nQ\n`;
+          anchorEntry.wrappedForAppend = true;
+        }
         // P1.2: Append emitted surgical text block into anchor's OWN stream (page or Form XObject)
         anchorEntry.content += emittedBlock;
         anchorEntry.dirty = true;
@@ -1718,7 +1743,15 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     const pageIdx = edit.pageNumber - 1;
     if (pageIdx < 0 || pageIdx >= doc.getPageCount()) continue;
     if (surgicallyEditedIds.has(edit.id)) continue;
-    if (!edit.whiteoutOnly && !edit.isNewBox && (edit.newText || '').trim() === (edit.originalText || '').trim()) {
+    const hasExplicitStyleEdit = Boolean(
+      edit.userModifiedFontSize || edit.userModifiedColor || edit.userModifiedStyle
+    );
+    if (
+      !edit.whiteoutOnly &&
+      !edit.isNewBox &&
+      (edit.newText || '').trim() === (edit.originalText || '').trim() &&
+      !hasExplicitStyleEdit
+    ) {
       continue;
     }
 
@@ -1741,7 +1774,7 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     const boxH = Math.max(10, edit.rect.h * ph);
 
     const hasTextToDraw = !edit.whiteoutOnly && edit.newText.trim().length > 0;
-    const fontSize = Math.max(6, Math.min(96, edit.fontSize || 12));
+    const fontSize = Math.max(3, Math.min(200, edit.fontSize || 12));
     const lineStep = fontSize * 1.22;
 
     const picked = hasTextToDraw
