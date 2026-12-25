@@ -8,7 +8,7 @@ import {
   createId,
   mimeFromExt,
 } from '../data/models';
-import {createZipArchive, extractZipArchive} from './archiveOps';
+import {createZipArchive, extractZipArchive, sanitizeArchiveEntryPath} from './archiveOps';
 import {decryptMorphLockArchive, encryptFileToMorphLock} from './fileCrypto';
 import {runLocalFfmpegTool} from './ffmpegOps';
 import {BatchRenameRules, computeBatchRenamedNames, generateFileHashReportBlob} from './fileInspector';
@@ -777,7 +777,8 @@ export async function runLocalTool(
           throw new Error('No valid files found in archive.');
         }
         res.entries.forEach((entry, idx) => {
-          const cleanName = entry.path.split('/').filter(Boolean).join('_') || `file-${idx + 1}`;
+          const cleanName = sanitizeArchiveEntryPath(entry.path, `file-${idx + 1}`);
+          if (!cleanName) return;
           const ext = cleanName.includes('.') ? cleanName.split('.').pop() || '' : '';
           const buf = entry.bytes.buffer.slice(
             entry.bytes.byteOffset,
@@ -789,6 +790,9 @@ export async function runLocalTool(
           });
           onProgress(0.45 + ((idx + 1) / res.entries.length) * 0.5, cleanName);
         });
+        if (outputs.length === 0) {
+          throw new Error('No valid files found in archive.');
+        }
       } else {
         const extracted = await extractZipArchive(archiveFile, (r, step) => onProgress(r, step));
         outputs.push(...extracted);

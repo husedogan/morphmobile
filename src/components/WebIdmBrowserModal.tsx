@@ -517,6 +517,26 @@ export const WebIdmBrowserModal: React.FC<WebIdmBrowserModalProps> = ({
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
       if (ev.source === window) return;
+      const iframeWin = iframeRef.current?.contentWindow;
+      if (!iframeWin || !ev.source) return;
+      let fromOurIframe = ev.source === iframeWin;
+      if (!fromOurIframe) {
+        try {
+          let cursor = ev.source as Window | null;
+          for (let depth = 0; depth < 8 && cursor && cursor !== window; depth += 1) {
+            if (cursor === iframeWin) {
+              fromOurIframe = true;
+              break;
+            }
+            const parentWin = cursor.parent;
+            if (!parentWin || parentWin === cursor) break;
+            cursor = parentWin;
+          }
+        } catch {
+          fromOurIframe = false;
+        }
+      }
+      if (!fromOurIframe) return;
       const data = ev.data as Record<string, unknown> | null;
       if (!data || typeof data !== 'object' || data.__morphIdm !== 1) return;
 

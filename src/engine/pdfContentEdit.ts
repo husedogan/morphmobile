@@ -509,7 +509,7 @@ export interface ScanContentOptions {
   /** Optional set of fontKeys (e.g. `'/F1'`) known to be 2-byte Type0/CID fonts. */
   twoByteFonts?: Set<string>;
   /** Optional callback invoked for each `Do` operator encountered. */
-  onDo?: (xobjName: string, activeCtm: Matrix) => void;
+  onDo?: (xobjName: string, activeCtm: Matrix, nameStart: number, nameEnd: number) => void;
 }
 
 interface GraphicsTextState {
@@ -707,7 +707,8 @@ export function scanContentTextOps(
         break;
       case 'Do':
         if (options?.onDo && names.length >= 1) {
-          options.onDo(names[names.length - 1].raw, [...st.ctm] as Matrix);
+          const nameTok = names[names.length - 1];
+          options.onDo(nameTok.raw, [...st.ctm] as Matrix, nameTok.start, nameTok.end);
         }
         break;
       case 'Tj':
@@ -889,6 +890,14 @@ function unescapePdfLiteral(raw: string): string | null {
     const ch = raw[i];
     if (ch === '\\' && i + 1 < raw.length - 1) {
       const next = raw[++i];
+      // ISO 32000-1 §7.3.4.2: backslash followed by EOL (\r, \n, or \r\n) is a line continuation (ignored)
+      if (next === '\r') {
+        if (i + 1 < raw.length - 1 && raw[i + 1] === '\n') i++;
+        continue;
+      }
+      if (next === '\n') {
+        continue;
+      }
       if (next === 'n') out += '\n';
       else if (next === 'r') out += '\r';
       else if (next === 't') out += '\t';
@@ -914,15 +923,23 @@ function escapePdfLiteralText(text: string): string {
   let out = '';
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
+    const code = text.charCodeAt(i);
     if (ch === '\\' || ch === '(' || ch === ')') out += '\\' + ch;
+    else if (ch === '\n') out += '\\n';
+    else if (ch === '\r') out += '\\r';
+    else if (ch === '\t') out += '\\t';
+    else if (ch === '\b') out += '\\b';
+    else if (ch === '\f') out += '\\f';
+    else if (code < 0x20 || code === 0x7f) out += '\\' + (code & 0xff).toString(8).padStart(3, '0');
     else out += ch;
   }
   return `(${out})`;
 }
 
 /**
- * Splits a multi-word PDF literal string on word boundaries when `rect` only covers a subset of words.
- * Keeps untouched outer words in place and converts stripped words into precision kerning offsets.
+ * Splits a multi-word PDF literal string on ASCII space/tab word boundaries when `rect` only covers
+ * a subset of words. Preserves NBSP (`\u00A0`) and control bytes intact; keeps untouched outer words
+ * in place and converts stripped words into precision kerning offsets.
  */
 function splitLiteralByWords(
   rawLit: string,
@@ -938,8 +955,8 @@ function splitLiteralByWords(
   padX: number
 ): {parts: string[]; kept: number; stripped: number} | null {
   const decoded = unescapePdfLiteral(rawLit);
-  if (!decoded || decoded.length < 3 || !/\s/.test(decoded)) return null;
-  const segments = decoded.match(/\S+|\s+/g);
+  if (!decoded || decoded.length < 3 || !/[ \t]/.test(decoded)) return null;
+  const segments = decoded.match(/[^ \t]+|[ \t]+/g);
   if (!segments || segments.length < 3) return null;
 
   const totalChars = decoded.length || 1;
@@ -975,7 +992,7 @@ function splitLiteralByWords(
         if (kStr !== '0') parts.push(kStr);
       }
     } else {
-      if (seg.trim().length > 0) kept++;
+      if (/[^ \t]/.test(seg)) kept++;
       parts.push(escapePdfLiteralText(seg));
     }
     segOffset += segAdv;
@@ -1209,7 +1226,7 @@ export function latin1ToBytes(str: string): Uint8Array {
   return out;
 }
 
-function decodeAnyStream(stream: PDFStream): Uint8Array {
+export function decodeAnyStream(stream: PDFStream): Uint8Array {
   if (stream instanceof PDFRawStream) return decodePDFRawStream(stream).decode();
   const raw = {dict: stream.dict, contents: stream.getContents()} as PDFRawStream;
   return decodePDFRawStream(raw).decode();
@@ -1323,6 +1340,88 @@ export interface PageStreamUnit {
   twoByteFonts: Set<string>;
   isFormXObject: boolean;
   ops: ContentTextOp[];
+  /** Index of the parent stream unit in `scanned.streams` when this unit is a Form XObject invocation. */
+  parentUnitIdx?: number;
+  /** Parent's `/Resources` dict that owns the `/XObject` entry for this Form XObject invocation. */
+  parentResources?: PDFDict | null;
+  /** Raw PDF name token (e.g. `'/Fm1'`) used by the parent `Do` operator that invoked this Form XObject. */
+  doName?: string;
+  /** Character offset of `doName` start in the parent stream's initial content string. */
+  doNameStart?: number;
+  /** Character offset of `doName` end in the parent stream's initial content string. */
+  doNameEnd?: number;
+}
+
+/**
+ * Clones an existing Form XObject stream (`streamRef`) into a brand-new indirect object so editing
+ * one instance of a shared Form XObject never mutates other instances on the same or other pages (O-2).
+ */
+export function cloneFormXObjectStream(
+  doc: PDFDocument,
+  sourceRef: PDFRef,
+  newContent: string
+): PDFRef | null {
+  try {
+    const existing = doc.context.lookup(sourceRef);
+    if (!(existing instanceof PDFStream)) return null;
+    const newDict = existing.dict.clone(doc.context);
+    const origRes = existing.dict.lookupMaybe(PDFName.of('Resources'), PDFDict);
+    if (origRes) {
+      const clonedRes = origRes.clone(doc.context);
+      const origFonts = origRes.lookupMaybe(PDFName.of('Font'), PDFDict);
+      if (origFonts) {
+        clonedRes.set(PDFName.of('Font'), origFonts.clone(doc.context));
+      }
+      const origXObjs = origRes.lookupMaybe(PDFName.of('XObject'), PDFDict);
+      if (origXObjs) {
+        clonedRes.set(PDFName.of('XObject'), origXObjs.clone(doc.context));
+      }
+      newDict.set(PDFName.of('Resources'), clonedRes);
+    }
+    newDict.delete(PDFName.of('Filter'));
+    newDict.delete(PDFName.of('DecodeParms'));
+    newDict.delete(PDFName.of('Length'));
+    const compressed = doc.context.flateStream(latin1ToBytes(newContent));
+    const filterVal = compressed.dict.get(PDFName.of('Filter'));
+    const lengthVal = compressed.dict.get(PDFName.of('Length'));
+    if (filterVal) newDict.set(PDFName.of('Filter'), filterVal);
+    if (lengthVal) newDict.set(PDFName.of('Length'), lengthVal);
+    const clonedStream = PDFRawStream.of(newDict, compressed.contents);
+    return doc.context.register(clonedStream);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Counts how many XObject resource entries across all pages and Form XObjects in `doc` reference
+ * `targetRef`, so callers know whether mutating `targetRef` in-place would affect another page/owner.
+ */
+export function countXObjectRefUsagesInDoc(doc: PDFDocument, targetRef: PDFRef): number {
+  const targetKey = targetRef.toString();
+  let count = 0;
+  const visitedDicts = new Set<PDFDict>();
+  const walkResources = (res: PDFDict | null | undefined) => {
+    if (!res || visitedDicts.has(res)) return;
+    visitedDicts.add(res);
+    const xobj = res.lookupMaybe(PDFName.of('XObject'), PDFDict);
+    if (!xobj) return;
+    for (const [, rawVal] of xobj.entries()) {
+      if (rawVal instanceof PDFRef && rawVal.toString() === targetKey) {
+        count++;
+      }
+      const resolved = doc.context.lookup(rawVal);
+      if (resolved instanceof PDFStream && resolved.dict.lookup(PDFName.of('Subtype')) === PDFName.of('Form')) {
+        const subRes = resolved.dict.lookupMaybe(PDFName.of('Resources'), PDFDict);
+        if (subRes) walkResources(subRes);
+      }
+    }
+  };
+  for (let i = 0; i < doc.getPageCount(); i++) {
+    const page = doc.getPage(i);
+    walkResources(resolvePageResources(doc, page.node));
+  }
+  return count;
 }
 
 function readMatrixFromDict(doc: PDFDocument, dict: PDFDict): Matrix {
@@ -1368,17 +1467,24 @@ export function scanPageTextOpsRecursive(
     resources: PDFDict | null,
     isFormXObject: boolean,
     depth: number,
-    ancestors: Set<string>
+    ancestors: Set<string>,
+    invokeMeta?: {
+      parentUnitIdx: number;
+      parentResources: PDFDict | null;
+      doName: string;
+      doNameStart: number;
+      doNameEnd: number;
+    }
   ) => {
     const twoByteFonts = collectTwoByteFontKeys(doc, resources);
-    const pendingDos: Array<{name: string; activeCtm: Matrix}> = [];
+    const pendingDos: Array<{name: string; activeCtm: Matrix; nameStart: number; nameEnd: number}> = [];
     const ops = scanContentTextOps(content, {
       initialCtm: ctm,
       owner,
       streamRef: streamRef ?? undefined,
       twoByteFonts,
-      onDo: (name, activeCtm) => {
-        pendingDos.push({name, activeCtm});
+      onDo: (name, activeCtm, nameStart, nameEnd) => {
+        pendingDos.push({name, activeCtm, nameStart, nameEnd});
       },
     });
     if (ops === null) {
@@ -1386,6 +1492,7 @@ export function scanPageTextOpsRecursive(
       return;
     }
 
+    const myUnitIdx = streams.length;
     streams.push({
       owner,
       streamRef,
@@ -1395,6 +1502,11 @@ export function scanPageTextOpsRecursive(
       twoByteFonts,
       isFormXObject,
       ops,
+      parentUnitIdx: invokeMeta?.parentUnitIdx,
+      parentResources: invokeMeta?.parentResources,
+      doName: invokeMeta?.doName,
+      doNameStart: invokeMeta?.doNameStart,
+      doNameEnd: invokeMeta?.doNameEnd,
     });
     allOps.push(...ops);
 
@@ -1431,7 +1543,13 @@ export function scanPageTextOpsRecursive(
       const nextAncestors = new Set(ancestors);
       nextAncestors.add(refTag);
       const childOwner = owner === 'page' ? `xobj:${d.name}` : `${owner}>${d.name}`;
-      scanUnit(childOwner, ref, decodedForm, childCtm, childRes, true, depth + 1, nextAncestors);
+      scanUnit(childOwner, ref, decodedForm, childCtm, childRes, true, depth + 1, nextAncestors, {
+        parentUnitIdx: myUnitIdx,
+        parentResources: resources,
+        doName: d.name,
+        doNameStart: d.nameStart,
+        doNameEnd: d.nameEnd,
+      });
     }
   };
 
@@ -1568,6 +1686,67 @@ function buildDefaultWinAnsiCharToByte(): Map<string, number> {
   return map;
 }
 
+/** ISO 32000-1 Annex D.2 MacRomanEncoding (`0x80..0xFF` codepoints; `0x20..0x7E` match ASCII). */
+const MAC_ROMAN_HIGH_CHARS: readonly number[] = [
+  0x00c4, 0x00c5, 0x00c7, 0x00c9, 0x00d1, 0x00d6, 0x00dc, 0x00e1, // 0x80..0x87: Ä Å Ç É Ñ Ö Ü á
+  0x00e0, 0x00e2, 0x00e4, 0x00e3, 0x00e5, 0x00e7, 0x00e9, 0x00e8, // 0x88..0x8F: à â ä ã å ç é è
+  0x00ea, 0x00eb, 0x00ed, 0x00ec, 0x00ee, 0x00ef, 0x00f1, 0x00f3, // 0x90..0x97: ê ë í ì î ï ñ ó
+  0x00f2, 0x00f4, 0x00f6, 0x00f5, 0x00fa, 0x00f9, 0x00fb, 0x00fc, // 0x98..0x9F: ò ô ö õ ú ù û ü
+  0x2020, 0x00b0, 0x00a2, 0x00a3, 0x00a7, 0x2022, 0x00b6, 0x00df, // 0xA0..0xA7: † ° ¢ £ § • ¶ ß
+  0x00ae, 0x00a9, 0x2122, 0x00b4, 0x00a8, 0x2260, 0x00c6, 0x00d8, // 0xA8..0xAF: ® © ™ ´ ¨ ≠ Æ Ø
+  0x221e, 0x00b1, 0x2264, 0x2265, 0x00a5, 0x00b5, 0x2202, 0x2211, // 0xB0..0xB7: ∞ ± ≤ ≥ ¥ µ ∂ ∑
+  0x220f, 0x03c0, 0x222b, 0x00aa, 0x00ba, 0x03a9, 0x00e6, 0x00f8, // 0xB8..0xBF: ∏ π ∫ ª º Ω æ ø
+  0x00bf, 0x00a1, 0x00ac, 0x221a, 0x0192, 0x2248, 0x2206, 0x00ab, // 0xC0..0xC7: ¿ ¡ ¬ √ ƒ ≈ ∆ «
+  0x00bb, 0x2026, 0x00a0, 0x00c0, 0x00c3, 0x00d5, 0x0152, 0x0153, // 0xC8..0xCF: » … NBSP À Ã Õ Œ œ
+  0x2013, 0x2014, 0x201c, 0x201d, 0x2018, 0x2019, 0x00f7, 0x25ca, // 0xD0..0xD7: – — “ ” ‘ ’ ÷ ◊
+  0x00ff, 0x0178, 0x2044, 0x20ac, 0x2039, 0x203a, 0xfb01, 0xfb02, // 0xD8..0xDF: ÿ Ÿ ⁄ € ‹ › ﬁ ﬂ
+  0x2021, 0x00b7, 0x201a, 0x201e, 0x2030, 0x00c2, 0x00ca, 0x00c1, // 0xE0..0xE7: ‡ · ‚ „ ‰ Â Ê Á
+  0x00cb, 0x00c8, 0x00cd, 0x00ce, 0x00cf, 0x00cc, 0x00d3, 0x00d4, // 0xE8..0xEF: Ë È Í Î Ï Ì Ó Ô
+  0xf8ff, 0x00d2, 0x00da, 0x00db, 0x00d9, 0x0131, 0x02c6, 0x02dc, // 0xF0..0xF7:  Ò Ú Û Ù ı ˆ ˜
+  0x00af, 0x02d8, 0x02d9, 0x02da, 0x00b8, 0x02dd, 0x02db, 0x02c7, // 0xF8..0xFF: ¯ ˘ ˙ ˚ ¸ ˝ ˛ ˇ
+];
+
+function buildMacRomanCharToByte(): Map<string, number> {
+  const map = new Map<string, number>();
+  for (let b = 0x20; b <= 0x7e; b++) map.set(String.fromCharCode(b), b);
+  for (let i = 0; i < MAC_ROMAN_HIGH_CHARS.length; i++) {
+    map.set(String.fromCharCode(MAC_ROMAN_HIGH_CHARS[i]), 0x80 + i);
+  }
+  return map;
+}
+
+/** ISO 32000-1 Annex D.2 StandardEncoding high-byte table (`0xA1..0xFF`). */
+const STANDARD_ENCODING_HIGH_MAP: Record<number, number> = {
+  0x00a1: 0xa1, 0x00a2: 0xa2, 0x00a3: 0xa3, 0x2044: 0xa4, 0x00a5: 0xa5, 0x0192: 0xa6,
+  0x00a7: 0xa7, 0x00a4: 0xa8, 0x0027: 0xa9, 0x201c: 0xaa, 0x00ab: 0xab, 0x2039: 0xac,
+  0x203a: 0xad, 0xfb01: 0xae, 0xfb02: 0xaf, 0x2013: 0xb1, 0x2020: 0xb2, 0x2021: 0xb3,
+  0x00b7: 0xb4, 0x00b6: 0xb6, 0x2022: 0xb7, 0x201a: 0xb8, 0x201e: 0xb9, 0x201d: 0xba,
+  0x00bb: 0xbb, 0x2026: 0xbc, 0x2030: 0xbd, 0x00bf: 0xbf, 0x0060: 0xc1, 0x00b4: 0xc2,
+  0x02c6: 0xc3, 0x02dc: 0xc4, 0x00af: 0xc5, 0x02d8: 0xc6, 0x02d9: 0xc7, 0x00a8: 0xc8,
+  0x02da: 0xca, 0x00b8: 0xcb, 0x02dd: 0xcd, 0x02db: 0xce, 0x02c7: 0xcf, 0x2014: 0xd0,
+  0x00c6: 0xe1, 0x00aa: 0xe3, 0x0141: 0xe8, 0x00d8: 0xe9, 0x0152: 0xea, 0x00ba: 0xeb,
+  0x00e6: 0xf1, 0x0131: 0xf5, 0x0142: 0xf8, 0x00f8: 0xf9, 0x0153: 0xfa, 0x00df: 0xfb,
+};
+
+function buildStandardEncodingCharToByte(): Map<string, number> {
+  const map = new Map<string, number>();
+  for (let b = 0x20; b <= 0x7e; b++) map.set(String.fromCharCode(b), b);
+  // In StandardEncoding, 0x27 is quoteright (’) and 0x60 is quoteleft (‘); ASCII quotesingle is 0xA9, grave is 0xC1
+  map.set('\u2019', 0x27);
+  map.set('\u2018', 0x60);
+  for (const [cpStr, b] of Object.entries(STANDARD_ENCODING_HIGH_MAP)) {
+    map.set(String.fromCharCode(Number(cpStr)), b);
+  }
+  return map;
+}
+
+function buildBaseEncodingCharToByte(encName: string): Map<string, number> {
+  if (encName === 'WinAnsiEncoding') return buildDefaultWinAnsiCharToByte();
+  if (encName === 'MacRomanEncoding') return buildMacRomanCharToByte();
+  if (encName === 'StandardEncoding') return buildStandardEncodingCharToByte();
+  return new Map<string, number>();
+}
+
 /** Checks whether every character in `text` can be encoded in WinAnsi (CP1252). */
 export function isWinAnsiEncodable(text: string): boolean {
   for (const ch of Array.from(text)) {
@@ -1647,7 +1826,8 @@ export function parseToUnicodeReverseMap(cmapText: string): Map<string, string> 
   for (const blk of bfrangeBlocks) {
     const body = blk[1];
     // Array form: <start> <end> [<u1> <u2> ...]
-    const arrMatches = body.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*\[([\s\S]*?)\]/g);
+    const arrPattern = /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*\[([\s\S]*?)\]/g;
+    const arrMatches = body.matchAll(arrPattern);
     for (const m of arrMatches) {
       const startCode = parseInt(m[1], 16);
       const endCode = parseInt(m[2], 16);
@@ -1662,8 +1842,10 @@ export function parseToUnicodeReverseMap(cmapText: string): Map<string, string> 
         );
       }
     }
+    // K-1: Strip already-parsed array-form bfrange blocks so scalarMatches cannot re-parse hex triplets inside [...]
+    const bodyWithoutArrays = body.replace(arrPattern, ' ');
     // Scalar range form: <start> <end> <destStart>
-    const scalarMatches = body.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g);
+    const scalarMatches = bodyWithoutArrays.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g);
     for (const m of scalarMatches) {
       const startCode = parseInt(m[1], 16);
       const endCode = parseInt(m[2], 16);
@@ -1891,15 +2073,14 @@ export function inspectPdfFontResource(
         }
       } else if (subtype === 'Type1' || subtype === 'TrueType' || subtype === 'MMType1') {
         const encObj = fDict.lookup(PDFName.of('Encoding'));
-        const charToByte = buildDefaultWinAnsiCharToByte();
+        let charToByte = buildDefaultWinAnsiCharToByte();
         const byteToGlyphName = new Map<number, string>();
 
         if (encObj instanceof PDFDict) {
           const baseEnc = encObj.lookup(PDFName.of('BaseEncoding'));
           const baseEncName = baseEnc ? baseEnc.toString().replace(/^\//, '') : 'WinAnsiEncoding';
-          if (baseEncName !== 'WinAnsiEncoding' && baseEncName !== 'MacRomanEncoding' && baseEncName !== 'StandardEncoding') {
-            charToByte.clear();
-          }
+          // K-2: Load exact WinAnsi, MacRoman, or StandardEncoding base table
+          charToByte = buildBaseEncodingCharToByte(baseEncName);
           const diffs = encObj.lookupMaybe(PDFName.of('Differences'), PDFArray);
           if (diffs) {
             let code = 0;
@@ -1924,9 +2105,8 @@ export function inspectPdfFontResource(
           }
         } else if (encObj instanceof PDFName) {
           const encName = encObj.toString().replace(/^\//, '');
-          if (encName !== 'WinAnsiEncoding' && encName !== 'MacRomanEncoding' && encName !== 'StandardEncoding') {
-            charToByte.clear();
-          }
+          // K-2: Load exact WinAnsi, MacRoman, or StandardEncoding table
+          charToByte = buildBaseEncodingCharToByte(encName);
         }
 
         // Merge any explicit /ToUnicode single-byte mappings on top
@@ -2300,18 +2480,42 @@ export async function appendInvisibleTextLayer(
 
   for (const {pageNumber, words} of targetPages) {
     const page = doc.getPage(pageNumber - 1);
-    const {width: pw, height: ph} = page.getSize();
+    const rawSize = page.getSize();
+    const rawCb = page.getCropBox();
+    const cb = {
+      x: Number.isFinite(rawCb.x) ? rawCb.x : 0,
+      y: Number.isFinite(rawCb.y) ? rawCb.y : 0,
+      width: rawCb.width > 0 ? rawCb.width : rawSize.width,
+      height: rawCb.height > 0 ? rawCb.height : rawSize.height,
+    };
+    const rot = ((page.getRotation().angle % 360) + 360) % 360;
+    const isSwapped = rot === 90 || rot === 270;
+    const visW = isSwapped ? cb.height : cb.width;
+    const visH = isSwapped ? cb.width : cb.height;
+    const rad = (rot * Math.PI) / 180;
+    const cosR = Math.round(Math.cos(rad));
+    const sinR = Math.round(Math.sin(rad));
+
+    const mapVisualNormToPdf = (nx: number, ny: number): {x: number; y: number} => {
+      if (rot === 90) return {x: cb.x + ny * cb.width, y: cb.y + nx * cb.height};
+      if (rot === 180) return {x: cb.x + (1 - nx) * cb.width, y: cb.y + ny * cb.height};
+      if (rot === 270) return {x: cb.x + (1 - ny) * cb.width, y: cb.y + (1 - nx) * cb.height};
+      return {x: cb.x + nx * cb.width, y: cb.y + (1 - ny) * cb.height};
+    };
+
     const fontKey = page.node.newFontDictionary('MorphOCR', font.ref);
 
     const ops: string[] = ['q', 'BT', `/${fontKey} 1 Tf`, '3 Tr'];
     for (const w of words) {
       const safeStr = await encodeSafe(w.text);
       if (!safeStr) continue;
-      const boxW = Math.max(4, w.w * pw);
-      const boxH = Math.max(6, w.h * ph);
+      const boxW = Math.max(4, w.w * visW);
+      const boxH = Math.max(6, w.h * visH);
       const fontSize = Math.max(6, Math.min(72, w.fontSize || boxH * 0.85));
-      const pdfX = Math.max(0, w.x * pw);
-      const pdfY = Math.max(0, ph - (w.y + w.h) * ph + boxH * 0.18);
+      // Baseline-left in normalized top-left visual coords (accounting for CropBox + Rotate)
+      const baselineNormY = Math.max(0, Math.min(1, w.y + w.h - (boxH * 0.18) / Math.max(1, visH)));
+      const baselineNormX = Math.max(0, Math.min(1, w.x));
+      const {x: pdfX, y: pdfY} = mapVisualNormToPdf(baselineNormX, baselineNormY);
 
       let hScale = 100;
       try {
@@ -2327,7 +2531,7 @@ export async function appendInvisibleTextLayer(
       ops.push(
         `/${fontKey} ${fontSize.toFixed(2)} Tf`,
         `${hScale} Tz`,
-        `1 0 0 1 ${pdfX.toFixed(2)} ${pdfY.toFixed(2)} Tm`,
+        `${cosR} ${sinR} ${-sinR} ${cosR} ${pdfX.toFixed(2)} ${pdfY.toFixed(2)} Tm`,
         `${encodedHex} Tj`
       );
     }

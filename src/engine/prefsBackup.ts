@@ -10,6 +10,15 @@ import {
   clampVideoEditorSizing,
   normalizeWheelMenuStyle,
 } from '../data/models';
+import type {
+  AutoCategoryBucket,
+  DownloadAutoCategoryRule,
+  LibraryFolder,
+  MorphPipeline,
+  PipelineStep,
+  PipelineStepType,
+  QuickToolEntry,
+} from './workspaceProStore';
 
 export const BACKUP_SECRET_PREF_KEYS: ReadonlySet<string> = new Set([
   'serverToken',
@@ -57,6 +66,23 @@ export function exportSafePrefsForBackup(prefs: Prefs): Record<string, unknown> 
     safePrefs[k] = v;
   }
   return safePrefs;
+}
+
+/**
+ * K-4: Builds a masked AdminPanel JSON export covering ALL sensitive keys in BACKUP_SECRET_PREF_KEYS
+ * (`serverToken`, `cobaltApiKey`, `proDlDebridApiKey`, `dlSiteHeaders`, `dlProxyUrl`, `dlPoToken`).
+ */
+export function maskAdminPrefsForExport(prefs: Prefs): Record<string, unknown> {
+  const out: Record<string, unknown> = {...prefs};
+  for (const key of BACKUP_SECRET_PREF_KEYS) {
+    const raw = (prefs as unknown as Record<string, unknown>)[key];
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      out[key] = '***';
+    } else if (raw !== undefined) {
+      out[key] = '';
+    }
+  }
+  return out;
 }
 
 export interface ValidatePrefsOptions {
@@ -131,7 +157,12 @@ export function validateImportedPrefsPatch(
   const obj = raw as Record<string, unknown>;
   const patch: Partial<Prefs> = {};
   const setField = <K extends keyof Prefs>(key: K, val: Prefs[K]) => {
-    if (!includeAdminOnly && (String(key).startsWith('dev') || String(key).startsWith('exp') || BACKUP_SECRET_PREF_KEYS.has(String(key)))) {
+    const keyStr = String(key);
+    if (!includeAdminOnly && (keyStr.startsWith('dev') || keyStr.startsWith('exp') || BACKUP_SECRET_PREF_KEYS.has(keyStr))) {
+      return;
+    }
+    // K-4: Never overwrite real secret credentials with exported '***' mask placeholders
+    if (BACKUP_SECRET_PREF_KEYS.has(keyStr) && typeof val === 'string' && val.trim() === '***') {
       return;
     }
     (patch as Record<string, unknown>)[key] = val;
@@ -398,6 +429,9 @@ export function validateImportedPrefsPatch(
         | 'cobaltUrl'
         | 'cobaltApiKey'
         | 'proDlDebridApiKey'
+        | 'dlSiteHeaders'
+        | 'dlProxyUrl'
+        | 'dlPoToken'
         | 'proDlDefaultQuality'
         | 'proDlDefaultAudioQuality'
         | 'proAudioDefaultEq'
@@ -415,6 +449,9 @@ export function validateImportedPrefsPatch(
     ['cobaltUrl', 512],
     ['cobaltApiKey', 512],
     ['proDlDebridApiKey', 512],
+    ['dlSiteHeaders', 4096],
+    ['dlProxyUrl', 512],
+    ['dlPoToken', 1024],
     ['proDlDefaultQuality', 32],
     ['proDlDefaultAudioQuality', 32],
     ['proAudioDefaultEq', 64],
@@ -627,4 +664,156 @@ export function validateImportedPrefsPatch(
   }
 
   return Object.keys(patch).length > 0 ? patch : null;
+}
+
+// ============================================================================
+// O-10: Strict schema validators for non-prefs arrays in Settings backup JSON
+// ============================================================================
+
+const VALID_PIPELINE_STEP_TYPES: ReadonlySet<PipelineStepType> = new Set([
+  'resize',
+  'convert_webp',
+  'convert_jpeg',
+  'convert_png',
+  'compress_target_kb',
+  'watermark_text',
+  'remove_bg',
+  'grayscale',
+  'zip_bundle',
+]);
+
+const VALID_AUTO_CAT_BUCKETS: ReadonlySet<AutoCategoryBucket> = new Set([
+  'video',
+  'audio',
+  'image',
+  'archive',
+  'document',
+]);
+
+const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function validateImportedPipelines(raw: unknown): MorphPipeline[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: MorphPipeline[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= 50) break;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    const description = typeof obj.description === 'string' ? obj.description.trim().slice(0, 240) : '';
+    if (!id || id.length > 80 || seenIds.has(id) || !name || name.length > 100) continue;
+    if (!Array.isArray(obj.steps) || obj.steps.length === 0) continue;
+
+    const steps: PipelineStep[] = [];
+    for (const s of obj.steps) {
+      if (steps.length >= 20) break;
+      if (!s || typeof s !== 'object' || Array.isArray(s)) continue;
+      const so = s as Record<string, unknown>;
+      const stepId = typeof so.id === 'string' && so.id.trim().length > 0 ? so.id.trim().slice(0, 64) : `step_${steps.length + 1}`;
+      if (typeof so.type !== 'string' || !VALID_PIPELINE_STEP_TYPES.has(so.type as PipelineStepType)) {
+        continue;
+      }
+      const param =
+        typeof so.param === 'string' ? so.param.slice(0, 200) : undefined;
+      steps.push({
+        id: stepId,
+        type: so.type as PipelineStepType,
+        ...(param !== undefined ? {param} : {}),
+      });
+    }
+    if (steps.length === 0) continue;
+    seenIds.add(id);
+    const createdAt =
+      typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) && obj.createdAt >= 0
+        ? Math.floor(obj.createdAt)
+        : Date.now();
+    out.push({id, name, description, steps, createdAt});
+  }
+  return out.length > 0 ? out : null;
+}
+
+export function validateImportedLibraryFolders(raw: unknown): LibraryFolder[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: LibraryFolder[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= 60) break;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    const color = typeof obj.color === 'string' ? obj.color.trim() : '';
+    if (!id || id.length > 80 || seenIds.has(id) || !name || name.length > 80) continue;
+    if (!SAFE_HEX_COLOR_RE.test(color)) continue;
+    const icon = typeof obj.icon === 'string' && obj.icon.trim().length <= 40 ? obj.icon.trim() : undefined;
+    seenIds.add(id);
+    out.push({id, name, color: color.toUpperCase(), ...(icon ? {icon} : {})});
+  }
+  return out.length > 0 ? out : null;
+}
+
+export function validateImportedAutoCategoryRules(raw: unknown): DownloadAutoCategoryRule[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: DownloadAutoCategoryRule[] = [];
+  const seenBuckets = new Set<AutoCategoryBucket>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.bucket !== 'string' || !VALID_AUTO_CAT_BUCKETS.has(obj.bucket as AutoCategoryBucket)) {
+      continue;
+    }
+    const bucket = obj.bucket as AutoCategoryBucket;
+    if (seenBuckets.has(bucket)) continue;
+    if (typeof obj.enabled !== 'boolean') continue;
+    const labelTr = typeof obj.labelTr === 'string' ? obj.labelTr.trim().slice(0, 80) : '';
+    const labelEn = typeof obj.labelEn === 'string' ? obj.labelEn.trim().slice(0, 80) : '';
+    const folderId = typeof obj.folderId === 'string' ? obj.folderId.trim().slice(0, 80) : '';
+    const folderName = typeof obj.folderName === 'string' ? obj.folderName.trim().slice(0, 80) : '';
+    const folderColor = typeof obj.folderColor === 'string' ? obj.folderColor.trim() : '';
+    if (!labelTr || !labelEn || !folderId || !folderName || !SAFE_HEX_COLOR_RE.test(folderColor)) {
+      continue;
+    }
+    if (!Array.isArray(obj.extensions)) continue;
+    const extensions = obj.extensions
+      .filter((e): e is string => typeof e === 'string')
+      .map((e) => e.trim().toLowerCase().replace(/^\./, ''))
+      .filter((e) => /^[a-z0-9]{1,12}$/.test(e))
+      .slice(0, 40);
+    if (extensions.length === 0) continue;
+    seenBuckets.add(bucket);
+    out.push({
+      bucket,
+      enabled: obj.enabled,
+      labelTr,
+      labelEn,
+      extensions,
+      folderId,
+      folderName,
+      folderColor: folderColor.toUpperCase(),
+    });
+  }
+  return out.length > 0 ? out : null;
+}
+
+export function validateImportedPinnedTools(raw: unknown): QuickToolEntry[] | null {
+  if (!Array.isArray(raw)) return null;
+  if (raw.length === 0) return [];
+  const out: QuickToolEntry[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= 10) break;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const labelTr = typeof obj.labelTr === 'string' ? obj.labelTr.trim() : '';
+    const labelEn = typeof obj.labelEn === 'string' ? obj.labelEn.trim() : '';
+    if (!id || id.length > 80 || seenIds.has(id) || !labelTr || labelTr.length > 80 || !labelEn || labelEn.length > 80) {
+      continue;
+    }
+    seenIds.add(id);
+    out.push({id, labelTr, labelEn});
+  }
+  return out.length > 0 ? out : null;
 }

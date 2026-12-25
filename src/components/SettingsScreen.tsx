@@ -104,7 +104,14 @@ import {
   getWheelModeForKind,
 } from '../data/models';
 import {DEFAULT_PREFS} from '../engine/libraryDb';
-import {exportSafePrefsForBackup, summarizeImportedPrefsPatch} from '../engine/prefsBackup';
+import {
+  exportSafePrefsForBackup,
+  summarizeImportedPrefsPatch,
+  validateImportedAutoCategoryRules,
+  validateImportedLibraryFolders,
+  validateImportedPinnedTools,
+  validateImportedPipelines,
+} from '../engine/prefsBackup';
 import {previewUiTouchSound} from './ExperimentalFxLayer';
 import {MorphTabBar} from './MorphTabBar';
 import {
@@ -506,22 +513,54 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           onChangePrefs((prev) => ({...prev, ...summary.patch}));
         }
       }
-      if (Array.isArray(parsed.pipelines) && parsed.pipelines.length > 0) {
-        savePipelines(parsed.pipelines as ReturnType<typeof loadPipelines>);
-        restoredOther = true;
+      if (parsed.pipelines !== undefined) {
+        const validPipelines = validateImportedPipelines(parsed.pipelines);
+        if (validPipelines) {
+          savePipelines(validPipelines);
+          restoredOther = true;
+          if (Array.isArray(parsed.pipelines) && validPipelines.length < parsed.pipelines.length) {
+            skippedCount += parsed.pipelines.length - validPipelines.length;
+          }
+        } else if (!Array.isArray(parsed.pipelines) || parsed.pipelines.length > 0) {
+          skippedCount += 1;
+        }
       }
-      if (Array.isArray(parsed.libraryFolders) && parsed.libraryFolders.length > 0) {
-        saveLibraryFolders(parsed.libraryFolders as ReturnType<typeof loadLibraryFolders>);
-        restoredOther = true;
+      if (parsed.libraryFolders !== undefined) {
+        const validFolders = validateImportedLibraryFolders(parsed.libraryFolders);
+        if (validFolders) {
+          saveLibraryFolders(validFolders);
+          restoredOther = true;
+          if (Array.isArray(parsed.libraryFolders) && validFolders.length < parsed.libraryFolders.length) {
+            skippedCount += parsed.libraryFolders.length - validFolders.length;
+          }
+        } else if (!Array.isArray(parsed.libraryFolders) || parsed.libraryFolders.length > 0) {
+          skippedCount += 1;
+        }
       }
-      if (Array.isArray(parsed.autoCategoryRules) && parsed.autoCategoryRules.length > 0) {
-        saveAutoCategoryRules(parsed.autoCategoryRules as ReturnType<typeof loadAutoCategoryRules>);
-        restoredOther = true;
+      if (parsed.autoCategoryRules !== undefined) {
+        const validRules = validateImportedAutoCategoryRules(parsed.autoCategoryRules);
+        if (validRules) {
+          saveAutoCategoryRules(validRules);
+          restoredOther = true;
+          if (Array.isArray(parsed.autoCategoryRules) && validRules.length < parsed.autoCategoryRules.length) {
+            skippedCount += parsed.autoCategoryRules.length - validRules.length;
+          }
+        } else if (!Array.isArray(parsed.autoCategoryRules) || parsed.autoCategoryRules.length > 0) {
+          skippedCount += 1;
+        }
       }
-      if (Array.isArray(parsed.pinnedTools)) {
-        savePinnedTools(parsed.pinnedTools as ReturnType<typeof loadPinnedTools>);
-        onPinnedChanged?.();
-        restoredOther = true;
+      if (parsed.pinnedTools !== undefined) {
+        const validPinned = validateImportedPinnedTools(parsed.pinnedTools);
+        if (validPinned !== null) {
+          savePinnedTools(validPinned);
+          onPinnedChanged?.();
+          restoredOther = true;
+          if (Array.isArray(parsed.pinnedTools) && validPinned.length < parsed.pinnedTools.length) {
+            skippedCount += parsed.pinnedTools.length - validPinned.length;
+          }
+        } else {
+          skippedCount += 1;
+        }
       }
       if (appliedCount === 0 && !restoredOther) {
         onShowToast?.(

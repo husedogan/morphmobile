@@ -90,22 +90,41 @@ export function domainMatchesHost(cookieDomain: string, host: string, includeSub
   return false;
 }
 
+export function cookiePathMatches(cookiePath: string, requestPath: string): boolean {
+  const cPath = (cookiePath || '/').trim() || '/';
+  const rPath = requestPath || '/';
+  if (rPath === cPath) return true;
+  if (cPath.endsWith('/')) {
+    return rPath.startsWith(cPath);
+  }
+  return rPath.startsWith(`${cPath}/`);
+}
+
 export function cookiesForHost(
   records: CookieRecord[],
   hostOrUrl: string,
   nowSec = Math.floor(Date.now() / 1000)
 ): CookieRecord[] {
-  let host = hostOrUrl.trim().toLowerCase();
+  const raw = hostOrUrl.trim();
+  let host = raw.toLowerCase();
+  let isPlainHttp = false;
+  let requestPath: string | null = null;
   try {
-    if (/^https?:\/\//i.test(host)) {
-      host = new URL(host).hostname.toLowerCase();
+    if (/^https?:\/\//i.test(raw)) {
+      const parsed = new URL(raw);
+      host = parsed.hostname.toLowerCase();
+      isPlainHttp = parsed.protocol === 'http:';
+      requestPath = parsed.pathname || '/';
     }
   } catch {
     // treat as plain hostname
   }
   return records.filter((c) => {
     if (c.expires > 0 && c.expires < nowSec) return false;
-    return domainMatchesHost(c.domain, host, c.includeSubdomains);
+    if (!domainMatchesHost(c.domain, host, c.includeSubdomains)) return false;
+    if (isPlainHttp && c.secure) return false;
+    if (requestPath !== null && !cookiePathMatches(c.path, requestPath)) return false;
+    return true;
   });
 }
 

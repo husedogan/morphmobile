@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import {Lang} from '../data/i18n';
 import {ExportItem, formatBytes} from '../data/models';
-import {DuplicateGroup, DuplicateScanResult, findDuplicateFiles} from '../engine/duplicateFinder';
+import {DuplicateCandidateItem, DuplicateScanResult, findDuplicateFiles} from '../engine/duplicateFinder';
 import {
   DeepMetadataReport,
   ExifSummary,
@@ -37,6 +37,7 @@ import {
   restoreExportItem,
   saveSmartAlbum,
   setItemTags,
+  softDeleteExportItem,
   updateExportItemBlob,
 } from '../engine/libraryDb';
 import {isNativeApp, writeBlobToNativeChunked} from '../engine/nativeBridge';
@@ -205,58 +206,36 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
   const runDuplicateScan = async () => {
     setScanningDups(true);
     try {
-      const blobItems = items.filter((it) => it.blob && it.blob.size > 0 && it.size > 0);
-      const res = await findDuplicateFiles(
-        blobItems.map((it) => ({
-          id: it.id,
-          name: it.name,
-          size: it.size,
-          createdAt: it.createdAt,
-          readBytes: async () => new Uint8Array(await it.blob.arrayBuffer()),
-        }))
-      );
-
-      // S1-14: On Android, stream-hash disk-backed files (blob.size === 0) via native SHA-256 instead of hashing 0 bytes
-      const mergedGroups: DuplicateGroup[] = [...res.groups];
-      let totalDuplicateFiles = res.totalDuplicateFiles;
-      let totalReclaimableBytes = res.totalReclaimableBytes;
-
-      if (isNativeApp()) {
-        const diskItems = items.filter(
-          (it) => (!it.blob || it.blob.size === 0) && it.size > 0 && Boolean(it.nativeUri || it.nativePath)
-        );
-        const bySize = new Map<number, ExportItem[]>();
-        for (const it of diskItems) {
-          const bucket = bySize.get(it.size) ?? [];
-          bucket.push(it);
-          bySize.set(it.size, bucket);
+      // O-11: Scan IDB blobs and native disk-backed files in one unified pool so cross-storage
+      // duplicates with the same size + SHA-256 are grouped together.
+      const nativeMode = isNativeApp();
+      const candidates: DuplicateCandidateItem[] = [];
+      for (const it of items) {
+        if (it.blob && it.blob.size > 0 && it.size > 0) {
+          candidates.push({
+            id: it.id,
+            name: it.name,
+            size: it.size,
+            createdAt: it.createdAt,
+            readBytes: async () => new Uint8Array(await it.blob.arrayBuffer()),
+          });
+        } else if (nativeMode && it.size > 0 && (it.nativeUri || it.nativePath)) {
+          const targetPath = it.nativeUri || it.nativePath || '';
+          if (!targetPath) continue;
+          candidates.push({
+            id: it.id,
+            name: it.name,
+            size: it.size,
+            createdAt: it.createdAt,
+            computeHash: async () => {
+              const hashed = await hashNativeFileStreaming(targetPath, 'SHA-256');
+              return hashed?.hex ?? null;
+            },
+          });
         }
-        const byHash = new Map<string, {size: number; items: Array<{id: string; name: string; createdAt: number}>}>();
-        for (const [size, bucket] of bySize.entries()) {
-          if (bucket.length < 2) continue;
-          for (const it of bucket) {
-            const targetPath = it.nativeUri || it.nativePath || '';
-            if (!targetPath) continue;
-            const hashed = await hashNativeFileStreaming(targetPath, 'SHA-256');
-            if (!hashed?.hex) continue;
-            const entry = byHash.get(hashed.hex) ?? {size, items: []};
-            entry.items.push({id: it.id, name: it.name, createdAt: it.createdAt});
-            byHash.set(hashed.hex, entry);
-          }
-        }
-        for (const [sha256, entry] of byHash.entries()) {
-          if (entry.items.length < 2) continue;
-          const sorted = [...entry.items].sort((a, b) => a.createdAt - b.createdAt);
-          const dupCount = sorted.length - 1;
-          const reclaimableBytes = dupCount * entry.size;
-          totalDuplicateFiles += dupCount;
-          totalReclaimableBytes += reclaimableBytes;
-          mergedGroups.push({sha256, size: entry.size, items: sorted, reclaimableBytes});
-        }
-        mergedGroups.sort((a, b) => b.reclaimableBytes - a.reclaimableBytes);
       }
-
-      setDupResult({groups: mergedGroups, totalDuplicateFiles, totalReclaimableBytes});
+      const res = await findDuplicateFiles(candidates);
+      setDupResult(res);
     } finally {
       setScanningDups(false);
     }
@@ -264,21 +243,26 @@ export const LibrarySmartDrawer: React.FC<LibrarySmartDrawerProps> = ({
 
   const handleCleanDuplicates = async () => {
     if (!dupResult || dupResult.groups.length === 0) return;
-    let removed = 0;
+    let movedToTrash = 0;
+    const now = Date.now();
     for (const g of dupResult.groups) {
-      // Keep the newest copy (last item in sorted oldest-first list), remove older duplicates
+      // Keep the newest copy (last item in sorted oldest-first list), move older duplicates to Trash Bin
+      // so users can recover mistakes and permanent Trash purge cleanly removes native disk files too (O-11).
       const toRemove = g.items.slice(0, -1);
       for (const dup of toRemove) {
-        await deleteExportItem(dup.id);
-        removed += 1;
+        const trashedOk = await softDeleteExportItem(dup.id, now, {allowStarred: false});
+        if (trashedOk) {
+          movedToTrash += 1;
+        }
       }
     }
     setDupResult(null);
+    await reloadMeta();
     onChanged();
     onToast?.(
       isTr
-        ? `${removed} yinelenen dosya temizlendi.`
-        : `${removed} duplicate file(s) removed.`
+        ? `${movedToTrash} yinelenen dosya Çöp Kutusuna taşındı.`
+        : `${movedToTrash} duplicate file(s) moved to Trash.`
     );
   };
 

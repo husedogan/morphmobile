@@ -2748,9 +2748,11 @@ export function loadDownloadQueue(): DownloadQueueItem[] {
 }
 
 export function saveDownloadQueue(items: DownloadQueueItem[]): void {
+  // K-3: Never write session cookies into plaintext localStorage queue storage.
+  const sanitized = items.map(({cookie: _droppedCookie, ...rest}) => rest);
   for (const limit of [500, 300, 150, 100]) {
     try {
-      localStorage.setItem(DL_QUEUE_KEY, JSON.stringify(items.slice(-limit)));
+      localStorage.setItem(DL_QUEUE_KEY, JSON.stringify(sanitized.slice(-limit)));
       return;
     } catch {
       // Quota exceeded — retry with smaller tail slice

@@ -11,9 +11,11 @@
  * - Preserves shapes, stamps, blank pages, annotations, and form fields 100%.
  */
 
-import {PDFDict, PDFDocument, PDFFont, PDFName, PDFStream, StandardFonts, degrees, rgb} from 'pdf-lib';
+import {PDFDict, PDFDocument, PDFFont, PDFName, PDFRef, PDFStream, StandardFonts, degrees, rgb} from 'pdf-lib';
 import {
   IDENTITY_MATRIX,
+  cloneFormXObjectStream,
+  countXObjectRefUsagesInDoc,
   encodeTextWithPdfFont,
   groupCtsOps,
   inspectPdfFontResource,
@@ -888,6 +890,8 @@ function reflowDownstreamTextInStream(
   let pendingPosOpIdx = -1;
   let pendingPosOpKind: 'Tm' | 'Td' | 'TD' | 'T*' | null = null;
   let inBt = false;
+  // K-3: Track whether a text-showing op has already advanced horizontal X on the current line
+  let hasShownOnLine = false;
 
   for (let i = 0; i < ctsOps.length; i++) {
     const o = ctsOps[i];
@@ -896,6 +900,7 @@ function reflowDownstreamTextInStream(
       currentBtShift = 0;
       pendingPosOpIdx = -1;
       pendingPosOpKind = null;
+      hasShownOnLine = false;
       continue;
     }
     if (o.op === 'ET') {
@@ -903,6 +908,7 @@ function reflowDownstreamTextInStream(
       currentBtShift = 0;
       pendingPosOpIdx = -1;
       pendingPosOpKind = null;
+      hasShownOnLine = false;
       continue;
     }
     if (!inBt) continue;
@@ -910,6 +916,7 @@ function reflowDownstreamTextInStream(
     if (o.op === 'Tm' || o.op === 'Td' || o.op === 'TD' || o.op === 'T*') {
       pendingPosOpIdx = i;
       pendingPosOpKind = o.op;
+      hasShownOnLine = false;
       if (o.op === 'Tm') {
         // Absolute Tm resets any inherited shift from earlier lines in this BT
         currentBtShift = 0;
@@ -920,6 +927,9 @@ function reflowDownstreamTextInStream(
     if (o.op === 'Tj' || o.op === 'TJ' || o.op === "'" || o.op === '"') {
       const shouldShift = targetOpStarts.has(o.start);
       const isQuote = o.op === "'" || o.op === '"';
+      if (isQuote) {
+        hasShownOnLine = false;
+      }
 
       if (shouldShift && currentBtShift === 0) {
         if (isQuote) {
@@ -951,13 +961,21 @@ function reflowDownstreamTextInStream(
           const posOp = ctsOps[pendingPosOpIdx];
           patches.push({start: posOp.start, end: posOp.start, text: `0 ${fmtNum(-deltaYLocal)} Td\n`});
           currentBtShift = deltaYLocal;
-        } else {
+        } else if (!hasShownOnLine) {
+          // Safe: first text op in BT with current X still at Tlm (0)
           patches.push({start: o.start, end: o.start, text: `0 ${fmtNum(-deltaYLocal)} Td\n`});
           currentBtShift = deltaYLocal;
+        } else {
+          // K-3: Inline continuation run without positioning op — emitting Td here would reset X to Tlm and overlap text!
+          return {content, reflowedLines: 0, skippedComplex: true};
         }
       } else if (!shouldShift && currentBtShift !== 0) {
         // Compensate back up for non-target lines inside the same BT block that didn't reset via Tm
         const anchorIdx = isQuote ? -1 : pendingPosOpIdx;
+        if (!isQuote && anchorIdx < 0 && hasShownOnLine) {
+          // K-3: Inline continuation run on a shifted line — cannot reset via Td without clobbering X
+          return {content, reflowedLines: 0, skippedComplex: true};
+        }
         const insertAt = anchorIdx >= 0 ? ctsOps[anchorIdx].start : o.start;
         patches.push({start: insertAt, end: insertAt, text: `0 ${fmtNum(currentBtShift)} Td\n`});
         currentBtShift = 0;
@@ -965,6 +983,7 @@ function reflowDownstreamTextInStream(
 
       pendingPosOpIdx = -1;
       pendingPosOpKind = null;
+      hasShownOnLine = true;
     }
   }
 
@@ -1120,7 +1139,15 @@ export async function applyPdfTextAndOverlayEditsWithReport(
       surgicalByPage.set(edit.pageNumber, list);
     }
 
-    type StreamStateEntry = {unit: PageStreamUnit; content: string; dirty: boolean};
+    type StreamStateEntry = {
+      unitIdx: number;
+      unit: PageStreamUnit;
+      content: string;
+      dirty: boolean;
+      isShared: boolean;
+      clonedRef: PDFRef | null;
+      doOccurrenceIdx: number;
+    };
 
     for (const [pageNumber, pageEdits] of surgicalByPage) {
       const pageIdx = pageNumber - 1;
@@ -1134,14 +1161,61 @@ export async function applyPdfTextAndOverlayEditsWithReport(
         continue;
       }
 
-      // Track mutable stream contents keyed by stream identity
-      const streamStateMap = new Map<string, StreamStateEntry>();
+      // O-2: Count per-page invocations AND cross-page usages of every Form XObject streamRef
+      const refCountOnPage = new Map<string, number>();
       for (const unit of scanned.streams) {
-        const key = unit.isFormXObject && unit.streamRef ? unit.streamRef.toString() : 'page';
-        if (!streamStateMap.has(key)) {
-          streamStateMap.set(key, {unit, content: unit.content, dirty: false});
+        if (unit.isFormXObject && unit.streamRef) {
+          const rk = unit.streamRef.toString();
+          refCountOnPage.set(rk, (refCountOnPage.get(rk) ?? 0) + 1);
         }
       }
+      const docUsageCache = new Map<string, number>();
+      const doOccByParentAndName = new Map<string, number>();
+
+      // O-2: Track mutable stream contents per unique stream invocation (not collapsed by streamRef)
+      const streamStateMap = new Map<number, StreamStateEntry>();
+      for (let uIdx = 0; uIdx < scanned.streams.length; uIdx++) {
+        const unit = scanned.streams[uIdx];
+        let isShared = false;
+        let doOccurrenceIdx = 0;
+        if (unit.isFormXObject && unit.streamRef) {
+          const rk = unit.streamRef.toString();
+          let docUses = docUsageCache.get(rk);
+          if (docUses === undefined) {
+            docUses = countXObjectRefUsagesInDoc(doc, unit.streamRef);
+            docUsageCache.set(rk, docUses);
+          }
+          isShared = (refCountOnPage.get(rk) ?? 0) > 1 || docUses > 1;
+          const occKey = `${unit.parentUnitIdx ?? -1}:${unit.doName ?? ''}`;
+          doOccurrenceIdx = doOccByParentAndName.get(occKey) ?? 0;
+          doOccByParentAndName.set(occKey, doOccurrenceIdx + 1);
+        }
+        streamStateMap.set(uIdx, {
+          unitIdx: uIdx,
+          unit,
+          content: unit.content,
+          dirty: false,
+          isShared,
+          clonedRef: null,
+          doOccurrenceIdx,
+        });
+      }
+
+      const ensureClonedIfShared = (entry: StreamStateEntry) => {
+        if (!entry.unit.isFormXObject || !entry.unit.streamRef || !entry.isShared || entry.clonedRef) {
+          return;
+        }
+        const cloned = cloneFormXObjectStream(doc, entry.unit.streamRef, entry.content);
+        if (cloned) {
+          entry.clonedRef = cloned;
+          entry.unit.streamRef = cloned;
+          const clonedObj = doc.context.lookup(cloned);
+          if (clonedObj instanceof PDFStream) {
+            const clonedRes = clonedObj.dict.lookupMaybe(PDFName.of('Resources'), PDFDict);
+            if (clonedRes) entry.unit.resources = clonedRes;
+          }
+        }
+      };
 
       // Also store newly attached fonts for Form XObjects to apply after stream replacement
       const deferredFormFonts: Array<{unit: PageStreamUnit; fontRef: PDFFont['ref']; key: string}> = [];
@@ -1156,13 +1230,13 @@ export async function applyPdfTextAndOverlayEditsWithReport(
           y1: Math.max(a.y, b.y),
         };
 
-        // P1.2: Keep each removed op bound to its own originating stream entry (page or Form XObject)
+        // P1.2 + O-2: Keep each removed op bound to its own stream invocation entry
         const allRemovedWithStream: Array<{op: ContentTextOp; entry: StreamStateEntry}> = [];
         let hadPartialWarning = false;
 
-        for (const unit of scanned.streams) {
-          const key = unit.isFormXObject && unit.streamRef ? unit.streamRef.toString() : 'page';
-          const stateEntry = streamStateMap.get(key)!;
+        for (let uIdx = 0; uIdx < scanned.streams.length; uIdx++) {
+          const stateEntry = streamStateMap.get(uIdx)!;
+          const unit = stateEntry.unit;
           const res = removeTextOpsInRectDetailed(stateEntry.content, box, {
             initialCtm: unit.ctm,
             owner: unit.owner,
@@ -1171,6 +1245,8 @@ export async function applyPdfTextAndOverlayEditsWithReport(
           });
           if (res.partialWarnings.length > 0) hadPartialWarning = true;
           if (res.removed.length > 0) {
+            // O-2: Copy-on-write clone before mutating a shared Form XObject instance
+            ensureClonedIfShared(stateEntry);
             stateEntry.content = res.content;
             stateEntry.dirty = true;
             for (const op of res.removed) {
@@ -1438,11 +1514,70 @@ export async function applyPdfTextAndOverlayEditsWithReport(
         anchorEntry.dirty = true;
       }
 
-      // Write back modified streams (Form XObjects & page /Contents)
-      for (const entry of streamStateMap.values()) {
+      // O-2 + Write back modified streams deepest-first so cloned Form XObjects rebind parent `Do` cleanly
+      const entriesDeepestFirst = Array.from(streamStateMap.values()).sort((a, b) => b.unitIdx - a.unitIdx);
+      for (const entry of entriesDeepestFirst) {
         if (!entry.dirty) continue;
         if (entry.unit.isFormXObject && entry.unit.streamRef) {
           replaceStreamContent(doc, entry.unit.streamRef, entry.content);
+
+          // O-2: If this shared Form XObject was cloned, register a unique XObject key in parent Resources
+          // and rewrite ONLY the matching Do invocation in the parent stream.
+          if (entry.clonedRef && entry.unit.parentUnitIdx !== undefined && entry.unit.doName) {
+            const parentEntry = streamStateMap.get(entry.unit.parentUnitIdx);
+            if (parentEntry) {
+              ensureClonedIfShared(parentEntry);
+              let parentRes: PDFDict | null = null;
+              if (parentEntry.unit.isFormXObject && parentEntry.unit.streamRef) {
+                const pObj = doc.context.lookup(parentEntry.unit.streamRef);
+                if (pObj instanceof PDFStream) {
+                  parentRes = pObj.dict.lookupMaybe(PDFName.of('Resources'), PDFDict) ?? null;
+                  if (!parentRes) {
+                    parentRes = doc.context.obj({});
+                    pObj.dict.set(PDFName.of('Resources'), parentRes);
+                  }
+                }
+              } else {
+                parentRes = page.node.Resources() ?? null;
+                if (!parentRes) {
+                  parentRes = doc.context.obj({});
+                  page.node.set(PDFName.of('Resources'), parentRes);
+                }
+              }
+
+              if (parentRes) {
+                let xobjDict = parentRes.lookupMaybe(PDFName.of('XObject'), PDFDict);
+                if (!xobjDict) {
+                  xobjDict = doc.context.obj({});
+                  parentRes.set(PDFName.of('XObject'), xobjDict);
+                }
+                let cloneIdx = 1;
+                while (xobjDict.has(PDFName.of(`MorphFm${cloneIdx}`))) cloneIdx++;
+                const newKey = `MorphFm${cloneIdx}`;
+                xobjDict.set(PDFName.of(newKey), entry.clonedRef);
+
+                // Replace the N-th occurrence of `doName Do` in parentEntry.content
+                const pOps = groupCtsOps(scanCtsTokens(parentEntry.content));
+                let seen = 0;
+                for (const po of pOps) {
+                  if (po.op !== 'Do') continue;
+                  const names = po.operands.filter((t) => t.kind === 'name');
+                  const lastName = names[names.length - 1];
+                  if (lastName && lastName.raw === entry.unit.doName) {
+                    if (seen === entry.doOccurrenceIdx) {
+                      parentEntry.content =
+                        parentEntry.content.slice(0, lastName.start) +
+                        `/${newKey}` +
+                        parentEntry.content.slice(lastName.end);
+                      parentEntry.dirty = true;
+                      break;
+                    }
+                    seen++;
+                  }
+                }
+              }
+            }
+          }
         } else {
           replacePageContent(doc, pageIdx, entry.content);
         }
@@ -1793,14 +1928,32 @@ export async function applyPdfTextAndOverlayEdits(
 }
 
 /**
+ * Pure predicate deciding whether an active in-place PDF text edit carries a meaningful
+ * user change worth committing/saving (empty new boxes and untouched existing lines return false).
+ */
+export function shouldKeepPdfTextEdit(ed: PdfTextEditItem): boolean {
+  if (ed.isNewBox) {
+    return ed.newText.trim().length > 0;
+  }
+  return !(
+    ed.newText === ed.originalText &&
+    !ed.userModifiedFontSize &&
+    !ed.userModifiedColor &&
+    !ed.userModifiedStyle
+  );
+}
+
+/**
  * P1.1 + P2.4: Probes true PDF font style (`family`, `bold`, `italic`) and stream ink color (`textColor`)
  * for a single clicked block on `pageNumber` directly from the PDF content stream + FontDescriptor,
  * so the in-place preview and surgical export share the exact same source of truth.
+ * Accepts an optional preloaded `PDFDocument` to avoid re-parsing the PDF on every click.
  */
 export async function probePdfBlockTrueStyle(
   pdfBytes: Uint8Array | ArrayBuffer,
   pageNumber: number,
-  rect: NormRect
+  rect: NormRect,
+  preloadedDoc?: PDFDocument
 ): Promise<{
   fontFamily: 'sans' | 'serif' | 'mono';
   bold: boolean;
@@ -1809,7 +1962,7 @@ export async function probePdfBlockTrueStyle(
   fontSize: number;
 } | null> {
   try {
-    const doc = await PDFDocument.load(pdfBytes, {ignoreEncryption: true});
+    const doc = preloadedDoc ?? (await PDFDocument.load(pdfBytes, {ignoreEncryption: true}));
     if (doc.isEncrypted) return null;
     const pageIdx = pageNumber - 1;
     if (pageIdx < 0 || pageIdx >= doc.getPageCount()) return null;

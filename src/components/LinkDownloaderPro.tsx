@@ -623,7 +623,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
   useEffect(() => {
     let alive = true;
     void loadCookieVaultRaw().then((val) => {
-      if (alive && val) setCookieText(val);
+      if (alive) setCookieText(val);
     });
     return () => {
       alive = false;
@@ -1422,7 +1422,7 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
         quality: q,
         thumbnailUrl: meta?.thumbnailUrl,
       });
-      if (cookieText.trim()) void saveCookieVaultRaw(cookieText);
+      void saveCookieVaultRaw(cookieText);
       const opts = buildDownloadOptions(fmt, q, overrideEngine, committedStart, committedEnd);
       const metaTitleClean = meta?.title ? cleanMediaPageTitle(meta.title) : '';
       if (metaTitleClean && !isGenericMediaLabel(metaTitleClean)) {
@@ -4144,7 +4144,16 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                   <textarea
                                     rows={2}
                                     value={cookieText}
-                                    onChange={(e) => setCookieText(e.target.value)}
+                                    onChange={(e) => {
+                                      const nextVal = e.target.value;
+                                      setCookieText(nextVal);
+                                      if (!nextVal.trim()) {
+                                        void saveCookieVaultRaw('');
+                                      }
+                                    }}
+                                    onBlur={() => {
+                                      void saveCookieVaultRaw(cookieText);
+                                    }}
                                     placeholder="sessionid=...; csrftoken=..."
                                     className="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
                                   />

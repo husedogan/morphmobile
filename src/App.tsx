@@ -593,14 +593,20 @@ export default function App() {
   useEffect(() => {
     if (!isNativeApp()) return;
     let rafId: number | null = null;
+    let nestedRafId: number | null = null;
     const refreshCompositorSurface = () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (nestedRafId !== null) {
+        window.cancelAnimationFrame(nestedRafId);
+        nestedRafId = null;
+      }
       rafId = window.requestAnimationFrame(() => {
         rafId = null;
         setIsDark(applyThemeTokens(prefs.theme, prefs.preset, prefs));
         const root = document.documentElement;
         root.style.opacity = '0.999';
-        window.requestAnimationFrame(() => {
+        nestedRafId = window.requestAnimationFrame(() => {
+          nestedRafId = null;
           root.style.opacity = '';
         });
       });
@@ -614,6 +620,8 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (nestedRafId !== null) window.cancelAnimationFrame(nestedRafId);
+      document.documentElement.style.opacity = '';
       window.removeEventListener('morphNativeResume', refreshCompositorSurface);
       document.removeEventListener('visibilitychange', onVisibility);
     };

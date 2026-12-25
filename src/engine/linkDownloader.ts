@@ -1158,7 +1158,7 @@ export async function convertNativeExportItemToAudioIfNeeded(
   onProgress: LinkProgressCallback,
   signal: AbortSignal | undefined,
   lang: 'tr' | 'en',
-  strictOnFailure = false,
+  strictOnFailure = true,
   extractFn: typeof extractAudioFromNativeDiskFile = extractAudioFromNativeDiskFile
 ): Promise<ExportItem> {
   if (mode !== 'audio') return item;
@@ -3099,6 +3099,14 @@ async function runSingleEngineAttempt(
 
   // Built-in Web mode fallback via Express /api/download-link (handles HTML social/cloud extraction, Debrid, HLS/split muxing & protected headers)
   const effectiveAudioUrl = extraOptions?.audioUrl?.trim() || extraOptions?.pairedAudioUrl?.trim() || undefined;
+  const pickRuleHeader = (targetLower: string): string | undefined => {
+    for (const [k, v] of Object.entries(webSiteRuleHeaders)) {
+      if (k.toLowerCase() === targetLower && typeof v === 'string' && v.trim()) {
+        return v.trim();
+      }
+    }
+    return undefined;
+  };
   const res = await fetch('/api/download-link', {
     method: 'POST',
     headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
@@ -3106,10 +3114,10 @@ async function runSingleEngineAttempt(
       url: normalized,
       format: mode,
       quality: effectiveQuality,
-      referer: extraOptions?.referer?.trim() || webSiteRuleHeaders.Referer || undefined,
-      origin: extraOptions?.origin?.trim() || undefined,
-      cookie: extraOptions?.cookie?.trim() || undefined,
-      userAgent: extraOptions?.userAgent?.trim() || webSiteRuleHeaders['User-Agent'] || undefined,
+      referer: extraOptions?.referer?.trim() || pickRuleHeader('referer') || undefined,
+      origin: extraOptions?.origin?.trim() || pickRuleHeader('origin') || undefined,
+      cookie: extraOptions?.cookie?.trim() || pickRuleHeader('cookie') || undefined,
+      userAgent: extraOptions?.userAgent?.trim() || pickRuleHeader('user-agent') || undefined,
       audioUrl: effectiveAudioUrl,
       forceHls: extraOptions?.forceHls === true ? true : undefined,
       trimStart: extraOptions?.trimStart?.trim() || undefined,
@@ -4480,6 +4488,14 @@ export async function downloadBuiltInLink(
         return hlsItem;
       } catch (hlsErr) {
         const msg = hlsErr instanceof Error ? hlsErr.message : String(hlsErr);
+        if (
+          signal?.aborted ||
+          msg === 'Cancelled' ||
+          (hlsErr instanceof Error && hlsErr.name === 'AbortError')
+        ) {
+          diag.finish('failed', {error: 'Cancelled'});
+          throw new Error('Cancelled');
+        }
         diag.step('builtin', `HLS muxer uyarısı: ${msg}`);
         if (/DRM|şifreli|150 MB/i.test(msg)) {
           diag.finish('failed', {error: msg});

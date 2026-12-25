@@ -7,7 +7,8 @@ export interface DuplicateCandidateItem {
   name: string;
   size: number;
   createdAt: number;
-  readBytes: () => Promise<Uint8Array>;
+  readBytes?: () => Promise<Uint8Array>;
+  computeHash?: () => Promise<string | null>;
 }
 
 export interface DuplicateGroup {
@@ -35,17 +36,24 @@ export async function findDuplicateFiles(
     bySize.set(item.size, bucket);
   }
 
-  // Phase 2: Hash only size-colliding buckets with SHA-256
+  // Phase 2: Hash only size-colliding buckets with SHA-256 (unified across IDB blobs & native disk files)
   const byHash = new Map<string, {size: number; items: Array<{id: string; name: string; createdAt: number}>}>();
   for (const [size, bucket] of bySize.entries()) {
     if (bucket.length < 2) continue;
     for (const item of bucket) {
       try {
-        const bytes = await item.readBytes();
-        const sha = await computeBytesHash(bytes, 'SHA-256');
-        const existing = byHash.get(sha) ?? {size, items: []};
+        let sha: string | null = null;
+        if (item.computeHash) {
+          sha = await item.computeHash();
+        } else if (item.readBytes) {
+          const bytes = await item.readBytes();
+          sha = await computeBytesHash(bytes, 'SHA-256');
+        }
+        if (!sha) continue;
+        const normalizedSha = sha.trim().toLowerCase();
+        const existing = byHash.get(normalizedSha) ?? {size, items: []};
         existing.items.push({id: item.id, name: item.name, createdAt: item.createdAt});
-        byHash.set(sha, existing);
+        byHash.set(normalizedSha, existing);
       } catch {
         // Skip unreadable item without crashing the whole scan
       }

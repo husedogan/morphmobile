@@ -5,8 +5,27 @@
  * and A4 saddle-stitch booklet imposition). Zero new npm packages.
  */
 
-import {PDFArray, PDFDocument, PDFName, PDFDict, PDFStream, PDFRawStream, PDFNumber, PDFString, PDFHexString, StandardFonts, degrees, rgb} from 'pdf-lib';
+import {PDFArray, PDFDocument, PDFName, PDFDict, PDFStream, PDFRawStream, PDFNumber, PDFString, PDFHexString, StandardFonts, decodePDFRawStream, degrees, rgb} from 'pdf-lib';
 import type {PdfRectBox} from './pdfContentEdit';
+
+function decodeAnyStream(stream: PDFStream): Uint8Array {
+  if (stream instanceof PDFRawStream) return decodePDFRawStream(stream).decode();
+  const raw = {dict: stream.dict, contents: stream.getContents()} as PDFRawStream;
+  return decodePDFRawStream(raw).decode();
+}
+
+/** O-16: Strips Info dictionary & catalog XMP /Metadata in-place while preserving /Outlines, /AcroForm, and /EmbeddedFiles. */
+export async function stripPdfMetadataBytes(pdfBytes: Uint8Array | ArrayBuffer): Promise<Uint8Array> {
+  const src = await PDFDocument.load(pdfBytes, {ignoreEncryption: true});
+  src.setTitle('');
+  src.setAuthor('');
+  src.setSubject('');
+  src.setKeywords([]);
+  src.setCreator('');
+  src.setProducer('');
+  src.catalog.delete(PDFName.of('Metadata'));
+  return new Uint8Array(await src.save({useObjectStreams: true}));
+}
 
 /* ---------------- PDF-02 + P2: Safe Vector-First Text-Stripping Redaction ---------------- */
 
@@ -102,9 +121,15 @@ export async function burnRedactionsSafely(
       });
 
       const res = redactTextInRects(srcDoc, p - 1, pdfRects);
-      if (!res.supported && options?.renderPageToPng) {
-        pagesNeedingRaster.add(p);
-        continue;
+      if (!res.supported) {
+        if (options?.renderPageToPng) {
+          pagesNeedingRaster.add(p);
+          continue;
+        }
+        // K-9: Fail closed — never silently draw an opaque box over intact selectable text!
+        throw new Error(
+          `Safe redaction aborted on page ${p}: content stream cannot be stripped cleanly in vector mode and no raster fallback (renderPageToPng) was provided.`
+        );
       }
 
       for (const box of boxes) {
@@ -218,6 +243,22 @@ function transliterateForWinAnsi(text: string): string {
   return text.replace(/[^\x20-\x7E]/g, (ch) => map[ch] ?? '');
 }
 
+function getPageVisualBox(page: ReturnType<PDFDocument['getPage']>) {
+  const rawSize = page.getSize();
+  const rawCb = page.getCropBox();
+  const cb = {
+    x: Number.isFinite(rawCb.x) ? rawCb.x : 0,
+    y: Number.isFinite(rawCb.y) ? rawCb.y : 0,
+    width: rawCb.width > 0 ? rawCb.width : rawSize.width,
+    height: rawCb.height > 0 ? rawCb.height : rawSize.height,
+  };
+  const rot = ((page.getRotation().angle % 360) + 360) % 360;
+  const isSwapped = rot === 90 || rot === 270;
+  const visW = isSwapped ? cb.height : cb.width;
+  const visH = isSwapped ? cb.width : cb.height;
+  return {cb, rot, visW, visH};
+}
+
 export async function addBatesNumbers(
   pdfBytes: Uint8Array | ArrayBuffer,
   opts: BatesOptions
@@ -235,12 +276,21 @@ export async function addBatesNumbers(
   const pages = doc.getPages();
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];
-    const {width, height} = page.getSize();
+    // O-13: Respect CropBox origin & page rotation
+    const {cb, rot, visW, visH} = getPageVisualBox(page);
     const label = `${prefix}${String(start + i).padStart(digits, '0')}`;
     const tw = font.widthOfTextAtSize(label, fontSize);
-    const x = pos.endsWith('right') ? Math.max(18, width - tw - 24) : 24;
-    const y = pos.startsWith('top') ? Math.max(20, height - 24) : 18;
-    page.drawText(label, {x, y, size: fontSize, font, color: rgb(0.15, 0.18, 0.24)});
+    const vx = pos.endsWith('right') ? Math.max(18, visW - tw - 24) : 24;
+    const vyTop = pos.startsWith('top') ? Math.min(visH - 18, 24) : Math.max(18, visH - 18);
+    const pt = visualToPdfPointForRedact(vx / Math.max(1, visW), vyTop / Math.max(1, visH), cb, rot);
+    page.drawText(label, {
+      x: pt.x,
+      y: pt.y,
+      size: fontSize,
+      font,
+      rotate: degrees(rot),
+      color: rgb(0.15, 0.18, 0.24),
+    });
   }
   return doc.save({useObjectStreams: true});
 }
@@ -273,27 +323,36 @@ export async function addPdfHeaderFooter(
 
   for (let i = 0; i < total; i++) {
     const page = pages[i];
-    const {width, height} = page.getSize();
+    // O-13: Respect CropBox origin & page rotation
+    const {cb, rot, visW, visH} = getPageVisualBox(page);
     const pageNum = start + i;
     if (opts.header?.trim()) {
       const txt = format(opts.header.trim(), pageNum);
       const tw = font.widthOfTextAtSize(txt, fontSize);
+      const vx = Math.max(20, (visW - tw) / 2);
+      const vyTop = Math.min(visH - 16, 22);
+      const pt = visualToPdfPointForRedact(vx / Math.max(1, visW), vyTop / Math.max(1, visH), cb, rot);
       page.drawText(txt, {
-        x: Math.max(20, (width - tw) / 2),
-        y: Math.max(20, height - 22),
+        x: pt.x,
+        y: pt.y,
         size: fontSize,
         font,
+        rotate: degrees(rot),
         color: rgb(0.32, 0.36, 0.42),
       });
     }
     if (opts.footer?.trim()) {
       const txt = format(opts.footer.trim(), pageNum);
       const tw = font.widthOfTextAtSize(txt, fontSize);
+      const vx = Math.max(20, (visW - tw) / 2);
+      const vyTop = Math.max(16, visH - 16);
+      const pt = visualToPdfPointForRedact(vx / Math.max(1, visW), vyTop / Math.max(1, visH), cb, rot);
       page.drawText(txt, {
-        x: Math.max(20, (width - tw) / 2),
-        y: 16,
+        x: pt.x,
+        y: pt.y,
         size: fontSize,
         font,
+        rotate: degrees(rot),
         color: rgb(0.32, 0.36, 0.42),
       });
     }
@@ -395,12 +454,19 @@ export async function listPdfAttachments(
       for (let i = 0; i + 1 < namesArr.size(); i += 2) {
         const rawKey = doc.context.lookup(namesArr.get(i));
         const fileSpec = doc.context.lookupMaybe(namesArr.get(i + 1), PDFDict);
-        const name =
+        let name =
           rawKey instanceof PDFHexString || rawKey instanceof PDFString
-            ? rawKey.decodeText()
+            ? rawKey.decodeText().trim()
             : rawKey
-              ? String(rawKey).replace(/^\(|\)$/g, '')
-              : `attachment-${out.length + 1}`;
+              ? String(rawKey).replace(/^\(|\)$/g, '').trim()
+              : '';
+        if (!name && fileSpec) {
+          const uf = fileSpec.lookup(PDFName.of('UF')) ?? fileSpec.lookup(PDFName.of('F'));
+          if (uf instanceof PDFHexString || uf instanceof PDFString) {
+            name = uf.decodeText().trim();
+          }
+        }
+        if (!name) name = `attachment-${out.length + 1}`;
         let size = 0;
         if (fileSpec) {
           const ef = fileSpec.lookupMaybe(PDFName.of('EF'), PDFDict);
@@ -437,6 +503,76 @@ export interface PdfPageDiffSummary {
   removedLines: string[];
 }
 
+function computeLineSequenceDiff(
+  linesA: string[],
+  linesB: string[]
+): {equal: boolean; addedLines: string[]; removedLines: string[]} {
+  // O-12: Exact order- and multiplicity-sensitive equality check
+  const equal =
+    linesA.length === linesB.length && linesA.every((line, idx) => line === linesB[idx]);
+  if (equal) {
+    return {equal: true, addedLines: [], removedLines: []};
+  }
+
+  const m = linesA.length;
+  const n = linesB.length;
+  // Exact LCS diff for normal pages (handles reordering + duplicate line counts cleanly)
+  if (m * n <= 250_000) {
+    const dp = new Uint32Array((m + 1) * (n + 1));
+    const stride = n + 1;
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        if (linesA[i] === linesB[j]) {
+          dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
+        } else {
+          const down = dp[(i + 1) * stride + j];
+          const right = dp[i * stride + (j + 1)];
+          dp[i * stride + j] = down >= right ? down : right;
+        }
+      }
+    }
+    const addedLines: string[] = [];
+    const removedLines: string[] = [];
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (linesA[i] === linesB[j]) {
+        i++;
+        j++;
+      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
+        removedLines.push(linesA[i++]);
+      } else {
+        addedLines.push(linesB[j++]);
+      }
+    }
+    while (i < m) removedLines.push(linesA[i++]);
+    while (j < n) addedLines.push(linesB[j++]);
+    return {equal: false, addedLines, removedLines};
+  }
+
+  // Multiset fallback for extraordinarily large pages (>500x500 lines)
+  const countA = new Map<string, number>();
+  for (const l of linesA) countA.set(l, (countA.get(l) ?? 0) + 1);
+  const countB = new Map<string, number>();
+  for (const l of linesB) countB.set(l, (countB.get(l) ?? 0) + 1);
+
+  const removedLines: string[] = [];
+  const remB = new Map(countB);
+  for (const l of linesA) {
+    const c = remB.get(l) ?? 0;
+    if (c > 0) remB.set(l, c - 1);
+    else removedLines.push(l);
+  }
+  const addedLines: string[] = [];
+  const remA = new Map(countA);
+  for (const l of linesB) {
+    const c = remA.get(l) ?? 0;
+    if (c > 0) remA.set(l, c - 1);
+    else addedLines.push(l);
+  }
+  return {equal: false, addedLines, removedLines};
+}
+
 export function comparePdfTextPages(pagesA: string[], pagesB: string[]): {
   samePageCount: boolean;
   pagesACount: number;
@@ -451,11 +587,7 @@ export function comparePdfTextPages(pagesA: string[], pagesB: string[]): {
   for (let i = 0; i < maxPages; i++) {
     const linesA = (pagesA[i] || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const linesB = (pagesB[i] || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const setA = new Set(linesA);
-    const setB = new Set(linesB);
-    const addedLines = linesB.filter((l) => !setA.has(l));
-    const removedLines = linesA.filter((l) => !setB.has(l));
-    const equal = addedLines.length === 0 && removedLines.length === 0 && linesA.length === linesB.length;
+    const {equal, addedLines, removedLines} = computeLineSequenceDiff(linesA, linesB);
     if (!equal) changedPages.push(i + 1);
     diffs.push({page: i + 1, equal, addedLines, removedLines});
   }
@@ -671,34 +803,60 @@ function readPdfPageContentText(doc: PDFDocument, pageNode: PDFDict): {
   let combined = '';
   for (const st of streams) {
     try {
-      const raw = st.getContents();
-      if (raw && raw.length > 0) {
-        combined += '\n' + decoder.decode(raw);
+      // K-10: Decompress FlateDecode / ASCII85 / ASCIIHex streams before scanning content operators
+      const decodedBytes = decodeAnyStream(st);
+      if (decodedBytes && decodedBytes.length > 0) {
+        combined += '\n' + decoder.decode(decodedBytes);
       }
     } catch {
-      // Ignore unreadable streams
+      try {
+        const raw = st.getContents();
+        if (raw && raw.length > 0) {
+          combined += '\n' + decoder.decode(raw);
+        }
+      } catch {
+        // Ignore unreadable streams
+      }
     }
   }
 
   const hasDoOp = /\bDo\b/.test(combined);
   const hasInlineImage = /\bBI\b[\s\S]*?\bID\b/.test(combined);
 
-  // Estimate literal text chars inside (...) Tj / TJ operators as Node-safe fallback
+  // Estimate literal & hex text chars inside (...) / <...> Tj / TJ operators as Node-safe fallback
   let estimatedTextChars = 0;
-  const tjMatches = combined.match(/\(([^()]*)\)\s*(?:Tj|'|")/g);
+  const tjMatches = combined.match(/\((?:\\.|[^()\\])*\)\s*(?:Tj|'|")/g);
   if (tjMatches) {
     for (const m of tjMatches) {
       const inner = m.slice(1, m.lastIndexOf(')')).replace(/\s+/g, '');
       estimatedTextChars += inner.length;
     }
   }
+  const hexTjMatches = combined.match(/<([0-9A-Fa-f\s]+)>\s*(?:Tj|'|")/g);
+  if (hexTjMatches) {
+    for (const m of hexTjMatches) {
+      const hexOnly = m.slice(1, m.lastIndexOf('>')).replace(/\s+/g, '');
+      if (hexOnly.length >= 2) {
+        estimatedTextChars += Math.max(1, Math.floor(hexOnly.length / 4));
+      }
+    }
+  }
   const tjArrMatches = combined.match(/\[([\s\S]*?)\]\s*TJ/g);
   if (tjArrMatches) {
     for (const m of tjArrMatches) {
-      const strParts = m.match(/\(([^()]*)\)/g);
+      const strParts = m.match(/\((?:\\.|[^()\\])*\)/g);
       if (strParts) {
         for (const sp of strParts) {
           estimatedTextChars += sp.slice(1, -1).replace(/\s+/g, '').length;
+        }
+      }
+      const hexParts = m.match(/<([0-9A-Fa-f\s]+)>/g);
+      if (hexParts) {
+        for (const hp of hexParts) {
+          const hexOnly = hp.slice(1, -1).replace(/\s+/g, '');
+          if (hexOnly.length >= 2) {
+            estimatedTextChars += Math.max(1, Math.floor(hexOnly.length / 4));
+          }
         }
       }
     }

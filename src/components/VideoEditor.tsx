@@ -4897,12 +4897,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
           if (AudioCtx) {
             const ctx = new AudioCtx();
-            const arr = await blob.arrayBuffer();
-            const decoded = await ctx.decodeAudioData(arr.slice(0));
-            if (Number.isFinite(decoded.duration) && decoded.duration > 0.15) {
-              recDur = Number(decoded.duration.toFixed(2));
+            try {
+              const arr = await blob.arrayBuffer();
+              const decoded = await ctx.decodeAudioData(arr.slice(0));
+              if (Number.isFinite(decoded.duration) && decoded.duration > 0.15) {
+                recDur = Number(decoded.duration.toFixed(2));
+              }
+            } finally {
+              void ctx.close().catch(() => {});
             }
-            void ctx.close().catch(() => {});
           }
         } catch {
           // Fallback to wall-clock duration

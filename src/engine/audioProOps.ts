@@ -1,13 +1,9 @@
-import {FFmpeg} from '@ffmpeg/ffmpeg';
 import {fetchFile} from '@ffmpeg/util';
 import type {AudioEffectModelId} from '../data/models';
 import {
-  acquireCoreUrls,
-  ffmpegCanUseMt,
-  loadInto,
-  revokeCoreUrls,
+  execFfmpegWithWatchdog,
+  runQueuedWasmFfmpeg,
   transcodeAudioBlob,
-  type CoreUrls,
 } from './ffmpegOps';
 import {hasNativeFfmpeg, runNativeFfmpeg} from './nativeBridge';
 
@@ -1342,48 +1338,30 @@ async function runAudioFfmpegWasmWithArgs(
   outName: string,
   args: string[],
   outMime: string,
-  onStatus?: (msg: string) => void
+  onStatus?: (msg: string) => void,
+  signal?: AbortSignal
 ): Promise<Blob> {
-  let ffmpeg = new FFmpeg();
-  let coreUrls: CoreUrls | null = null;
-  try {
-    onStatus?.('FFmpeg...');
-    if (ffmpegCanUseMt()) {
-      try {
-        coreUrls = await acquireCoreUrls(true);
-        await loadInto(ffmpeg, coreUrls);
-      } catch {
-        revokeCoreUrls(coreUrls ?? {});
-        coreUrls = null;
-        try {
-          ffmpeg.terminate();
-        } catch {
-          /* ignore */
-        }
-        ffmpeg = new FFmpeg();
-      }
-    }
-    if (!coreUrls) {
-      coreUrls = await acquireCoreUrls(false);
-      await loadInto(ffmpeg, coreUrls);
-    }
-    await ffmpeg.writeFile(inName, await fetchFile(wavBlob));
-    const rc = await ffmpeg.exec(args);
-    if (rc !== 0) throw new Error(`FFmpeg rc=${rc}`);
-    const data = await ffmpeg.readFile(outName);
-    const bytes = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
-    if (bytes.byteLength === 0) throw new Error('Empty encoded output');
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    return new Blob([copy], {type: outMime});
-  } finally {
+  return await runQueuedWasmFfmpeg(async (ffmpeg) => {
     try {
-      ffmpeg.terminate();
-    } catch {
-      // ignore
+      onStatus?.('FFmpeg...');
+      await ffmpeg.writeFile(inName, await fetchFile(wavBlob));
+      const rc = await execFfmpegWithWatchdog(ffmpeg, args, {
+        stallTimeoutMs: 120_000,
+        signal,
+        stage: 'audio_pro_export',
+      });
+      if (rc !== 0) throw new Error(`FFmpeg rc=${rc}`);
+      const data = await ffmpeg.readFile(outName);
+      const bytes = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
+      if (bytes.byteLength === 0) throw new Error('Empty encoded output');
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      return new Blob([copy], {type: outMime});
+    } finally {
+      await ffmpeg.deleteFile(inName).catch(() => {});
+      await ffmpeg.deleteFile(outName).catch(() => {});
     }
-    if (coreUrls) revokeCoreUrls(coreUrls);
-  }
+  }, onStatus);
 }
 
 export async function exportAudioProBlob(
@@ -1453,7 +1431,7 @@ export async function exportAudioProBlob(
 
   if (!encodedBlob) {
     try {
-      encodedBlob = await runAudioFfmpegWasmWithArgs(wavBlob, inName, outName, args, outMime, onStatus);
+      encodedBlob = await runAudioFfmpegWasmWithArgs(wavBlob, inName, outName, args, outMime, onStatus, signal);
     } catch (err) {
       if (signal?.aborted || (err instanceof Error && err.message === 'Cancelled')) throw err;
       // Final safety fallback to shared transcodeAudioBlob

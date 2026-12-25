@@ -40,15 +40,79 @@ function decodeTitle(obj: unknown): string {
   return String(obj);
 }
 
+/** O-11: Builds a lookup map of named destinations from both catalog `/Dests` dict and `/Names /Dests` name tree. */
+function buildNamedDestsMap(doc: PDFDocument): Map<string, unknown> {
+  const map = new Map<string, unknown>();
+
+  // 1. PDF 1.1 catalog `/Dests` dictionary
+  const directDests = doc.catalog.lookupMaybe(PDFName.of('Dests'), PDFDict);
+  if (directDests) {
+    for (const [k, v] of directDests.entries()) {
+      const name = k.decodeText();
+      map.set(name, v);
+    }
+  }
+
+  // 2. PDF 1.2+ catalog `/Names /Dests` name tree
+  const namesDict = doc.catalog.lookupMaybe(PDFName.of('Names'), PDFDict);
+  const destsTree = namesDict?.lookupMaybe(PDFName.of('Dests'), PDFDict);
+  if (destsTree) {
+    const visited = new Set<PDFDict>();
+    const walkTree = (node: PDFDict, depth = 0) => {
+      if (depth > 32 || visited.has(node)) return;
+      visited.add(node);
+      const namesArr = node.lookupMaybe(PDFName.of('Names'), PDFArray);
+      if (namesArr) {
+        for (let i = 0; i + 1 < namesArr.size(); i += 2) {
+          const rawKey = doc.context.lookup(namesArr.get(i));
+          const keyStr =
+            rawKey instanceof PDFName
+              ? rawKey.decodeText()
+              : decodeTitle(rawKey);
+          if (keyStr) {
+            map.set(keyStr, namesArr.get(i + 1));
+          }
+        }
+      }
+      const kidsArr = node.lookupMaybe(PDFName.of('Kids'), PDFArray);
+      if (kidsArr) {
+        for (let i = 0; i < kidsArr.size(); i++) {
+          const child = doc.context.lookupMaybe(kidsArr.get(i), PDFDict);
+          if (child) walkTree(child, depth + 1);
+        }
+      }
+    };
+    walkTree(destsTree);
+  }
+
+  return map;
+}
+
 function resolveDestPageNumber(
   doc: PDFDocument,
   destObj: unknown,
-  pageRefMap: Map<string, number>
+  pageRefMap: Map<string, number>,
+  namedDests: Map<string, unknown>
 ): number {
   let dest = destObj;
   if (dest instanceof PDFRef) {
     dest = doc.context.lookup(dest);
   }
+  // O-11: Resolve named destinations (`PDFName`, `PDFString`, `PDFHexString`)
+  if (dest instanceof PDFName || dest instanceof PDFString || dest instanceof PDFHexString) {
+    const destName = dest instanceof PDFName ? dest.decodeText() : decodeTitle(dest);
+    let resolved = namedDests.get(destName);
+    if (resolved instanceof PDFRef) {
+      resolved = doc.context.lookup(resolved);
+    }
+    if (resolved instanceof PDFDict) {
+      resolved = resolved.lookup(PDFName.of('D'));
+    }
+    dest = resolved;
+  } else if (dest instanceof PDFDict) {
+    dest = dest.lookup(PDFName.of('D'));
+  }
+
   if (dest instanceof PDFArray && dest.size() > 0) {
     const first = dest.get(0);
     if (first instanceof PDFRef) {
@@ -76,6 +140,7 @@ export async function readPdfOutlines(
   for (let i = 0; i < pages.length; i++) {
     pageRefMap.set(pages[i].ref.toString(), i + 1);
   }
+  const namedDests = buildNamedDestsMap(doc);
 
   let seq = 0;
   const visited = new Set<string>();
@@ -98,14 +163,14 @@ export async function readPdfOutlines(
       let pageNum = 1;
       const directDest = item.get(PDFName.of('Dest'));
       if (directDest) {
-        pageNum = resolveDestPageNumber(doc, directDest, pageRefMap);
+        pageNum = resolveDestPageNumber(doc, directDest, pageRefMap, namedDests);
       } else {
         const action = item.lookupMaybe(PDFName.of('A'), PDFDict);
         if (action) {
           const s = action.lookup(PDFName.of('S'));
           if (s === PDFName.of('GoTo')) {
             const d = action.get(PDFName.of('D'));
-            if (d) pageNum = resolveDestPageNumber(doc, d, pageRefMap);
+            if (d) pageNum = resolveDestPageNumber(doc, d, pageRefMap, namedDests);
           }
         }
       }
@@ -144,6 +209,10 @@ export async function writePdfOutlines(
 
   if (!tree || tree.length === 0 || pageCount === 0) {
     doc.catalog.delete(PDFName.of('Outlines'));
+    // D-1: Also clear /PageMode /UseOutlines when outlines are removed
+    if (doc.catalog.lookup(PDFName.of('PageMode')) === PDFName.of('UseOutlines')) {
+      doc.catalog.delete(PDFName.of('PageMode'));
+    }
     return new Uint8Array(await doc.save({useObjectStreams: true}));
   }
 
@@ -166,15 +235,11 @@ export async function writePdfOutlines(
       const targetPageIdx = Math.max(0, Math.min(pageCount - 1, Math.round(node.page || 1) - 1));
       const targetPage = pages[targetPageIdx];
       const destArray = ctx.obj([targetPage.ref, PDFName.of('XYZ'), PDFNull, PDFNull, PDFNull]);
-      const actionDict = ctx.obj({
-        S: PDFName.of('GoTo'),
-        D: destArray,
-      });
+      // O-10: ISO 32000-1 Table 153 prohibits both /Dest and /A on the same outline item — write /Dest only
       const itemDict = ctx.obj({
         Title: PDFHexString.fromText(node.title.trim()),
         Parent: parentRef,
         Dest: destArray,
-        A: actionDict,
       });
       const itemRef = ctx.register(itemDict);
       refs.push(itemRef);

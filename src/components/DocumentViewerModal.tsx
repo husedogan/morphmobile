@@ -401,9 +401,13 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           }
           return;
         }
-        const fullText = await file.text();
-        const truncated = fullText.length > 200000;
-        const text = truncated ? fullText.slice(0, 200000) : fullText;
+        // O-13: Bound text preview read to first 200 KB before decoding so huge log/binary files never OOM WebView.
+        const MAX_TEXT_PREVIEW_BYTES = 200_000;
+        const exceedsBytes = file.size > MAX_TEXT_PREVIEW_BYTES;
+        const previewChunk = exceedsBytes ? file.slice(0, MAX_TEXT_PREVIEW_BYTES) : file;
+        const rawChunkText = await previewChunk.text();
+        const truncated = exceedsBytes || rawChunkText.length > MAX_TEXT_PREVIEW_BYTES;
+        const text = rawChunkText.length > MAX_TEXT_PREVIEW_BYTES ? rawChunkText.slice(0, MAX_TEXT_PREVIEW_BYTES) : rawChunkText;
         if (!cancelled) {
           setIsTruncated(truncated);
           setRawText(text);

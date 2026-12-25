@@ -252,7 +252,8 @@ export function computeUpscaledDimensions(
   width: number,
   height: number,
   scale = 2,
-  maxEdge = 4096
+  maxEdge = 4096,
+  maxPixels = 16_777_216
 ): {width: number; height: number; clamped: boolean} {
   const s = Math.max(1, Math.min(4, scale));
   let nextW = Math.max(1, Math.round(width * s));
@@ -264,48 +265,159 @@ export function computeUpscaledDimensions(
     nextH = Math.max(1, Math.round(nextH * ratio));
     clamped = true;
   }
+  if (maxPixels > 0 && nextW * nextH > maxPixels) {
+    const ratio = Math.sqrt(maxPixels / (nextW * nextH));
+    nextW = Math.max(1, Math.floor(nextW * ratio));
+    nextH = Math.max(1, Math.floor(nextH * ratio));
+    clamped = true;
+  }
   return {width: nextW, height: nextH, clamped};
+}
+
+function resampleBilinearRow(
+  input: ImageBufferRGBA,
+  scaled: Uint8ClampedArray,
+  y: number,
+  dstW: number,
+  xRatio: number,
+  yRatio: number
+): void {
+  const sy = Math.min(input.height - 1, y * yRatio);
+  const y0 = Math.floor(sy);
+  const y1 = Math.min(input.height - 1, y0 + 1);
+  const fy = sy - y0;
+  const oneMinusFy = 1 - fy;
+  const rowDst = y * dstW * 4;
+  const srcRow0 = y0 * input.width * 4;
+  const srcRow1 = y1 * input.width * 4;
+  const srcData = input.data;
+
+  for (let x = 0; x < dstW; x++) {
+    const sx = Math.min(input.width - 1, x * xRatio);
+    const x0 = Math.floor(sx);
+    const x1 = Math.min(input.width - 1, x0 + 1);
+    const fx = sx - x0;
+    const oneMinusFx = 1 - fx;
+
+    const i00 = srcRow0 + x0 * 4;
+    const i10 = srcRow0 + x1 * 4;
+    const i01 = srcRow1 + x0 * 4;
+    const i11 = srcRow1 + x1 * 4;
+    const dstIdx = rowDst + x * 4;
+
+    for (let c = 0; c < 4; c++) {
+      const top = srcData[i00 + c] * oneMinusFx + srcData[i10 + c] * fx;
+      const bot = srcData[i01 + c] * oneMinusFx + srcData[i11 + c] * fx;
+      scaled[dstIdx + c] = clampByte(top * oneMinusFy + bot * fy);
+    }
+  }
+}
+
+/**
+ * O-3: Applies 3x3 unsharp mask IN-PLACE using a 3-row sliding buffer (~48 KB at 4096px)
+ * instead of cloning the full 67 MB frame buffer.
+ */
+function sharpenRowInPlace(
+  scaled: Uint8ClampedArray,
+  prevRow: Uint8ClampedArray,
+  currRow: Uint8ClampedArray,
+  nextRow: Uint8ClampedArray,
+  y: number,
+  dstW: number,
+  amount: number
+): void {
+  const rowOffset = y * dstW * 4;
+  for (let x = 1; x < dstW - 1; x++) {
+    const col = x * 4;
+    const dstIdx = rowOffset + col;
+    for (let c = 0; c < 3; c++) {
+      const blur =
+        (prevRow[col - 4 + c] +
+          prevRow[col + c] * 2 +
+          prevRow[col + 4 + c] +
+          currRow[col - 4 + c] * 2 +
+          currRow[col + c] * 4 +
+          currRow[col + 4 + c] * 2 +
+          nextRow[col - 4 + c] +
+          nextRow[col + c] * 2 +
+          nextRow[col + 4 + c]) /
+        16;
+      const orig = currRow[col + c];
+      scaled[dstIdx + c] = clampByte(orig + (orig - blur) * amount);
+    }
+  }
 }
 
 export function upscaleAndSharpenBuffer(
   input: ImageBufferRGBA,
-  options?: {scale?: number; sharpenAmount?: number; maxEdge?: number}
+  options?: {scale?: number; sharpenAmount?: number; maxEdge?: number; maxPixels?: number}
 ): {buffer: ImageBufferRGBA; clamped: boolean} {
   const {width: dstW, height: dstH, clamped} = computeUpscaledDimensions(
     input.width,
     input.height,
     options?.scale ?? 2,
-    options?.maxEdge ?? 4096
+    options?.maxEdge ?? 4096,
+    options?.maxPixels ?? 16_777_216
   );
   const amount = Math.max(0, Math.min(1.5, options?.sharpenAmount ?? 0.55));
   const scaled = new Uint8ClampedArray(dstW * dstH * 4);
-
   const xRatio = input.width / dstW;
   const yRatio = input.height / dstH;
 
-  // Bilinear resample
   for (let y = 0; y < dstH; y++) {
-    const sy = Math.min(input.height - 1, y * yRatio);
-    const y0 = Math.floor(sy);
-    const y1 = Math.min(input.height - 1, y0 + 1);
-    const fy = sy - y0;
-    for (let x = 0; x < dstW; x++) {
-      const sx = Math.min(input.width - 1, x * xRatio);
-      const x0 = Math.floor(sx);
-      const x1 = Math.min(input.width - 1, x0 + 1);
-      const fx = sx - x0;
+    resampleBilinearRow(input, scaled, y, dstW, xRatio, yRatio);
+  }
 
-      const i00 = (y0 * input.width + x0) * 4;
-      const i10 = (y0 * input.width + x1) * 4;
-      const i01 = (y1 * input.width + x0) * 4;
-      const i11 = (y1 * input.width + x1) * 4;
-      const dstIdx = (y * dstW + x) * 4;
+  if (amount <= 0 || dstW < 3 || dstH < 3) {
+    return {buffer: {width: dstW, height: dstH, data: scaled}, clamped};
+  }
 
-      for (let c = 0; c < 4; c++) {
-        const top = input.data[i00 + c] * (1 - fx) + input.data[i10 + c] * fx;
-        const bot = input.data[i01 + c] * (1 - fx) + input.data[i11 + c] * fx;
-        scaled[dstIdx + c] = clampByte(top * (1 - fy) + bot * fy);
-      }
+  const rowBytes = dstW * 4;
+  let prevRow = new Uint8ClampedArray(rowBytes);
+  let currRow = new Uint8ClampedArray(rowBytes);
+  let nextRow = new Uint8ClampedArray(rowBytes);
+  prevRow.set(scaled.subarray(0, rowBytes));
+  currRow.set(scaled.subarray(rowBytes, rowBytes * 2));
+
+  for (let y = 1; y < dstH - 1; y++) {
+    nextRow.set(scaled.subarray((y + 1) * rowBytes, (y + 2) * rowBytes));
+    sharpenRowInPlace(scaled, prevRow, currRow, nextRow, y, dstW, amount);
+    const rotated = prevRow;
+    prevRow = currRow;
+    currRow = nextRow;
+    nextRow = rotated;
+  }
+
+  return {buffer: {width: dstW, height: dstH, data: scaled}, clamped};
+}
+
+/**
+ * O-3: Chunked non-blocking async variant of upscaleAndSharpenBuffer that yields periodically
+ * so low-RAM mobile WebViews remain responsive without main-thread freezes or memory spikes.
+ */
+export async function upscaleAndSharpenBufferAsync(
+  input: ImageBufferRGBA,
+  options?: {scale?: number; sharpenAmount?: number; maxEdge?: number; maxPixels?: number; yieldEveryRows?: number}
+): Promise<{buffer: ImageBufferRGBA; clamped: boolean}> {
+  const {width: dstW, height: dstH, clamped} = computeUpscaledDimensions(
+    input.width,
+    input.height,
+    options?.scale ?? 2,
+    options?.maxEdge ?? 4096,
+    options?.maxPixels ?? 16_777_216
+  );
+  const amount = Math.max(0, Math.min(1.5, options?.sharpenAmount ?? 0.55));
+  const yieldStep = Math.max(16, Math.round(options?.yieldEveryRows ?? 96));
+  const scaled = new Uint8ClampedArray(dstW * dstH * 4);
+  const xRatio = input.width / dstW;
+  const yRatio = input.height / dstH;
+
+  const yieldTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  for (let y = 0; y < dstH; y++) {
+    resampleBilinearRow(input, scaled, y, dstW, xRatio, yRatio);
+    if (y > 0 && y % yieldStep === 0) {
+      await yieldTick();
     }
   }
 
@@ -313,27 +425,24 @@ export function upscaleAndSharpenBuffer(
     return {buffer: {width: dstW, height: dstH, data: scaled}, clamped};
   }
 
-  // 3x3 Unsharp Mask pass
-  const sharp = new Uint8ClampedArray(scaled);
+  const rowBytes = dstW * 4;
+  let prevRow = new Uint8ClampedArray(rowBytes);
+  let currRow = new Uint8ClampedArray(rowBytes);
+  let nextRow = new Uint8ClampedArray(rowBytes);
+  prevRow.set(scaled.subarray(0, rowBytes));
+  currRow.set(scaled.subarray(rowBytes, rowBytes * 2));
+
   for (let y = 1; y < dstH - 1; y++) {
-    for (let x = 1; x < dstW - 1; x++) {
-      const idx = (y * dstW + x) * 4;
-      for (let c = 0; c < 3; c++) {
-        const blur =
-          (scaled[idx - dstW * 4 - 4 + c] +
-            scaled[idx - dstW * 4 + c] * 2 +
-            scaled[idx - dstW * 4 + 4 + c] +
-            scaled[idx - 4 + c] * 2 +
-            scaled[idx + c] * 4 +
-            scaled[idx + 4 + c] * 2 +
-            scaled[idx + dstW * 4 - 4 + c] +
-            scaled[idx + dstW * 4 + c] * 2 +
-            scaled[idx + dstW * 4 + 4 + c]) /
-          16;
-        sharp[idx + c] = clampByte(scaled[idx + c] + (scaled[idx + c] - blur) * amount);
-      }
+    nextRow.set(scaled.subarray((y + 1) * rowBytes, (y + 2) * rowBytes));
+    sharpenRowInPlace(scaled, prevRow, currRow, nextRow, y, dstW, amount);
+    const rotated = prevRow;
+    prevRow = currRow;
+    currRow = nextRow;
+    nextRow = rotated;
+    if (y % yieldStep === 0) {
+      await yieldTick();
     }
   }
 
-  return {buffer: {width: dstW, height: dstH, data: sharp}, clamped};
+  return {buffer: {width: dstW, height: dstH, data: scaled}, clamped};
 }

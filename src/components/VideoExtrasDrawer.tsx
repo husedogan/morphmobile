@@ -28,6 +28,7 @@ import {
   buildBeatCutPoints,
   buildDuckingVolumeFilter,
   buildKineticAssScript,
+  buildSlideshowFilterGraph,
   buildSlideshowTimelineSpec,
   computeDuckingEnvelope,
   encodeMonoPcmToWav,
@@ -72,8 +73,8 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
   const isTr = lang === 'tr';
   const [tab, setTab] = useState<VideoExtraTab>('captions');
 
-  // VE-02: 12 Kinetic Captions
-  const [selectedPresetId, setSelectedPresetId] = useState(KINETIC_CAPTION_PRESETS[0]?.id || 'capcut_pop');
+  // VE-02: 12 Kinetic Captions (D-2: valid fallback ID matching KINETIC_CAPTION_PRESETS[0])
+  const [selectedPresetId, setSelectedPresetId] = useState(KINETIC_CAPTION_PRESETS[0]?.id || 'hormozi_pop');
   const [captionSrt, setCaptionSrt] = useState(
     '1\n00:00:00,200 --> 00:00:02,500\nMorphMobile Video Stüdyo\n\n2\n00:00:02,600 --> 00:00:05,000\n12 Kinetik Altyazı Stili'
   );
@@ -162,33 +163,31 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
         // Fall back to WASM FFmpeg
       }
     }
-    const [{FFmpeg}, {acquireCoreUrls, loadInto, revokeCoreUrls}] = await Promise.all([
-      import('@ffmpeg/ffmpeg'),
-      import('../engine/ffmpegOps'),
-    ]);
-    const ff = new FFmpeg();
-    const core = await acquireCoreUrls(false);
-    try {
-      await loadInto(ff, core);
-      for (const inp of inputs) {
-        await ff.writeFile(inp.name, new Uint8Array(await inp.blob.arrayBuffer()));
-      }
-      const rc = await ff.exec(args);
-      if (rc !== 0) {
-        throw new Error(isTr ? `FFmpeg işlemi başarısız oldu (kod ${rc}).` : `FFmpeg failed (code ${rc}).`);
-      }
-      const data = await ff.readFile(outName);
-      const u8 = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
-      const ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
-      return new Blob([ab], {type: 'video/mp4'});
-    } finally {
+    const {runQueuedWasmFfmpeg, execFfmpegWithWatchdog} = await import('../engine/ffmpegOps');
+    return await runQueuedWasmFfmpeg(async (ff) => {
+      const cleanupPaths = new Set<string>([outName]);
       try {
-        ff.terminate();
-      } catch {
-        // ignore
+        for (const inp of inputs) {
+          cleanupPaths.add(inp.name);
+          await ff.writeFile(inp.name, new Uint8Array(await inp.blob.arrayBuffer()));
+        }
+        const rc = await execFfmpegWithWatchdog(ff, args, {
+          stallTimeoutMs: 120_000,
+          stage: 'video_extras',
+        });
+        if (rc !== 0) {
+          throw new Error(isTr ? `FFmpeg işlemi başarısız oldu (kod ${rc}).` : `FFmpeg failed (code ${rc}).`);
+        }
+        const data = await ff.readFile(outName);
+        const u8 = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
+        const ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
+        return new Blob([ab], {type: 'video/mp4'});
+      } finally {
+        for (const p of cleanupPaths) {
+          await ff.deleteFile(p).catch(() => {});
+        }
       }
-      revokeCoreUrls(core);
-    }
+    });
   };
 
   const handleRenderReframe = async () => {
@@ -238,42 +237,37 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
     }
   };
 
+  const effectiveSlideCount =
+    slidePhotos.length > 0 ? Math.min(slidePhotos.length, Math.max(1, slideCount), 20) : Math.max(1, slideCount);
+
   const handleRenderSlideshow = async () => {
     if (slidePhotos.length === 0 || slideBusy) return;
     setSlideBusy(true);
     try {
-      const selected = slidePhotos.slice(0, 20);
-      const fps = 25;
-      const framesPerSlide = Math.max(fps, Math.round(slideDuration * fps));
+      const selected = slidePhotos.slice(0, effectiveSlideCount);
       const inputs: Array<{name: string; blob: Blob}> = [];
       const args: string[] = [];
-      const filterParts: string[] = [];
-      const concatLabels: string[] = [];
-      const outW = 1280;
-      const outH = 720;
 
       for (let i = 0; i < selected.length; i++) {
         const f = selected[i];
         const ext = (f.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
         const inName = `slide_${i}.${ext}`;
         inputs.push({name: inName, blob: f});
-        // Single-frame image input: zoompan expands 1 frame into exactly framesPerSlide frames (never combine with -loop 1 -t)
         args.push('-i', inName);
-        const zoomExpr =
-          i % 2 === 0
-            ? `min(1.0+0.12*on/${framesPerSlide},1.12)`
-            : `max(1.12-0.12*on/${framesPerSlide},1.0)`;
-        filterParts.push(
-          `[${i}:v]scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,zoompan=z='${zoomExpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${framesPerSlide}:s=${outW}x${outH}:fps=${fps},format=yuv420p[v${i}]`
-        );
-        concatLabels.push(`[v${i}]`);
       }
 
+      const graph = buildSlideshowFilterGraph(selected.length, {
+        perPhotoSec: slideDuration,
+        transitionSec: 0.5,
+        transition: 'fade',
+        fps: 25,
+        width: 1280,
+        height: 720,
+      });
       const outName = 'morph_slideshow.mp4';
-      filterParts.push(`${concatLabels.join('')}concat=n=${selected.length}:v=1:a=0[vout]`);
       args.push(
         '-filter_complex',
-        filterParts.join(';'),
+        graph.filterComplex,
         '-map',
         '[vout]',
         '-c:v',
@@ -365,7 +359,7 @@ export const VideoExtrasDrawer: React.FC<VideoExtrasDrawerProps> = ({
   };
   const [tw, th] = ratioDims[targetRatio];
   const bgFilterPreview = buildBgFillFilter(tw, th, bgMode, bgColor);
-  const slideshowSpec = buildSlideshowTimelineSpec(slideCount, {
+  const slideshowSpec = buildSlideshowTimelineSpec(effectiveSlideCount, {
     perPhotoSec: slideDuration,
     transitionSec: 0.5,
   });

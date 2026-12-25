@@ -135,12 +135,18 @@ function buildClipColorCssFilter(
     }
   }
   if (colorFilter && colorFilter !== 'none' && colorFilter !== 'orig') {
-    if (colorFilter === 'bw' || colorFilter === 'noir') parts.push('grayscale(1) contrast(1.16)');
+    if (colorFilter === 'bw' || colorFilter === 'noir') parts.push('grayscale(1) contrast(1.15)');
     else if (colorFilter === 'cinema' || colorFilter === 'cinematic')
-      parts.push('contrast(1.12) saturate(1.14)');
+      parts.push('contrast(1.14) saturate(0.88) brightness(0.98)');
     else if (colorFilter === 'warm') parts.push('sepia(0.22) saturate(1.15)');
-    else if (colorFilter === 'cool') parts.push('hue-rotate(-14deg) saturate(1.08)');
-    else if (colorFilter === 'vintage') parts.push('sepia(0.32) contrast(0.95) brightness(1.03)');
+    else if (colorFilter === 'cold' || colorFilter === 'cool')
+      parts.push('hue-rotate(-14deg) saturate(1.08) brightness(0.99)');
+    else if (colorFilter === 'vintage')
+      parts.push('sepia(0.32) contrast(0.94) saturate(0.78) brightness(1.03)');
+    else if (colorFilter === 'film')
+      parts.push('contrast(1.10) saturate(0.92) brightness(1.02)');
+    else if (colorFilter === 'retro')
+      parts.push('contrast(1.08) saturate(1.18) sepia(0.14)');
     else if (colorFilter === 'vivid') parts.push('contrast(1.14) saturate(1.38)');
   }
   return parts.join(' ');

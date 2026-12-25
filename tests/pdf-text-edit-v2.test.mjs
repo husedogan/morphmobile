@@ -35,6 +35,7 @@ const {
   extractEditableTextLines,
   formatStampDisplayText,
   probePdfBlockTrueStyle,
+  shouldKeepPdfTextEdit,
   undoLastTextEditSnapshot,
   wrapTextToWidth,
 } = await tsImport('../src/engine/pdfTextEdit.ts', import.meta.url);
@@ -1040,7 +1041,7 @@ test('v2.4 #20 (P3.1/P3.2): subset simple font without /Widths, /ToUnicode, or /
   assert.equal(info2.encode('ABD'), null, 'glyph matching MissingWidth without /ToUnicode must return null');
 });
 
-test('v2.4 #21 (P3.4/P3.6 + Ek): PdfDirectEditModal uses static pdfTextEdit imports, combines reflow+partial notices, removes permanent red rings, and adds 2.2x loupe', () => {
+test('v2.4 #21 (P3.4/P3.6 + Ek): PdfDirectEditModal uses static pdfTextEdit imports, combines reflow+partial notices, removes permanent/hover red rings, and uses imperative 2.2x loupe', () => {
   const modalSrc = readNormalized('src/components/PdfDirectEditModal.tsx');
   assert.equal(
     modalSrc.includes("import('../engine/pdfTextEdit')"),
@@ -1064,6 +1065,24 @@ test('v2.4 #21 (P3.4/P3.6 + Ek): PdfDirectEditModal uses static pdfTextEdit impo
   assert.ok(
     modalSrc.includes('data-testid="pdf-loupe-bubble"') && modalSrc.includes('LOUPE_ZOOM = 2.2'),
     'PdfDirectEditModal must render 2.2x live raster loupe bubble'
+  );
+  assert.equal(
+    modalSrc.includes('setLoupe') || modalSrc.includes('const [loupe'),
+    false,
+    'loupe must be imperative without useState/setLoupe re-renders'
+  );
+  assert.ok(
+    modalSrc.includes('requestAnimationFrame') && modalSrc.includes('loupePosRef'),
+    'imperative loupe must coalesce canvas paints via requestAnimationFrame and loupePosRef'
+  );
+  assert.equal(
+    modalSrc.includes('hover:ring-'),
+    false,
+    'PdfDirectEditModal must not use sticky touch hover:ring- classes'
+  );
+  assert.ok(
+    modalSrc.includes('[@media(hover:hover)_and_(pointer:fine)]'),
+    'block hover highlights must be gated to fine-pointer desktop devices only'
   );
   assert.equal(
     fs.existsSync(path.join(process.cwd(), 'src/assets/images/rubik_exp_flags_comparison_1798101852611.jpg')),
@@ -1099,5 +1118,271 @@ test('v2.4 #22 (Android Installer Stability): APK installer launches on UI threa
     'SettingsScreen must isolate active category subtree to prevent stale GPU swatch bleed across tabs'
   );
 });
+
+/* ---------------- beta.25 Imperative Loupe, Touch Hover, Opaque Preview, Zero Data Loss & Probe Cache Tests ---------------- */
+
+test('v2.5 #23 (Imperative Loupe): loupe uses refs + rAF with module-level constants and unconditional neutral-ring DOM bubble', () => {
+  const modalSrc = readNormalized('src/components/PdfDirectEditModal.tsx');
+  const compIdx = modalSrc.indexOf('export const PdfDirectEditModal');
+  assert.ok(compIdx > 0, 'PdfDirectEditModal export must exist');
+  const moduleHeader = modalSrc.slice(0, compIdx);
+
+  assert.equal(modalSrc.includes('const [loupe'), false, 'must not declare React loupe state');
+  assert.equal(modalSrc.includes('setLoupe('), false, 'must not call setLoupe');
+  assert.ok(moduleHeader.includes('const LOUPE_SIZE = 112;'), 'LOUPE_SIZE must be defined at module scope');
+  assert.ok(moduleHeader.includes('const LOUPE_ZOOM = 2.2;'), 'LOUPE_ZOOM must be defined at module scope');
+  assert.ok(moduleHeader.includes('const LOUPE_OFFSET_Y = 56;'), 'LOUPE_OFFSET_Y must be defined at module scope');
+  assert.ok(
+    modalSrc.includes('const paintLoupe = () =>') &&
+      modalSrc.includes('const updateLoupe = (clientX: number, clientY: number) =>') &&
+      modalSrc.includes('const hideLoupe = () =>'),
+    'paintLoupe, updateLoupe, and hideLoupe imperative helpers must be defined'
+  );
+
+  const bubbleIdx = modalSrc.indexOf('data-testid="pdf-loupe-bubble"');
+  assert.ok(bubbleIdx > 0, 'pdf-loupe-bubble element must exist');
+  const bubbleSlice = modalSrc.slice(Math.max(0, bubbleIdx - 140), bubbleIdx + 420);
+  assert.ok(bubbleSlice.includes('ref={loupeBubbleRef}'), 'loupe bubble must bind ref={loupeBubbleRef}');
+  assert.ok(bubbleSlice.includes("display: 'none'"), 'loupe bubble must start hidden via inline display:none');
+  const classMatch = bubbleSlice.match(/className="([^"]+)"/);
+  assert.ok(classMatch, 'loupe bubble must declare static className');
+  const bubbleClasses = classMatch[1].split(/\s+/);
+  assert.equal(bubbleClasses.includes('hidden'), false, 'loupe bubble must not conflict with standalone Tailwind hidden class');
+  assert.ok(
+    bubbleSlice.includes('border-2 border-white bg-white shadow-2xl ring-1 ring-black/30'),
+    'loupe bubble must use neutral white ring without red/accent border'
+  );
+  assert.equal(
+    modalSrc.includes('{loupe && !activeEdit'),
+    false,
+    'loupe bubble must be rendered unconditionally in DOM'
+  );
+});
+
+test('v2.5 #24 (No Sticky Touch Hover & Exact PDF Mold Sizing): zero hover:ring-/ring-rose-500, pointer:fine hover only, active textarea ring retained, and no artificial box/height bloat', () => {
+  const modalSrc = readNormalized('src/components/PdfDirectEditModal.tsx');
+  assert.equal(modalSrc.includes('hover:ring-'), false, 'zero hover:ring- classes allowed in PdfDirectEditModal');
+  assert.equal(modalSrc.includes('ring-rose-500'), false, 'zero ring-rose-500 classes allowed in PdfDirectEditModal');
+  assert.ok(
+    modalSrc.includes(
+      '[@media(hover:hover)_and_(pointer:fine)]:hover:border-dashed [@media(hover:hover)_and_(pointer:fine)]:hover:border-sky-500/70 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-sky-400/10'
+    ),
+    'detected block hover outline must be restricted to fine-pointer hover-capable devices'
+  );
+  assert.ok(
+    modalSrc.includes('ring-2 ring-[var(--accent)]'),
+    'active editing textarea must preserve ring-2 ring-[var(--accent)] indicator'
+  );
+  assert.equal(
+    modalSrc.includes('Math.max(ta.scrollHeight, 16)'),
+    false,
+    'in-place textarea must not inflate small PDF lines to an artificial 16px minimum height'
+  );
+  assert.equal(
+    modalSrc.includes('Math.max(activeEdit.rect.w * 100, 12)'),
+    false,
+    'active veil must not widen narrow existing PDF words beyond their PDF bounding mold'
+  );
+  assert.ok(
+    modalSrc.includes('activeEdit.isNewBox\n                ? Math.max(activeEdit.rect.w * 100, 16)\n                : activeEdit.rect.w * 100'),
+    'existing PDF text edits must match exact block rect width while only new boxes enforce minimum width'
+  );
+  assert.ok(
+    modalSrc.includes("WebkitTextSizeAdjust: 'none'") && modalSrc.includes("textSizeAdjust: 'none'"),
+    'in-place editor and committed preview must disable mobile WebView font boosting'
+  );
+});
+
+test('v2.5 #25 (Opaque Preview & Active Veil): committed preview covers canvas text opaquely and active veil has no 0.78 translucency', () => {
+  const modalSrc = readNormalized('src/components/PdfDirectEditModal.tsx');
+  assert.equal(
+    modalSrc.includes("backgroundColor: ed.whiteoutOnly ? ed.bgColor : 'transparent'"),
+    false,
+    'committed preview background must not be gated behind ed.whiteoutOnly'
+  );
+  assert.ok(
+    modalSrc.includes("backgroundColor: ed.bgColor && ed.bgColor !== 'transparent' ? ed.bgColor : 'transparent'"),
+    'committed preview must paint sampled opaque background whenever bgColor is present'
+  );
+  assert.equal(
+    modalSrc.includes('opacity: 0.78'),
+    false,
+    'active edit veil must be fully opaque without 0.78 bleed-through'
+  );
+});
+
+test('v2.5 #26 (Zero Data Loss & Save Flow): auto-commit on switch/mode/page, effectiveTextEdits in save, and shouldKeepPdfTextEdit runtime verification', () => {
+  const modalSrc = readNormalized('src/components/PdfDirectEditModal.tsx');
+  assert.ok(modalSrc.includes('const effectiveTextEdits ='), 'effectiveTextEdits must be computed');
+  assert.ok(
+    modalSrc.includes('{textEdits: effectiveTextEdits, shapes, stamps, blankPages}'),
+    'handleSave must pass effectiveTextEdits into executePdfDirectSaveFlow'
+  );
+  assert.ok(modalSrc.includes('shouldKeepEdit('), 'shouldKeepEdit helper must be defined and used');
+  assert.ok(modalSrc.includes('const commitEditNow ='), 'commitEditNow helper must be defined');
+
+  const openIdx = modalSrc.indexOf('const openBlockEditor =');
+  assert.ok(openIdx > 0, 'openBlockEditor must exist');
+  const openSlice = modalSrc.slice(openIdx, openIdx + 420);
+  assert.ok(
+    openSlice.includes('commitEditNow(activeEdit)'),
+    'openBlockEditor must auto-commit previous activeEdit before switching blocks'
+  );
+
+  assert.ok(modalSrc.includes('const selectToolMode ='), 'selectToolMode helper must be defined');
+  assert.ok(modalSrc.includes('const changePage ='), 'changePage helper must be defined');
+  assert.equal(
+    modalSrc.includes('onClick={() => setToolMode(item.id)}'),
+    false,
+    'toolbar mode buttons must route through selectToolMode instead of raw setToolMode'
+  );
+  assert.equal(
+    modalSrc.includes('onClick={() => setPageNumber('),
+    false,
+    'page navigation buttons must route through changePage instead of raw setPageNumber'
+  );
+
+  // Pure runtime checks for shouldKeepPdfTextEdit
+  const baseRect = {x: 0.1, y: 0.1, w: 0.2, h: 0.03};
+  assert.equal(
+    shouldKeepPdfTextEdit({
+      id: 'new-empty',
+      pageNumber: 1,
+      rect: baseRect,
+      originalText: '',
+      newText: '   ',
+      bgColor: '#ffffff',
+      textColor: '#000000',
+      fontSize: 12,
+      isNewBox: true,
+    }),
+    false,
+    'whitespace-only new box must not be kept'
+  );
+  assert.equal(
+    shouldKeepPdfTextEdit({
+      id: 'new-filled',
+      pageNumber: 1,
+      rect: baseRect,
+      originalText: '',
+      newText: 'Added Note',
+      bgColor: '#ffffff',
+      textColor: '#000000',
+      fontSize: 12,
+      isNewBox: true,
+    }),
+    true,
+    'non-empty new box must be kept'
+  );
+  assert.equal(
+    shouldKeepPdfTextEdit({
+      id: 'existing-unchanged',
+      pageNumber: 1,
+      rect: baseRect,
+      originalText: 'Original',
+      newText: 'Original',
+      bgColor: '#ffffff',
+      textColor: '#000000',
+      fontSize: 12,
+      isNewBox: false,
+      userModifiedFontSize: false,
+      userModifiedColor: false,
+      userModifiedStyle: false,
+    }),
+    false,
+    'untouched existing block must not be kept'
+  );
+  assert.equal(
+    shouldKeepPdfTextEdit({
+      id: 'existing-text-changed',
+      pageNumber: 1,
+      rect: baseRect,
+      originalText: 'Original',
+      newText: 'Updated',
+      bgColor: '#ffffff',
+      textColor: '#000000',
+      fontSize: 12,
+      isNewBox: false,
+    }),
+    true,
+    'existing block with modified text must be kept'
+  );
+  assert.equal(
+    shouldKeepPdfTextEdit({
+      id: 'existing-deleted',
+      pageNumber: 1,
+      rect: baseRect,
+      originalText: 'Original',
+      newText: '',
+      bgColor: '#ffffff',
+      textColor: '#000000',
+      fontSize: 12,
+      isNewBox: false,
+    }),
+    true,
+    'existing block cleared to empty string (deletion) must be kept'
+  );
+  assert.equal(
+    shouldKeepPdfTextEdit({
+      id: 'existing-style-only',
+      pageNumber: 1,
+      rect: baseRect,
+      originalText: 'Original',
+      newText: 'Original',
+      bgColor: '#ffffff',
+      textColor: '#000000',
+      fontSize: 12,
+      bold: true,
+      isNewBox: false,
+      userModifiedStyle: true,
+    }),
+    true,
+    'existing block with style-only change must be kept'
+  );
+});
+
+test('v2.5 #27 (Single-Parse Probe Cache & Non-Blocking Open): probePdfBlockTrueStyle accepts preloadedDoc and openBlockEditor opens synchronously before async probe', async () => {
+  const engineSrc = readNormalized('src/engine/pdfTextEdit.ts');
+  const modalSrc = readNormalized('src/components/PdfDirectEditModal.tsx');
+
+  assert.ok(
+    engineSrc.includes('preloadedDoc?: PDFDocument') &&
+      engineSrc.includes('preloadedDoc ?? (await PDFDocument.load(pdfBytes, {ignoreEncryption: true}))'),
+    'probePdfBlockTrueStyle must accept optional preloadedDoc parameter'
+  );
+  assert.ok(
+    modalSrc.includes('probeDocCacheRef') &&
+      modalSrc.includes('const getProbeDoc =') &&
+      modalSrc.includes('probePdfBlockTrueStyle(sourceBytes, pageNumber, block.rect, doc)'),
+    'PdfDirectEditModal must cache parsed PDFDocument via getProbeDoc/probeDocCacheRef and pass doc to probePdfBlockTrueStyle'
+  );
+  assert.equal(
+    modalSrc.includes('const openBlockEditor = async (block: PdfTextBlock)'),
+    false,
+    'openBlockEditor must open synchronously without awaiting PDFDocument parse'
+  );
+  assert.equal(
+    modalSrc.includes("import('pdf-lib')"),
+    false,
+    'PdfDirectEditModal must not retain dynamic import(pdf-lib) alongside static PDFDocument import'
+  );
+
+  // Runtime check: probePdfBlockTrueStyle with preloadedDoc matches 3-arg probe identically
+  const doc = await PDFDocument.create();
+  const timesBold = await doc.embedFont(StandardFonts.TimesRomanBold);
+  const page = doc.addPage([595, 842]);
+  page.drawText('Cached Probe Title', {x: 72, y: 740, size: 16, font: timesBold, color: rgb(0.2, 0.1, 0.5)});
+  const srcBytes = new Uint8Array(await doc.save());
+  const preloaded = await PDFDocument.load(srcBytes, {ignoreEncryption: true});
+
+  const rect = {x: 68 / 595, y: (842 - 758) / 842, w: 220 / 595, h: 24 / 842};
+  const probedCached = await probePdfBlockTrueStyle(srcBytes, 1, rect, preloaded);
+  assert.ok(probedCached, 'preloadedDoc probe must succeed');
+  assert.equal(probedCached.fontFamily, 'serif');
+  assert.equal(probedCached.bold, true);
+  assert.equal(probedCached.italic, false);
+  assert.equal(probedCached.textColor.toLowerCase(), '#331a80');
+});
+
 
 

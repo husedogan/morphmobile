@@ -343,7 +343,9 @@ export async function packMultiFileMorphLock(
   files: Array<{name: string; bytes: Uint8Array}>,
   password: string
 ): Promise<Uint8Array> {
-  if (!password) throw new Error('Password required');
+  if (!password || password.length < 4) {
+    throw new Error('Şifreleme parolası en az 4 karakter olmalıdır.');
+  }
   const zip = new JSZip();
   for (const f of files) {
     zip.file(f.name, f.bytes);

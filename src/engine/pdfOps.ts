@@ -411,17 +411,9 @@ export async function optimizeOrStripPdfBlob(
     });
     return new Blob([new Uint8Array(report.bytes)], {type: 'application/pdf'});
   }
-  const src = await PDFDocument.load(await file.arrayBuffer(), {ignoreEncryption: true});
-  const rebuilt = await PDFDocument.create();
-  const pages = await rebuilt.copyPages(src, src.getPageIndices());
-  pages.forEach((p) => rebuilt.addPage(p));
-  rebuilt.setTitle('');
-  rebuilt.setAuthor('');
-  rebuilt.setSubject('');
-  rebuilt.setKeywords([]);
-  rebuilt.setCreator('');
-  rebuilt.setProducer('');
-  const bytes = await rebuilt.save({useObjectStreams: true});
+  // O-16: Strip Info metadata & XMP in-place so /Outlines, /AcroForm, and /EmbeddedFiles are preserved
+  const {stripPdfMetadataBytes} = await import('./pdfPostProcess');
+  const bytes = await stripPdfMetadataBytes(await file.arrayBuffer());
   return new Blob([new Uint8Array(bytes)], {type: 'application/pdf'});
 }
 
@@ -638,47 +630,53 @@ export async function watermarkPdfBlob(
     const canvasW = 1000;
     const canvasH = 680;
     const canvas = document.createElement('canvas');
-    canvas.width = canvasW;
-    canvas.height = canvasH;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.clearRect(0, 0, canvasW, canvasH);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.translate(canvasW / 2, canvasH / 2);
-      if (opts.position === 'diagonal') {
-        ctx.rotate((-34 * Math.PI) / 180);
-      }
-      let fontPx = 112;
-      ctx.font = `800 ${fontPx}px "Plus Jakarta Sans", -apple-system, Arial, sans-serif`;
-      const measured = ctx.measureText(label).width;
-      if (measured > canvasW * 0.8) {
-        fontPx = Math.max(30, Math.floor((fontPx * (canvasW * 0.8)) / measured));
+    try {
+      canvas.width = canvasW;
+      canvas.height = canvasH;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, canvasW, canvasH);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(canvasW / 2, canvasH / 2);
+        if (opts.position === 'diagonal') {
+          ctx.rotate((-34 * Math.PI) / 180);
+        }
+        let fontPx = 112;
         ctx.font = `800 ${fontPx}px "Plus Jakarta Sans", -apple-system, Arial, sans-serif`;
-      }
-      ctx.fillStyle = opts.color || '#64748B';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, 0, 0);
-      ctx.restore();
+        const measured = ctx.measureText(label).width;
+        if (measured > canvasW * 0.8) {
+          fontPx = Math.max(30, Math.floor((fontPx * (canvasW * 0.8)) / measured));
+          ctx.font = `800 ${fontPx}px "Plus Jakarta Sans", -apple-system, Arial, sans-serif`;
+        }
+        ctx.fillStyle = opts.color || '#64748B';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, 0, 0);
+        ctx.restore();
 
-      const pngBlob = await canvasToBlob(canvas, 'png', 100);
-      const embedded = await doc.embedPng(await pngBlob.arrayBuffer());
-      for (const page of pages) {
-        const {width, height} = page.getSize();
-        const drawW = width * 0.72 * wmScale;
-        const drawH = (drawW * canvasH) / canvasW;
-        const targetX = cxNorm * width;
-        const targetY = (1 - cyNorm) * height;
-        page.drawImage(embedded, {
-          x: targetX - drawW / 2,
-          y: targetY - drawH / 2,
-          width: drawW,
-          height: drawH,
-        });
+        const pngBlob = await canvasToBlob(canvas, 'png', 100);
+        const embedded = await doc.embedPng(await pngBlob.arrayBuffer());
+        for (const page of pages) {
+          const {width, height} = page.getSize();
+          const drawW = width * 0.72 * wmScale;
+          const drawH = (drawW * canvasH) / canvasW;
+          const targetX = cxNorm * width;
+          const targetY = (1 - cyNorm) * height;
+          page.drawImage(embedded, {
+            x: targetX - drawW / 2,
+            y: targetY - drawH / 2,
+            width: drawW,
+            height: drawH,
+          });
+        }
+        const bytes = await doc.save();
+        return new Blob([new Uint8Array(bytes)], {type: 'application/pdf'});
       }
-      const bytes = await doc.save();
-      return new Blob([new Uint8Array(bytes)], {type: 'application/pdf'});
+    } finally {
+      // O-16: Release temporary watermark canvas buffer
+      canvas.width = 0;
+      canvas.height = 0;
     }
   }
 
@@ -728,32 +726,43 @@ async function renderUnicodeStampPng(
   const dpr = 3;
   const fontPx = fontPt * dpr;
   const measure = document.createElement('canvas');
-  const mCtx = measure.getContext('2d');
-  if (!mCtx) throw new Error('Canvas unavailable');
-  const fontSpec = `700 ${fontPx}px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, Arial, sans-serif`;
-  mCtx.font = fontSpec;
-  const textW = Math.ceil(mCtx.measureText(label).width);
-  const padX = Math.ceil(fontPx * 0.4);
-  const canvasW = Math.max(8, textW + padX * 2);
-  const canvasH = Math.ceil(fontPx * 1.6);
+  let canvas: HTMLCanvasElement | null = null;
+  try {
+    const mCtx = measure.getContext('2d');
+    if (!mCtx) throw new Error('Canvas unavailable');
+    const fontSpec = `700 ${fontPx}px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, Arial, sans-serif`;
+    mCtx.font = fontSpec;
+    const textW = Math.ceil(mCtx.measureText(label).width);
+    const padX = Math.ceil(fontPx * 0.4);
+    const canvasW = Math.max(8, textW + padX * 2);
+    const canvasH = Math.ceil(fontPx * 1.6);
 
-  const canvas = document.createElement('canvas');
-  canvas.width = canvasW;
-  canvas.height = canvasH;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas unavailable');
-  ctx.font = fontSpec;
-  ctx.fillStyle = '#475261';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, canvasW / 2, canvasH / 2);
+    canvas = document.createElement('canvas');
+    canvas.width = canvasW;
+    canvas.height = canvasH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas unavailable');
+    ctx.font = fontSpec;
+    ctx.fillStyle = '#475261';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, canvasW / 2, canvasH / 2);
 
-  const pngBlob = await canvasToBlob(canvas, 'png', 100);
-  return {
-    bytes: await pngBlob.arrayBuffer(),
-    widthPt: canvasW / dpr,
-    heightPt: canvasH / dpr,
-  };
+    const pngBlob = await canvasToBlob(canvas, 'png', 100);
+    return {
+      bytes: await pngBlob.arrayBuffer(),
+      widthPt: canvasW / dpr,
+      heightPt: canvasH / dpr,
+    };
+  } finally {
+    // O-16: Release both measurement and render canvases
+    measure.width = 0;
+    measure.height = 0;
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
 }
 
 export async function stampPdfBlob(

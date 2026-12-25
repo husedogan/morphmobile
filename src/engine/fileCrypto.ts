@@ -82,14 +82,16 @@ async function deriveAesKey(password: string, salt: Uint8Array, iterations: numb
   );
 }
 
+export const MORPHLOCK_MIN_PASSWORD_LENGTH = 4;
+
 export async function encryptFileToMorphLock(
   file: Blob,
   originalName: string,
   originalMime: string,
   password: string
 ): Promise<{name: string; blob: Blob}> {
-  if (!password || password.length < 6) {
-    throw new Error('Şifreleme parolası en az 6 karakter olmalıdır.');
+  if (!password || password.length < MORPHLOCK_MIN_PASSWORD_LENGTH) {
+    throw new Error(`Şifreleme parolası en az ${MORPHLOCK_MIN_PASSWORD_LENGTH} karakter olmalıdır.`);
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));

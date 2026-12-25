@@ -1,4 +1,4 @@
-import {Directory} from '@capacitor/filesystem';
+import {Directory, Filesystem} from '@capacitor/filesystem';
 import {
   DEFAULT_MAIN_WHEEL_ITEMS,
   DEFAULT_WHEEL_CONFIG,
@@ -460,6 +460,51 @@ interface StoredExportRecord {
   tags?: string[];
 }
 
+const previewUrlCache = new Map<string, {signature: string; url: string}>();
+
+function safeRevokeObjectUrl(url: string): void {
+  try {
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(url);
+    }
+  } catch {
+    // Ignore revoke errors in non-browser/test environments
+  }
+}
+
+export function revokeCachedPreviewUrl(id: string): void {
+  const cached = previewUrlCache.get(id);
+  if (cached) {
+    safeRevokeObjectUrl(cached.url);
+    previewUrlCache.delete(id);
+  }
+}
+
+export function clearPreviewUrlCache(): void {
+  for (const entry of previewUrlCache.values()) {
+    safeRevokeObjectUrl(entry.url);
+  }
+  previewUrlCache.clear();
+}
+
+function getOrCreateCachedPreviewUrl(rec: StoredExportRecord): string | undefined {
+  if (!rec.mime.startsWith('image/') || !rec.blob || rec.blob.size <= 0) {
+    revokeCachedPreviewUrl(rec.id);
+    return undefined;
+  }
+  const signature = `${rec.size}:${rec.createdAt}:${rec.mime}:${rec.blob.size}`;
+  const existing = previewUrlCache.get(rec.id);
+  if (existing && existing.signature === signature) {
+    return existing.url;
+  }
+  if (existing) {
+    safeRevokeObjectUrl(existing.url);
+  }
+  const url = URL.createObjectURL(rec.blob);
+  previewUrlCache.set(rec.id, {signature, url});
+  return url;
+}
+
 export async function loadLibraryItems(
   includeTrashed = false,
   options?: {skipPreviewUrl?: boolean}
@@ -471,18 +516,33 @@ export async function loadLibraryItems(
         const store = tx.objectStore(STORE_EXPORTS);
         const req = store.getAll();
         req.onsuccess = () => {
-          const allRows = req.result as StoredExportRecord[];
-          const rows = allRows
-            .filter((r) => (includeTrashed ? true : !r.deletedAt))
+          const allRows = (req.result as StoredExportRecord[]) || [];
+          const activeRows = allRows
+            .filter((r) => !r.deletedAt)
             .sort((a, b) => b.createdAt - a.createdAt)
             .slice(0, 200);
+          // O-12: Never let the 200-item active display cap hide or truncate Trash Bin items.
+          const trashedRows = includeTrashed
+            ? allRows
+                .filter((r) => typeof r.deletedAt === 'number' && r.deletedAt > 0)
+                .sort((a, b) => b.createdAt - a.createdAt)
+            : [];
+          const rows = includeTrashed
+            ? [...activeRows, ...trashedRows].sort((a, b) => b.createdAt - a.createdAt)
+            : activeRows;
+
+          // D-9: Prune cached blob URLs for records that no longer exist in IndexedDB.
+          const allRowIds = new Set(allRows.map((r) => r.id));
+          for (const cachedId of Array.from(previewUrlCache.keys())) {
+            if (!allRowIds.has(cachedId)) {
+              revokeCachedPreviewUrl(cachedId);
+            }
+          }
+
           resolve(
             rows.map((r) => ({
               ...r,
-              previewUrl:
-                !options?.skipPreviewUrl && r.mime.startsWith('image/') && r.blob.size > 0
-                  ? URL.createObjectURL(r.blob)
-                  : undefined,
+              previewUrl: !options?.skipPreviewUrl ? getOrCreateCachedPreviewUrl(r) : undefined,
             }))
           );
         };
@@ -631,33 +691,42 @@ export async function saveExportItems(items: ExportItem[]): Promise<SaveExportIt
   }
   const persistedIds: string[] = [];
   const ephemeralTooLargeIds: string[] = [];
+  const recordsToPut: StoredExportRecord[] = [];
+  for (const item of items) {
+    const isTooLargeForIdb = (item.blob?.size ?? 0) > MAX_IDB_BLOB_BYTES;
+    if (isTooLargeForIdb && !item.nativeUri && !item.nativePath) {
+      // K-5: Skip IndexedDB persistence for >100 MB web-only blobs instead of writing
+      // a corrupt 0-byte stub with the original file size. Offer via memory/direct download only.
+      ephemeralTooLargeIds.push(item.id);
+      continue;
+    }
+    persistedIds.push(item.id);
+    const safeBlob = isTooLargeForIdb
+      ? new Blob([], {type: item.mime || 'application/octet-stream'})
+      : item.blob;
+    recordsToPut.push({
+      id: item.id,
+      name: item.name,
+      mime: item.mime,
+      size: item.size,
+      createdAt: item.createdAt,
+      tool: item.tool,
+      blob: safeBlob,
+      nativeUri: item.nativeUri,
+      nativePath: item.nativePath,
+      nativeDirectory: item.nativeDirectory,
+    });
+  }
+  if (recordsToPut.length === 0) {
+    return {persistedIds, ephemeralTooLargeIds};
+  }
   try {
     await withDb(async (db) => {
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_EXPORTS, 'readwrite');
         const store = tx.objectStore(STORE_EXPORTS);
-        for (const item of items) {
-          const isTooLargeForIdb = (item.blob?.size ?? 0) > MAX_IDB_BLOB_BYTES;
-          if (isTooLargeForIdb && !item.nativeUri && !item.nativePath) {
-            ephemeralTooLargeIds.push(item.id);
-          } else {
-            persistedIds.push(item.id);
-          }
-          const safeBlob = isTooLargeForIdb
-            ? new Blob([], {type: item.mime || 'application/octet-stream'})
-            : item.blob;
-          store.put({
-            id: item.id,
-            name: item.name,
-            mime: item.mime,
-            size: item.size,
-            createdAt: item.createdAt,
-            tool: item.tool,
-            blob: safeBlob,
-            nativeUri: item.nativeUri,
-            nativePath: item.nativePath,
-            nativeDirectory: item.nativeDirectory,
-          } satisfies StoredExportRecord);
+        for (const rec of recordsToPut) {
+          store.put(rec);
         }
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
@@ -680,17 +749,43 @@ export async function saveExportItems(items: ExportItem[]): Promise<SaveExportIt
   }
 }
 
-export async function deleteExportItem(id: string): Promise<void> {
+async function deleteNativeDiskFileIfPresent(rec: Pick<StoredExportRecord, 'nativePath' | 'nativeDirectory'> | undefined): Promise<void> {
+  if (!rec?.nativePath || !isNativeApp()) return;
   try {
+    const dir = (rec.nativeDirectory as Directory | undefined) ?? Directory.ExternalStorage;
+    await Filesystem.deleteFile({path: rec.nativePath, directory: dir});
+  } catch {
+    // Ignore missing or already-removed disk files
+  }
+}
+
+export async function deleteExportItem(
+  id: string,
+  options?: {deleteNativeFile?: boolean}
+): Promise<void> {
+  try {
+    let removedRecord: StoredExportRecord | undefined;
     await withDb(async (db) => {
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_EXPORTS, 'readwrite');
-        tx.objectStore(STORE_EXPORTS).delete(id);
+        const store = tx.objectStore(STORE_EXPORTS);
+        const getReq = store.get(id);
+        getReq.onsuccess = () => {
+          removedRecord = getReq.result as StoredExportRecord | undefined;
+          store.delete(id);
+        };
+        getReq.onerror = () => {
+          store.delete(id);
+        };
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error || new Error('IndexedDB delete failed'));
         tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
       });
     });
+    revokeCachedPreviewUrl(id);
+    if (options?.deleteNativeFile !== false) {
+      await deleteNativeDiskFileIfPresent(removedRecord);
+    }
     notifyLibraryChanged();
   } catch {
     // Ignore
@@ -993,26 +1088,47 @@ export async function restoreAllTrashedItems(): Promise<number> {
   }
 }
 
-/** UX-03: List items currently in Trash Bin. */
+/** UX-03 & O-12: List ALL items currently in Trash Bin directly from IndexedDB (never clipped by 200-item active cap). */
 export async function listTrashedItems(): Promise<ExportItem[]> {
-  const all = await loadLibraryItems(true, {skipPreviewUrl: true});
-  return all.filter((i) => typeof i.deletedAt === 'number' && i.deletedAt > 0);
+  try {
+    return await withDb(async (db) => {
+      return await new Promise<ExportItem[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_EXPORTS, 'readonly');
+        const store = tx.objectStore(STORE_EXPORTS);
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const allRows = (req.result as StoredExportRecord[]) || [];
+          const trashed = allRows
+            .filter((r) => typeof r.deletedAt === 'number' && r.deletedAt > 0)
+            .sort((a, b) => (b.deletedAt ?? b.createdAt) - (a.deletedAt ?? a.createdAt))
+            .map((r) => ({...r, previewUrl: undefined}));
+          resolve(trashed);
+        };
+        req.onerror = () => reject(req.error);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    });
+  } catch {
+    return [];
+  }
 }
 
-/** UX-03: Pure selector + purge for expired Trash Bin items (default 30 days). Never purges starred items. */
+/** UX-03 & D-6: Pure selector + purge for expired Trash Bin items (supports retentionDays = 0 for immediate empty). Never purges starred items. */
 export function selectExpiredTrashIds<T extends {id: string; deletedAt?: number; starred?: boolean}>(
   items: T[],
   retentionDays = 30,
   now = Date.now(),
   starredIds?: ReadonlySet<string>
 ): string[] {
-  const cutoff = now - Math.max(1, Math.floor(retentionDays)) * 86_400_000;
+  const safeDays = Number.isFinite(retentionDays) ? Math.max(0, Math.floor(retentionDays)) : 30;
+  const cutoff = now - safeDays * 86_400_000;
   return items
     .filter(
       (it) =>
         typeof it.deletedAt === 'number' &&
         it.deletedAt > 0 &&
-        it.deletedAt < cutoff &&
+        (safeDays === 0 ? it.deletedAt <= now : it.deletedAt < cutoff) &&
         !it.starred &&
         !(starredIds && starredIds.has(it.id))
     )
@@ -1025,6 +1141,7 @@ export async function purgeExpiredTrash(retentionDays = 30, now = Date.now()): P
     const starredIds = readPersistedStarredIds();
     const expiredIds = selectExpiredTrashIds(trashed, retentionDays, now, starredIds);
     if (expiredIds.length === 0) return 0;
+    const expiredById = new Map(trashed.map((it) => [it.id, it] as const));
     await withDb(async (db) => {
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_EXPORTS, 'readwrite');
@@ -1035,6 +1152,10 @@ export async function purgeExpiredTrash(retentionDays = 30, now = Date.now()): P
         tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
       });
     });
+    for (const id of expiredIds) {
+      revokeCachedPreviewUrl(id);
+      await deleteNativeDiskFileIfPresent(expiredById.get(id));
+    }
     notifyLibraryChanged();
     return expiredIds.length;
   } catch {

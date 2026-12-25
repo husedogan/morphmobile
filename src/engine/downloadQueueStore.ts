@@ -88,6 +88,10 @@ let activeCancelCallback: (() => void) | null = null;
 let activeAttemptedIds: Set<string> | null = null;
 const itemAbortControllers = new Map<string, AbortController>();
 const cancelledItemIds = new Set<string>();
+const inFlightItemTokens = new Map<string, number>();
+const inFlightItemPromises = new Map<string, Promise<void>>();
+const cancelledRunTokens = new Set<number>();
+let nextItemRunToken = 1;
 
 function emit(): void {
   for (const fn of listeners) {
@@ -100,6 +104,8 @@ function emit(): void {
 }
 
 function persistItems(items: PersistentQueueItem[]): void {
+  // K-3: Never persist raw session cookies in plaintext localStorage queue storage.
+  // Cookies remain strictly in-memory on active queue items for the current session.
   const clean: DownloadQueueItem[] = items.map((it) => ({
     id: it.id,
     url: it.url,
@@ -111,7 +117,6 @@ function persistItems(items: PersistentQueueItem[]): void {
     error: it.error,
     referer: it.referer,
     origin: it.origin,
-    cookie: it.cookie,
     userAgent: it.userAgent,
     isHls: it.isHls,
     audioUrl: it.audioUrl,
@@ -247,6 +252,10 @@ export function registerQueueItemAbort(id: string, ctrl: AbortController): () =>
 
 export function cancelQueueItem(id: string): void {
   cancelledItemIds.add(id);
+  const activeRunToken = inFlightItemTokens.get(id);
+  if (activeRunToken !== undefined) {
+    cancelledRunTokens.add(activeRunToken);
+  }
   const ctrl = itemAbortControllers.get(id);
   if (ctrl) {
     try {
@@ -647,12 +656,28 @@ export async function startPersistentQueue(options: {
 
   const claimNextItem = (): PersistentQueueItem | null => {
     const next = state.items.find(
-      (q) => q.selected && q.status === 'pending' && !attemptedIds.has(q.id) && !state.activeItemIds.includes(q.id)
+      (q) =>
+        q.selected &&
+        q.status === 'pending' &&
+        !attemptedIds.has(q.id) &&
+        !state.activeItemIds.includes(q.id) &&
+        !inFlightItemTokens.has(q.id)
     );
     if (!next) return null;
     attemptedIds.add(next.id);
     cancelledItemIds.delete(next.id);
     return next;
+  };
+
+  const findInFlightRetriedPromise = (): Promise<void> | null => {
+    const waiting = state.items.find(
+      (q) =>
+        q.selected &&
+        q.status === 'pending' &&
+        !attemptedIds.has(q.id) &&
+        inFlightItemPromises.has(q.id)
+    );
+    return waiting ? inFlightItemPromises.get(waiting.id) ?? null : null;
   };
 
   const runWorker = async () => {
@@ -663,7 +688,14 @@ export async function startPersistentQueue(options: {
       if (stoppedFlag) break;
 
       const item = claimNextItem();
-      if (!item) break;
+      if (!item) {
+        const pendingInFlight = findInFlightRetriedPromise();
+        if (pendingInFlight) {
+          await pendingInFlight;
+          continue;
+        }
+        break;
+      }
 
       // [Roadmap 3C] Duplicate archive guard: skip already downloaded items when enabled
       if (completedSet && completedSet.has(normalizeUrlForDuplicateCheck(item.url))) {
@@ -686,6 +718,16 @@ export async function startPersistentQueue(options: {
         );
         continue;
       }
+
+      const runToken = nextItemRunToken++;
+      let resolveInFlight: () => void = () => {};
+      const inFlightPromise = new Promise<void>((resolve) => {
+        resolveInFlight = resolve;
+      });
+      inFlightItemTokens.set(item.id, runToken);
+      inFlightItemPromises.set(item.id, inFlightPromise);
+      const isThisRunCancelled = (): boolean =>
+        stoppedFlag || cancelledRunTokens.has(runToken) || cancelledItemIds.has(item.id);
 
       updateState(
         {
@@ -716,11 +758,11 @@ export async function startPersistentQueue(options: {
         let succeeded = false;
 
         for (let attempt = 0; attempt <= maxRetries && !succeeded; attempt += 1) {
-          if (stoppedFlag || cancelledItemIds.has(item.id)) break;
+          if (isThisRunCancelled()) break;
           if (attempt > 0) {
             const delayMs = retryDelays[Math.min(attempt - 1, retryDelays.length - 1)] ?? 2000;
             const keepGoing = await waitInterruptibleRetry(item.id, delayMs, attempt, maxRetries, lang);
-            if (!keepGoing) break;
+            if (!keepGoing || isThisRunCancelled()) break;
             updateQueueItemProgress(item.id, {
               percent: 5,
               phase: 'resolving',
@@ -736,24 +778,26 @@ export async function startPersistentQueue(options: {
 
           let transientFailed = false;
           for (const candidateUrl of candidates) {
-            if (stoppedFlag || cancelledItemIds.has(item.id)) break;
+            if (isThisRunCancelled()) break;
             try {
               const runItem = candidateUrl === item.url ? item : {...item, url: candidateUrl};
               await options.runner(runItem, (patch) => {
-                updateQueueItemProgress(item.id, patch);
+                if (inFlightItemTokens.get(item.id) === runToken && !isThisRunCancelled()) {
+                  updateQueueItemProgress(item.id, patch);
+                }
               });
               succeeded = true;
               break;
             } catch (err) {
               lastErr = err;
               const msg = err instanceof Error ? err.message : String(err || '');
-              if (stoppedFlag || cancelledItemIds.has(item.id) || msg === 'Cancelled') {
+              if (isThisRunCancelled() || msg === 'Cancelled') {
                 transientFailed = false;
                 break;
               }
-              if (isTransientQueueError(msg)) {
-                transientFailed = true;
-              }
+              // D-5: Reset transientFailed per mirror outcome so a subsequent permanent error
+              // (403/404/DRM) does not inherit a prior mirror's transient retry flag.
+              transientFailed = isTransientQueueError(msg);
             }
           }
 
@@ -763,35 +807,37 @@ export async function startPersistentQueue(options: {
         }
 
         if (!succeeded) {
-          if (stoppedFlag || cancelledItemIds.has(item.id)) {
+          if (isThisRunCancelled()) {
             throw new Error('Cancelled');
           }
           throw lastErr ?? new Error('Failed');
         }
 
-        updateState(
-          {
-            items: state.items.map((q) =>
-              q.id === item.id
-                ? {
-                    ...q,
-                    status: 'done' as const,
-                    percent: 100,
-                    phase: 'done',
-                    stepText: undefined,
-                    speedBps: undefined,
-                    retryInSec: undefined,
-                    error: undefined,
-                  }
-                : q
-            ),
-            activeItemIds: state.activeItemIds.filter((x) => x !== item.id),
-          },
-          true
-        );
+        if (inFlightItemTokens.get(item.id) === runToken) {
+          updateState(
+            {
+              items: state.items.map((q) =>
+                q.id === item.id
+                  ? {
+                      ...q,
+                      status: 'done' as const,
+                      percent: 100,
+                      phase: 'done',
+                      stepText: undefined,
+                      speedBps: undefined,
+                      retryInSec: undefined,
+                      error: undefined,
+                    }
+                  : q
+              ),
+              activeItemIds: state.activeItemIds.filter((x) => x !== item.id),
+            },
+            true
+          );
+        }
       } catch (e) {
         const msg = e instanceof Error ? e.message : 'Failed';
-        const wasSingleCancelled = cancelledItemIds.has(item.id);
+        const wasSingleCancelled = cancelledRunTokens.has(runToken) || cancelledItemIds.has(item.id);
         const wasCancelled = stoppedFlag || wasSingleCancelled || msg === 'Cancelled';
         if (wasCancelled) {
           cancelledItemIds.delete(item.id);
@@ -799,39 +845,48 @@ export async function startPersistentQueue(options: {
             attemptedIds.delete(item.id);
           }
         }
-        updateState(
-          {
-            items: state.items.map((q) =>
-              q.id === item.id
-                ? wasCancelled
-                  ? {
-                      ...q,
-                      status: 'pending' as const,
-                      percent: undefined,
-                      speedBps: undefined,
-                      phase: undefined,
-                      stepText: undefined,
-                      bytesLoaded: undefined,
-                      bytesTotal: undefined,
-                      retryCount: undefined,
-                      maxRetries: undefined,
-                      retryInSec: undefined,
-                      error: undefined,
-                    }
-                  : {
-                      ...q,
-                      status: 'error' as const,
-                      phase: 'error',
-                      speedBps: undefined,
-                      retryInSec: undefined,
-                      error: msg,
-                    }
-                : q
-            ),
-            activeItemIds: state.activeItemIds.filter((x) => x !== item.id),
-          },
-          true
-        );
+        if (inFlightItemTokens.get(item.id) === runToken) {
+          updateState(
+            {
+              items: state.items.map((q) =>
+                q.id === item.id
+                  ? wasCancelled
+                    ? {
+                        ...q,
+                        status: 'pending' as const,
+                        percent: undefined,
+                        speedBps: undefined,
+                        phase: undefined,
+                        stepText: undefined,
+                        bytesLoaded: undefined,
+                        bytesTotal: undefined,
+                        retryCount: undefined,
+                        maxRetries: undefined,
+                        retryInSec: undefined,
+                        error: undefined,
+                      }
+                    : {
+                        ...q,
+                        status: 'error' as const,
+                        phase: 'error',
+                        speedBps: undefined,
+                        retryInSec: undefined,
+                        error: msg,
+                      }
+                  : q
+              ),
+              activeItemIds: state.activeItemIds.filter((x) => x !== item.id),
+            },
+            true
+          );
+        }
+      } finally {
+        cancelledRunTokens.delete(runToken);
+        if (inFlightItemTokens.get(item.id) === runToken) {
+          inFlightItemTokens.delete(item.id);
+          inFlightItemPromises.delete(item.id);
+        }
+        resolveInFlight();
       }
     }
   };
@@ -843,6 +898,9 @@ export async function startPersistentQueue(options: {
     stoppedFlag = false;
     pausedFlag = false;
     cancelledItemIds.clear();
+    cancelledRunTokens.clear();
+    inFlightItemTokens.clear();
+    inFlightItemPromises.clear();
     itemAbortControllers.clear();
     activeCancelCallback = null;
     updateState({running: false, paused: false, activeItemIds: []});

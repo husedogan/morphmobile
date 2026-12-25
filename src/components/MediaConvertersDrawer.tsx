@@ -152,41 +152,39 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
       }
     }
 
-    const [{FFmpeg}, {acquireCoreUrls, loadInto, revokeCoreUrls}] = await Promise.all([
-      import('@ffmpeg/ffmpeg'),
-      import('../engine/ffmpegOps'),
-    ]);
-    const ff = new FFmpeg();
-    const logLines: string[] = [];
-    if (collectLogs) {
-      ff.on('log', ({message}) => {
-        logLines.push(message);
-      });
-    }
-    const core = await acquireCoreUrls(false);
-    try {
-      await loadInto(ff, core);
-      for (const inp of inputs) {
-        await ff.writeFile(inp.name, new Uint8Array(await inp.file.arrayBuffer()));
-      }
-      const rc = await ff.exec(args);
-      if (rc !== 0) {
-        throw new Error(
-          isTr ? `FFmpeg işlemi başarısız oldu (kod ${rc}).` : `FFmpeg failed (exit code ${rc}).`
-        );
-      }
-      const data = await ff.readFile(outputName);
-      const u8 = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
-      const ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
-      return {blob: new Blob([ab], {type: outputMime}), logs: logLines.join('\n')};
-    } finally {
+    const {runQueuedWasmFfmpeg, execFfmpegWithWatchdog} = await import('../engine/ffmpegOps');
+    return await runQueuedWasmFfmpeg(async (ff) => {
+      const logLines: string[] = [];
+      const onLog = ({message}: {message: string}) => {
+        if (collectLogs) logLines.push(message);
+      };
+      if (collectLogs) ff.on('log', onLog);
+      const cleanupPaths = new Set<string>([outputName]);
       try {
-        ff.terminate();
-      } catch {
-        // ignore
+        for (const inp of inputs) {
+          cleanupPaths.add(inp.name);
+          await ff.writeFile(inp.name, new Uint8Array(await inp.file.arrayBuffer()));
+        }
+        const rc = await execFfmpegWithWatchdog(ff, args, {
+          stallTimeoutMs: 120_000,
+          stage: 'media_converters',
+        });
+        if (rc !== 0) {
+          throw new Error(
+            isTr ? `FFmpeg işlemi başarısız oldu (kod ${rc}).` : `FFmpeg failed (exit code ${rc}).`
+          );
+        }
+        const data = await ff.readFile(outputName);
+        const u8 = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
+        const ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
+        return {blob: new Blob([ab], {type: outputMime}), logs: logLines.join('\n')};
+      } finally {
+        if (collectLogs) ff.off('log', onLog);
+        for (const p of cleanupPaths) {
+          await ff.deleteFile(p).catch(() => {});
+        }
       }
-      revokeCoreUrls(core);
-    }
+    });
   };
 
   const runSubtitleConvert = () => {
@@ -288,48 +286,49 @@ export const MediaConvertersDrawer: React.FC<MediaConvertersDrawerProps> = ({
           }
         }
         if (!handledNative) {
-          const [{FFmpeg}, {acquireCoreUrls, loadInto, revokeCoreUrls}] = await Promise.all([
-            import('@ffmpeg/ffmpeg'),
-            import('../engine/ffmpegOps'),
-          ]);
-          const ff = new FFmpeg();
-          const logs: string[] = [];
-          ff.on('log', ({message}) => logs.push(message));
-          const core = await acquireCoreUrls(false);
-          try {
-            await loadInto(ff, core);
-            await ff.writeFile(inName, new Uint8Array(await audioFile.arrayBuffer()));
-            const rc1 = await ff.exec(buildLoudnormPass1Args(inName, lufsTarget));
-            if (rc1 !== 0) {
-              throw new Error(
-                isTr ? `LUFS analiz aşaması başarısız oldu (kod ${rc1}).` : `LUFS analysis pass failed (code ${rc1}).`
-              );
-            }
-            const stats = parseLoudnormStats(logs.join('\n'));
-            const pass2 = stats
-              ? buildLoudnormPass2Args(inName, outName, lufsTarget, stats, {
-                  codec: audioCodec,
-                  sampleRateHz: audioSampleRate,
-                })
-              : buildAudioConvertArgs(inName, outName, audioCodec, {sampleRateHz: audioSampleRate});
-            const rc2 = await ff.exec(pass2);
-            if (rc2 !== 0) {
-              throw new Error(
-                isTr ? `LUFS kodlama aşaması başarısız oldu (kod ${rc2}).` : `LUFS encode pass failed (code ${rc2}).`
-              );
-            }
-            const data = await ff.readFile(outName);
-            const u8 = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
-            const ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
-            await emitBlob(new Blob([ab], {type: prof.mime}), `${base}-${lufsTarget}.${prof.ext}`, prof.mime);
-          } finally {
+          const {runQueuedWasmFfmpeg, execFfmpegWithWatchdog} = await import('../engine/ffmpegOps');
+          const outBlob = await runQueuedWasmFfmpeg(async (ff) => {
+            const logs: string[] = [];
+            const onLog = ({message}: {message: string}) => logs.push(message);
+            ff.on('log', onLog);
             try {
-              ff.terminate();
-            } catch {
-              // ignore
+              await ff.writeFile(inName, new Uint8Array(await audioFile.arrayBuffer()));
+              const rc1 = await execFfmpegWithWatchdog(ff, buildLoudnormPass1Args(inName, lufsTarget), {
+                stallTimeoutMs: 120_000,
+                stage: 'media_converters_lufs_p1',
+              });
+              if (rc1 !== 0) {
+                throw new Error(
+                  isTr ? `LUFS analiz aşaması başarısız oldu (kod ${rc1}).` : `LUFS analysis pass failed (code ${rc1}).`
+                );
+              }
+              const stats = parseLoudnormStats(logs.join('\n'));
+              const pass2 = stats
+                ? buildLoudnormPass2Args(inName, outName, lufsTarget, stats, {
+                    codec: audioCodec,
+                    sampleRateHz: audioSampleRate,
+                  })
+                : buildAudioConvertArgs(inName, outName, audioCodec, {sampleRateHz: audioSampleRate});
+              const rc2 = await execFfmpegWithWatchdog(ff, pass2, {
+                stallTimeoutMs: 120_000,
+                stage: 'media_converters_lufs_p2',
+              });
+              if (rc2 !== 0) {
+                throw new Error(
+                  isTr ? `LUFS kodlama aşaması başarısız oldu (kod ${rc2}).` : `LUFS encode pass failed (code ${rc2}).`
+                );
+              }
+              const data = await ff.readFile(outName);
+              const u8 = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
+              const ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
+              return new Blob([ab], {type: prof.mime});
+            } finally {
+              ff.off('log', onLog);
+              await ff.deleteFile(inName).catch(() => {});
+              await ff.deleteFile(outName).catch(() => {});
             }
-            revokeCoreUrls(core);
-          }
+          });
+          await emitBlob(outBlob, `${base}-${lufsTarget}.${prof.ext}`, prof.mime);
         }
       } else {
         const args = buildAudioConvertArgs(inName, outName, audioCodec, {

@@ -1016,7 +1016,12 @@ async function startServer() {
         const reader = mediaResp.body.getReader();
         const firstRead = await reader.read();
         if (firstRead.done || !firstRead.value || firstRead.value.byteLength === 0) {
-          reader.releaseLock();
+          await reader.cancel().catch(() => {});
+          try {
+            reader.releaseLock();
+          } catch {
+            // already unlocked after cancel
+          }
           return false;
         }
         const firstChunk = firstRead.value;
@@ -1171,32 +1176,70 @@ async function startServer() {
           return true;
         }
         const parsedAudio = explicitAudioUrl ? parseExternalHttpUrl(explicitAudioUrl, true) : null;
-        const validateHlsPlaylistUris = async (playlistUrl: URL, depth = 0): Promise<string> => {
-          if (depth > 1) return playlistUrl.toString();
-          const lowerPath = playlistUrl.pathname.toLowerCase();
-          if (!lowerPath.endsWith('.m3u8') && !lowerPath.includes('m3u8') && !lowerPath.includes('playlist')) {
-            return playlistUrl.toString();
+        const MAX_HLS_DEPTH = 3;
+        const MAX_NESTED_PLAYLISTS = 16;
+        const isLikelyPlaylistUri = (u: URL, hintTag: string): boolean => {
+          const upperTag = hintTag.toUpperCase();
+          if (
+            upperTag.startsWith('#EXT-X-STREAM-INF') ||
+            upperTag.startsWith('#EXT-X-I-FRAME-STREAM-INF') ||
+            upperTag.startsWith('#EXT-X-MEDIA')
+          ) {
+            return true;
           }
-          const mRes = await safeFetch(playlistUrl.toString(), {
+          const lp = u.pathname.toLowerCase();
+          return lp.endsWith('.m3u8') || lp.endsWith('.m3u') || lp.includes('m3u8') || lp.includes('playlist');
+        };
+        const buildUpstreamHeaders = (): Record<string, string> => ({
+          'User-Agent': mergedUpstreamHeaders['User-Agent'] || BROWSER_USER_AGENT,
+          Accept: '*/*',
+          ...(overrideReferer || mergedUpstreamHeaders.Referer
+            ? {Referer: overrideReferer || mergedUpstreamHeaders.Referer}
+            : {}),
+          ...(mergedUpstreamHeaders.Origin ? {Origin: mergedUpstreamHeaders.Origin} : {}),
+          ...(mergedUpstreamHeaders.Cookie ? {Cookie: mergedUpstreamHeaders.Cookie} : {}),
+        });
+        const validateHlsPlaylistUris = async (
+          playlistUrl: URL,
+          depth = 0,
+          visited: Set<string> = new Set(),
+          checkedHosts: Set<string> = new Set()
+        ): Promise<string> => {
+          if (depth > MAX_HLS_DEPTH) {
+            throw new Error('Blocked URL: playlist nesting too deep');
+          }
+          const normalizedKey = playlistUrl.toString();
+          if (visited.has(normalizedKey)) return normalizedKey;
+          if (visited.size >= MAX_NESTED_PLAYLISTS) {
+            throw new Error('Blocked URL: too many nested playlists');
+          }
+          const lowerPath = playlistUrl.pathname.toLowerCase();
+          if (
+            depth === 0 &&
+            !lowerPath.endsWith('.m3u8') &&
+            !lowerPath.endsWith('.m3u') &&
+            !lowerPath.includes('m3u8') &&
+            !lowerPath.includes('playlist')
+          ) {
+            return normalizedKey;
+          }
+          visited.add(normalizedKey);
+          const mRes = await safeFetch(normalizedKey, {
             method: 'GET',
-            headers: {
-              'User-Agent': mergedUpstreamHeaders['User-Agent'] || BROWSER_USER_AGENT,
-              Accept: '*/*',
-              ...(overrideReferer || mergedUpstreamHeaders.Referer
-                ? {Referer: overrideReferer || mergedUpstreamHeaders.Referer}
-                : {}),
-              ...(mergedUpstreamHeaders.Origin ? {Origin: mergedUpstreamHeaders.Origin} : {}),
-              ...(mergedUpstreamHeaders.Cookie ? {Cookie: mergedUpstreamHeaders.Cookie} : {}),
-            },
+            headers: buildUpstreamHeaders(),
             signal: AbortSignal.timeout(8_000),
           });
-          const finalManifestUrl = mRes.url || playlistUrl.toString();
+          const finalManifestUrl = mRes.url || normalizedKey;
           const finalParsed = parseExternalHttpUrl(finalManifestUrl, false);
           if (!finalParsed) {
             await mRes.body?.cancel().catch(() => {});
             throw new Error('Blocked URL');
           }
-          await assertSafeUrl(finalParsed);
+          const finalHostKey = finalParsed.hostname.toLowerCase();
+          if (!checkedHosts.has(finalHostKey)) {
+            await assertSafeUrl(finalParsed);
+            checkedHosts.add(finalHostKey);
+          }
           if (!mRes.ok) {
             await mRes.body?.cancel().catch(() => {});
             return finalParsed.toString();
@@ -1205,8 +1248,8 @@ async function startServer() {
           if (!manifestText.trimStart().startsWith('#EXTM3U')) {
             return finalParsed.toString();
           }
-          const checkedHosts = new Set<string>([finalParsed.hostname.toLowerCase()]);
-          const checkCandidateUri = async (rawUri: string) => {
+          const nestedCandidates: URL[] = [];
+          const checkCandidateUri = async (rawUri: string, hintTag: string) => {
             const trimmedUri = rawUri.trim();
             if (!trimmedUri) return;
             const resolvedUri = new URL(trimmedUri, finalParsed.toString());
@@ -1218,18 +1261,30 @@ async function startServer() {
               await assertSafeUrl(resolvedUri);
               checkedHosts.add(hostKey);
             }
+            if (isLikelyPlaylistUri(resolvedUri, hintTag)) {
+              nestedCandidates.push(resolvedUri);
+            }
           };
+          let prevTagLine = '';
           for (const rawLine of manifestText.split(/\r?\n/)) {
             const line = rawLine.trim();
             if (!line) continue;
             if (line.startsWith('#')) {
-              const keyUriMatch = line.match(/URI="([^"]+)"/i);
-              if (keyUriMatch?.[1]) {
-                await checkCandidateUri(keyUriMatch[1]);
+              const uriAttrRe = /URI="([^"]+)"/gi;
+              let m: RegExpExecArray | null;
+              while ((m = uriAttrRe.exec(line)) !== null) {
+                if (m[1]) {
+                  await checkCandidateUri(m[1], line);
+                }
               }
+              prevTagLine = line;
               continue;
             }
-            await checkCandidateUri(line);
+            await checkCandidateUri(line, prevTagLine);
+            prevTagLine = '';
+          }
+          for (const nestedUrl of nestedCandidates) {
+            await validateHlsPlaylistUris(nestedUrl, depth + 1, visited, checkedHosts);
           }
           return finalParsed.toString();
         };
@@ -1271,6 +1326,163 @@ async function startServer() {
         if (effOrigin) ffmpegHeaderLines.push(`Origin: ${effOrigin}`);
         if (effCookie) ffmpegHeaderLines.push(`Cookie: ${effCookie}`);
 
+        // K-1: Ephemeral DNS-pinned loopback relay so every ffmpeg manifest/key/segment fetch
+        // goes through safeFetch() -> assertSafeUrl() -> pinnedFetch() (blocking DNS rebinding & internal IPs).
+        const relayToken = crypto.randomBytes(16).toString('hex');
+        const relaySockets = new Set<net.Socket>();
+        const relayServer = http.createServer((relayReq, relayRes) => {
+          void (async () => {
+            try {
+              const reqUrl = new URL(relayReq.url || '/', 'http://127.0.0.1');
+              if (reqUrl.pathname !== `/${relayToken}/r`) {
+                relayRes.statusCode = 403;
+                relayRes.end('Forbidden');
+                return;
+              }
+              const rawTarget = reqUrl.searchParams.get('u') || '';
+              const parsedTarget = parseExternalHttpUrl(rawTarget, false);
+              if (!parsedTarget) {
+                relayRes.statusCode = 403;
+                relayRes.end('Blocked URL');
+                return;
+              }
+              await assertSafeUrl(parsedTarget);
+              const fwdHeaders: Record<string, string> = buildUpstreamHeaders();
+              const rangeHdr = relayReq.headers.range;
+              if (typeof rangeHdr === 'string' && rangeHdr) {
+                fwdHeaders.Range = rangeHdr;
+              }
+              const upstream = await safeFetch(parsedTarget.toString(), {
+                method: 'GET',
+                headers: fwdHeaders,
+                signal: streamAbort.signal,
+              });
+              const resolvedFinal = parseExternalHttpUrl(upstream.url || parsedTarget.toString(), false);
+              if (!resolvedFinal) {
+                await upstream.body?.cancel().catch(() => {});
+                relayRes.statusCode = 403;
+                relayRes.end('Blocked URL');
+                return;
+              }
+              const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+              const looksM3u8 =
+                ct.includes('mpegurl') ||
+                resolvedFinal.pathname.toLowerCase().endsWith('.m3u8') ||
+                resolvedFinal.pathname.toLowerCase().endsWith('.m3u');
+              if (upstream.ok && looksM3u8) {
+                const bodyText = await readTextWithLimit(upstream, 1024 * 1024);
+                if (bodyText.trimStart().startsWith('#EXTM3U')) {
+                  const relayBase = `http://127.0.0.1:${(relayServer.address() as net.AddressInfo).port}/${relayToken}/r?u=`;
+                  const rewriteUri = (rawUri: string) => {
+                    const resolved = new URL(rawUri.trim(), resolvedFinal.toString());
+                    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') {
+                      throw new Error('Blocked URL');
+                    }
+                    return `${relayBase}${encodeURIComponent(resolved.toString())}`;
+                  };
+                  const rewrittenLines = bodyText.split(/\r?\n/).map((rawLine) => {
+                    const trimmed = rawLine.trim();
+                    if (!trimmed) return rawLine;
+                    if (trimmed.startsWith('#')) {
+                      return rawLine.replace(/URI="([^"]+)"/gi, (_m, uVal: string) => `URI="${rewriteUri(uVal)}"`);
+                    }
+                    return rewriteUri(trimmed);
+                  });
+                  const outText = rewrittenLines.join('\n');
+                  relayRes.statusCode = 200;
+                  relayRes.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+                  relayRes.setHeader('Content-Length', String(Buffer.byteLength(outText)));
+                  relayRes.end(outText);
+                  return;
+                }
+                relayRes.statusCode = 200;
+                relayRes.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/octet-stream');
+                relayRes.end(bodyText);
+                return;
+              }
+              relayRes.statusCode = upstream.status;
+              const passCt = upstream.headers.get('content-type');
+              if (passCt) relayRes.setHeader('Content-Type', passCt);
+              const passLen = upstream.headers.get('content-length');
+              if (passLen) relayRes.setHeader('Content-Length', passLen);
+              const passRange = upstream.headers.get('content-range');
+              if (passRange) relayRes.setHeader('Content-Range', passRange);
+              if (!upstream.body) {
+                relayRes.end();
+                return;
+              }
+              const reader = upstream.body.getReader();
+              try {
+                while (true) {
+                  if (relayRes.destroyed || streamAbort.signal.aborted) {
+                    await reader.cancel().catch(() => {});
+                    break;
+                  }
+                  const {done, value} = await reader.read();
+                  if (done) break;
+                  if (value && value.byteLength > 0 && !relayRes.destroyed) {
+                    const ok = relayRes.write(Buffer.from(value));
+                    if (!ok && !relayRes.destroyed) {
+                      await new Promise<void>((rDrain) => {
+                        const doneDrain = () => {
+                          relayRes.off('drain', doneDrain);
+                          relayRes.off('close', doneDrain);
+                          rDrain();
+                        };
+                        relayRes.once('drain', doneDrain);
+                        relayRes.once('close', doneDrain);
+                      });
+                    }
+                  }
+                }
+              } finally {
+                try {
+                  reader.releaseLock();
+                } catch {
+                  // ignore
+                }
+              }
+              if (!relayRes.writableEnded && !relayRes.destroyed) relayRes.end();
+            } catch {
+              if (!relayRes.headersSent) {
+                relayRes.statusCode = 403;
+                relayRes.end('Blocked');
+              } else if (!relayRes.destroyed) {
+                relayRes.destroy();
+              }
+            }
+          })();
+        });
+        relayServer.on('connection', (sock) => {
+          relaySockets.add(sock);
+          sock.on('close', () => relaySockets.delete(sock));
+        });
+        await new Promise<void>((resolveListen, rejectListen) => {
+          relayServer.once('error', rejectListen);
+          relayServer.listen(0, '127.0.0.1', () => {
+            relayServer.off('error', rejectListen);
+            resolveListen();
+          });
+        });
+        const relayPort = (relayServer.address() as net.AddressInfo).port;
+        const wrapRelayUrl = (target: string) =>
+          `http://127.0.0.1:${relayPort}/${relayToken}/r?u=${encodeURIComponent(target)}`;
+        const closeRelay = () => {
+          for (const sock of relaySockets) {
+            try {
+              sock.destroy();
+            } catch {
+              // ignore
+            }
+          }
+          relaySockets.clear();
+          try {
+            relayServer.close();
+          } catch {
+            // ignore
+          }
+        };
+
         const pushInputWithHeaders = (targetArgs: string[], inputUrl: string) => {
           targetArgs.push('-fflags', '+genpts', '-user_agent', effUa);
           if (ffmpegHeaderLines.length > 0) {
@@ -1285,7 +1497,7 @@ async function startServer() {
             '-follow_redirects',
             '0',
             '-i',
-            inputUrl
+            wrapRelayUrl(inputUrl)
           );
         };
 
@@ -1377,14 +1589,23 @@ async function startServer() {
             });
           });
 
-        let result = await runFfmpegOnce(useAdtsBsf && !isAudioOutput);
-        // Retry cleanly without ADTS bitstream filter for fMP4 HLS / non-ADTS audio / silent video streams
-        if (result.sentBytes === 0 && result.code !== 0 && useAdtsBsf && !isAudioOutput && !streamAbort.signal.aborted) {
-          result = await runFfmpegOnce(false);
+        let result: {sentBytes: number; code: number | null; stderr: string};
+        try {
+          result = await runFfmpegOnce(useAdtsBsf && !isAudioOutput);
+          // Retry cleanly without ADTS bitstream filter for fMP4 HLS / non-ADTS audio / silent video streams
+          if (result.sentBytes === 0 && result.code !== 0 && useAdtsBsf && !isAudioOutput && !streamAbort.signal.aborted) {
+            result = await runFfmpegOnce(false);
+          }
+        } finally {
+          closeRelay();
         }
 
         if (streamAbort.signal.aborted) {
-          if (!res.writableEnded) res.end();
+          if (res.headersSent && !res.writableEnded) {
+            res.end();
+          } else if (!res.destroyed && !res.writableEnded) {
+            res.destroy();
+          }
           return true;
         }
         if (result.sentBytes === 0 && !res.headersSent) {

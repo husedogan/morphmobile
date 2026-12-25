@@ -300,6 +300,28 @@ export async function addFormFields(
     return unique;
   };
 
+  // O-14: Embed bundled Unicode TTF when any defaultValue or dropdown option contains non-ASCII characters
+  const needsUnicode = fields.some((spec) => {
+    if (typeof spec.defaultValue === 'string' && /[^\x20-\x7E]/.test(spec.defaultValue)) return true;
+    if (Array.isArray(spec.options) && spec.options.some((o) => /[^\x20-\x7E]/.test(o))) return true;
+    return false;
+  });
+  let unicodeFont: Awaited<ReturnType<typeof doc.embedFont>> | null = null;
+  if (needsUnicode) {
+    try {
+      const ttfBytes = await loadBundledUnicodeTtf();
+      if (ttfBytes && ttfBytes.length > 0) {
+        const {default: fontkit} = await import('@pdf-lib/fontkit');
+        doc.registerFontkit(fontkit);
+        unicodeFont = await doc.embedFont(ttfBytes, {subset: true});
+      }
+    } catch {
+      unicodeFont = null;
+    }
+  }
+  const encodeFieldStr = (val: string) =>
+    !unicodeFont && /[^\x20-\x7E]/.test(val) ? toAsciiSafePdfText(val) : val;
+
   for (const spec of fields) {
     const defaultW = spec.kind === 'checkbox' ? 18 : spec.kind === 'dropdown' ? 140 : 200;
     const defaultH = spec.kind === 'checkbox' ? 18 : 22;
@@ -319,9 +341,9 @@ export async function addFormFields(
     if (spec.kind === 'text') {
       const tf = form.createTextField(name);
       if (typeof spec.defaultValue === 'string' && spec.defaultValue.length > 0) {
-        tf.setText(toAsciiSafePdfText(spec.defaultValue));
+        tf.setText(encodeFieldStr(spec.defaultValue));
       }
-      tf.addToPage(page, {x: pdfX, y: pdfY, width: w, height: h});
+      tf.addToPage(page, {x: pdfX, y: pdfY, width: w, height: h, ...(unicodeFont ? {font: unicodeFont} : {})});
     } else if (spec.kind === 'checkbox') {
       const cb = form.createCheckBox(name);
       if (spec.defaultValue === true) cb.check();
@@ -329,15 +351,25 @@ export async function addFormFields(
     } else if (spec.kind === 'dropdown') {
       const dd = form.createDropdown(name);
       const opts = (spec.options && spec.options.length > 0 ? spec.options : ['Option A', 'Option B']).map(
-        (o) => toAsciiSafePdfText(o)
+        (o) => encodeFieldStr(o)
       );
       dd.addOptions(opts);
-      if (typeof spec.defaultValue === 'string' && opts.includes(toAsciiSafePdfText(spec.defaultValue))) {
-        dd.select(toAsciiSafePdfText(spec.defaultValue));
+      const safeDefault =
+        typeof spec.defaultValue === 'string' ? encodeFieldStr(spec.defaultValue) : undefined;
+      if (safeDefault !== undefined && opts.includes(safeDefault)) {
+        dd.select(safeDefault);
       } else if (opts.length > 0) {
         dd.select(opts[0]);
       }
-      dd.addToPage(page, {x: pdfX, y: pdfY, width: w, height: h});
+      dd.addToPage(page, {x: pdfX, y: pdfY, width: w, height: h, ...(unicodeFont ? {font: unicodeFont} : {})});
+    }
+  }
+
+  if (unicodeFont) {
+    try {
+      form.updateFieldAppearances(unicodeFont);
+    } catch {
+      // Continue saving even if a pre-existing custom widget lacks standard appearance
     }
   }
 
@@ -502,7 +534,7 @@ export async function exportMarkdownToPdfBlob(rawText: string, docTitle: string)
       }
 
       const saved = await doc.save();
-      return new Blob([saved.buffer as ArrayBuffer], {type: 'application/pdf'});
+      return new Blob([new Uint8Array(saved)], {type: 'application/pdf'});
     } catch {
       // Discard any partially rendered vector pages and start with a fresh PDFDocument for fallback
       doc = await PDFDocument.create();
@@ -610,7 +642,7 @@ export async function exportMarkdownToPdfBlob(rawText: string, docTitle: string)
     await embedCurrentPage();
 
     const saved = await doc.save();
-    return new Blob([saved.buffer as ArrayBuffer], {type: 'application/pdf'});
+    return new Blob([new Uint8Array(saved)], {type: 'application/pdf'});
   }
 
   // Non-DOM fallback
@@ -673,7 +705,7 @@ export async function exportMarkdownToPdfBlob(rawText: string, docTitle: string)
   }
 
   const saved = await doc.save();
-  return new Blob([saved.buffer as ArrayBuffer], {type: 'application/pdf'});
+  return new Blob([new Uint8Array(saved)], {type: 'application/pdf'});
 }
 
 export interface PdfEncryptOptions {
@@ -717,24 +749,52 @@ export async function encryptPdfWithPassword(
 }
 
 export async function unlockPdfWithPassword(file: Blob, password: string): Promise<Blob> {
-  const {PDFDocument: CantooPDFDocument} = await import('@cantoo/pdf-lib');
+  const {PDFDocument: CantooPDFDocument, PDFName: CantooPDFName} = await import('@cantoo/pdf-lib');
   const bytes = new Uint8Array(await file.arrayBuffer());
   let src: Awaited<ReturnType<typeof CantooPDFDocument.load>>;
   try {
-    src = await CantooPDFDocument.load(bytes, {password});
+    src = await CantooPDFDocument.load(bytes, {password, updateMetadata: false});
   } catch {
     throw new Error('PDF kilidi açılamadı. Parola hatalı olabilir.');
   }
-  const cleanDoc = await CantooPDFDocument.create();
-  const title = src.getTitle();
-  const author = src.getAuthor();
-  const subject = src.getSubject();
-  if (title) cleanDoc.setTitle(title);
-  if (author) cleanDoc.setAuthor(author);
-  if (subject) cleanDoc.setSubject(subject);
-  const pageIndices = src.getPageIndices();
-  const copied = await cleanDoc.copyPages(src, pageIndices);
-  copied.forEach((p) => cleanDoc.addPage(p));
-  const saved = await cleanDoc.save();
+  // O-15: Strip encryption objects in-place on the decrypted document so /Outlines, /AcroForm,
+  // /Names (/EmbeddedFiles), and document metadata are fully preserved without lossy copyPages.
+  const refsToDelete: unknown[] = [];
+  for (const [ref, obj] of src.context.enumerateIndirectObjects()) {
+    if (obj && obj.constructor && obj.constructor.name === 'PDFInvalidObject') {
+      refsToDelete.push(ref);
+      continue;
+    }
+    const maybeDict =
+      obj && typeof obj === 'object' && 'dict' in obj
+        ? (obj as {dict?: {get?: (k: unknown) => unknown}}).dict
+        : obj && typeof obj === 'object' && 'get' in obj
+          ? (obj as {get?: (k: unknown) => unknown})
+          : null;
+    if (!maybeDict || typeof maybeDict.get !== 'function') continue;
+    const typeStr = maybeDict.get(CantooPDFName.of('Type'))?.toString();
+    const filterStr = maybeDict.get(CantooPDFName.of('Filter'))?.toString();
+    if (typeStr === '/XRef' || typeStr === '/ObjStm') {
+      refsToDelete.push(ref);
+    } else if (
+      filterStr === '/Standard' &&
+      maybeDict.get(CantooPDFName.of('O')) &&
+      maybeDict.get(CantooPDFName.of('U'))
+    ) {
+      refsToDelete.push(ref);
+    }
+  }
+  if (src.context.trailerInfo.Encrypt) {
+    refsToDelete.push(src.context.trailerInfo.Encrypt);
+    delete src.context.trailerInfo.Encrypt;
+  }
+  for (const r of refsToDelete) {
+    try {
+      src.context.delete(r as Parameters<typeof src.context.delete>[0]);
+    } catch {
+      // Ignore already-removed indirect objects
+    }
+  }
+  const saved = await src.save({useObjectStreams: true});
   return new Blob([new Uint8Array(saved)], {type: 'application/pdf'});
 }

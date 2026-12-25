@@ -283,17 +283,24 @@ async function createSevenZipInstance(onStdoutLine?: (line: string) => void) {
   return {mod, stderrLines};
 }
 
-function formatSevenZipError(
+export function formatSevenZipError(
   err: unknown,
   stderrLines: string[],
-  fallbackMessage: string
+  fallbackMessage: string,
+  hadPassword = false
 ): Error {
   const stderrText = stderrLines.join(' ').trim();
   const rawErrText = err instanceof Error ? err.message : err != null ? String(err).trim() : '';
   const combined = stderrText || rawErrText;
 
-  if (/wrong password|encrypted|can not open encrypted|data error/i.test(combined)) {
+  if (
+    /wrong password|encrypted|can not open encrypted/i.test(combined) ||
+    (hadPassword && /data error/i.test(combined))
+  ) {
     return new Error('Archive is password-protected or wrong password provided.');
+  }
+  if (/data error|crc failed|headers error|unexpected end of archive/i.test(combined)) {
+    return new Error(combined || 'Archive data is corrupted or unreadable.');
   }
   // 7z-wasm throws a raw numeric C++ exception pointer (with empty stderr) on encrypted headers (-mhe=on)
   if (!stderrText && (typeof err === 'number' || /^\d+$/.test(rawErrText))) {
@@ -372,18 +379,23 @@ export async function listSevenZipEntries(
     try {
       exitCode = mod.callMain(args) as unknown as number | undefined;
     } catch (err) {
-      throw formatSevenZipError(err, stderrLines, 'Failed to list 7z archive.');
+      throw formatSevenZipError(err, stderrLines, 'Failed to list 7z archive.', Boolean(password));
     }
 
     flushCurrent();
     if (typeof exitCode === 'number' && exitCode !== 0) {
-      throw formatSevenZipError(null, stderrLines, `Failed to list 7z archive (exit code ${exitCode}).`);
+      throw formatSevenZipError(
+        null,
+        stderrLines,
+        `Failed to list 7z archive (exit code ${exitCode}).`,
+        Boolean(password)
+      );
     }
     if (
       entries.length === 0 &&
       stderrLines.some((l) => /error|cannot open|is not archive|wrong password|encrypted/i.test(l))
     ) {
-      throw formatSevenZipError(null, stderrLines, 'Failed to list 7z archive.');
+      throw formatSevenZipError(null, stderrLines, 'Failed to list 7z archive.', Boolean(password));
     }
     return entries;
   } finally {
@@ -419,11 +431,16 @@ export async function extractSevenZipArchive(
     try {
       exitCode = mod.callMain(args) as unknown as number | undefined;
     } catch (err) {
-      throw formatSevenZipError(err, stderrLines, 'Failed to extract 7z archive.');
+      throw formatSevenZipError(err, stderrLines, 'Failed to extract 7z archive.', Boolean(password));
     }
 
     if (typeof exitCode === 'number' && exitCode !== 0) {
-      throw formatSevenZipError(null, stderrLines, `Failed to extract 7z archive (exit code ${exitCode}).`);
+      throw formatSevenZipError(
+        null,
+        stderrLines,
+        `Failed to extract 7z archive (exit code ${exitCode}).`,
+        Boolean(password)
+      );
     }
 
     const entries: ExtractedArchiveEntry[] = [];

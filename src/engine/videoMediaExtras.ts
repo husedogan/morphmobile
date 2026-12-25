@@ -470,6 +470,80 @@ export function buildSlideshowTimelineSpec(
   return {clips, totalDurationSec};
 }
 
+/**
+ * O-2: Generates an FFmpeg filter_complex graph for Ken Burns slideshows whose transitions
+ * (xfade) and total rendered duration match `buildSlideshowTimelineSpec` exactly.
+ */
+export function buildSlideshowFilterGraph(
+  photoCount: number,
+  options?: {
+    perPhotoSec?: number;
+    transitionSec?: number;
+    transition?: SlideshowClipSpec['transition'];
+    fps?: number;
+    width?: number;
+    height?: number;
+  }
+): {filterComplex: string; totalDurationSec: number; transitionSec: number} {
+  const count = Math.max(0, photoCount);
+  const perPhoto = Math.max(1, options?.perPhotoSec ?? 3);
+  const overlap =
+    count > 1 ? Math.min(perPhoto * 0.4, Math.max(0, options?.transitionSec ?? 0.5)) : 0;
+  const transition = options?.transition ?? 'fade';
+  const fps = Math.max(1, Math.round(options?.fps ?? 25));
+  const outW = Math.max(16, Math.round((options?.width ?? 1280) / 2) * 2);
+  const outH = Math.max(16, Math.round((options?.height ?? 720) / 2) * 2);
+  const framesPerSlide = Math.max(fps, Math.round(perPhoto * fps));
+
+  if (count === 0) {
+    return {filterComplex: '', totalDurationSec: 0, transitionSec: 0};
+  }
+
+  const filterParts: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const zoomExpr =
+      i % 2 === 0
+        ? `min(1.0+0.12*on/${framesPerSlide},1.12)`
+        : `max(1.12-0.12*on/${framesPerSlide},1.0)`;
+    filterParts.push(
+      `[${i}:v]scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,zoompan=z='${zoomExpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${framesPerSlide}:s=${outW}x${outH}:fps=${fps},settb=AVTB,fps=${fps},format=yuv420p[v${i}]`
+    );
+  }
+
+  if (count === 1) {
+    filterParts.push('[v0]null[vout]');
+    return {filterComplex: filterParts.join(';'), totalDurationSec: Number(perPhoto.toFixed(2)), transitionSec: 0};
+  }
+
+  if (overlap <= 0) {
+    const concatLabels = Array.from({length: count}, (_, i) => `[v${i}]`).join('');
+    filterParts.push(`${concatLabels}concat=n=${count}:v=1:a=0[vout]`);
+    return {
+      filterComplex: filterParts.join(';'),
+      totalDurationSec: Number((count * perPhoto).toFixed(2)),
+      transitionSec: 0,
+    };
+  }
+
+  const step = Math.max(0.5, perPhoto - overlap);
+  let prevLabel = '[v0]';
+  for (let i = 1; i < count; i++) {
+    const offset = Number((i * step).toFixed(3));
+    const outLabel = i === count - 1 ? '[vout]' : `[xf${i}]`;
+    filterParts.push(
+      `${prevLabel}[v${i}]xfade=transition=${transition}:duration=${Number(overlap.toFixed(3))}:offset=${offset}${outLabel}`
+    );
+    prevLabel = outLabel;
+  }
+
+  const totalDurationSec = Number(((count - 1) * step + perPhoto).toFixed(2));
+  return {
+    filterComplex: filterParts.join(';'),
+    totalDurationSec,
+    transitionSec: overlap,
+  };
+}
+
 // ============================================================================
 // VE-14: Blur / Solid Color Background Fill Filter (16:9 <-> 9:16 <-> 1:1)
 // ============================================================================

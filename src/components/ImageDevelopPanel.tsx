@@ -4,7 +4,7 @@ import {
   applyCloneStamp,
   applyLocalAutoEnhance,
   applySpotHealBrush,
-  upscaleAndSharpenBuffer,
+  upscaleAndSharpenBufferAsync,
 } from '../engine/imageEnhanceOps';
 
 export interface ImageDevelopRecipe {
@@ -472,56 +472,73 @@ export const ImageDevelopPanel: React.FC<ImageDevelopPanelProps> = ({
     }
   };
 
-  // [AI-05] Offline 2x Upscale + Unsharp Mask (strict 4096px cap)
+  // [AI-05] Offline 2x Upscale + Unsharp Mask (O-3: async chunked, in-place sharpen, mobile-safe RAM cap)
   const handleExportUpscaled2x = () => {
     if (!imgEl || upscaling || batchApplying) return;
     setUpscaling(true);
-    window.setTimeout(() => {
+    void (async () => {
+      let upCanvas: HTMLCanvasElement | null = null;
       try {
+        await new Promise((resolve) => setTimeout(resolve, 16));
+        const navMem = (navigator as Navigator & {deviceMemory?: number}).deviceMemory;
+        const isMobileOrLowRam =
+          (typeof navMem === 'number' && navMem <= 4) ||
+          /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || '');
+        const maxEdge = isMobileOrLowRam ? 3072 : 4096;
+        const maxPixels = isMobileOrLowRam ? 8_388_608 : 16_777_216;
+
         const baseCanvas = document.createElement('canvas');
-        renderToCanvas(baseCanvas, imgEl, recipe, spots, clones, false, 2048, true);
+        renderToCanvas(baseCanvas, imgEl, recipe, spots, clones, false, isMobileOrLowRam ? 1536 : 2048, true);
         const bCtx = baseCanvas.getContext('2d');
         if (!bCtx) throw new Error('2D context unavailable');
         const srcData = bCtx.getImageData(0, 0, baseCanvas.width, baseCanvas.height);
         baseCanvas.width = 0;
         baseCanvas.height = 0;
-        const {buffer: upBuf, clamped} = upscaleAndSharpenBuffer(
+
+        const {buffer: upBuf, clamped} = await upscaleAndSharpenBufferAsync(
           {width: srcData.width, height: srcData.height, data: srcData.data},
-          {scale: 2, sharpenAmount: 0.55, maxEdge: 4096}
+          {scale: 2, sharpenAmount: 0.55, maxEdge, maxPixels}
         );
-        const upCanvas = document.createElement('canvas');
+
+        upCanvas = document.createElement('canvas');
         upCanvas.width = upBuf.width;
         upCanvas.height = upBuf.height;
         const uCtx = upCanvas.getContext('2d');
         if (!uCtx) throw new Error('2D context unavailable');
-        const outImg = uCtx.createImageData(upBuf.width, upBuf.height);
-        outImg.data.set(upBuf.data);
-        uCtx.putImageData(outImg, 0, 0);
-        upCanvas.toBlob(
-          (blob) => {
-            upCanvas.width = 0;
-            upCanvas.height = 0;
-            setUpscaling(false);
-            if (!blob) {
-              onShowToast?.(isTr ? '2× büyütme başarısız oldu.' : '2× upscale failed.');
-              return;
-            }
-            const base = file.name.replace(/\.[^/.]+$/, '') || 'morph-photo';
-            onExportBlob(blob, `${base}_2x_${upBuf.width}x${upBuf.height}.jpg`, isTr ? '2× Büyüt & Keskinleştir' : '2× Upscale & Sharpen');
-            if (clamped) {
-              onShowToast?.(
-                isTr ? `Bellek güvenliği için ${upBuf.width}×${upBuf.height}px ile sınırlandı` : `Capped to ${upBuf.width}×${upBuf.height}px for memory safety`
-              );
-            }
-          },
-          'image/jpeg',
-          0.93
+        const outImg = new ImageData(
+          new Uint8ClampedArray(upBuf.data.buffer as ArrayBuffer, upBuf.data.byteOffset, upBuf.data.byteLength),
+          upBuf.width,
+          upBuf.height
         );
+        uCtx.putImageData(outImg, 0, 0);
+
+        const blob = await new Promise<Blob | null>((resolve) =>
+          upCanvas!.toBlob((b) => resolve(b), 'image/jpeg', 0.93)
+        );
+        upCanvas.width = 0;
+        upCanvas.height = 0;
+        upCanvas = null;
+        if (!blob) {
+          onShowToast?.(isTr ? '2× büyütme başarısız oldu.' : '2× upscale failed.');
+          return;
+        }
+        const base = file.name.replace(/\.[^/.]+$/, '') || 'morph-photo';
+        onExportBlob(blob, `${base}_2x_${upBuf.width}x${upBuf.height}.jpg`, isTr ? '2× Büyüt & Keskinleştir' : '2× Upscale & Sharpen');
+        if (clamped) {
+          onShowToast?.(
+            isTr ? `Bellek güvenliği için ${upBuf.width}×${upBuf.height}px ile sınırlandı` : `Capped to ${upBuf.width}×${upBuf.height}px for memory safety`
+          );
+        }
       } catch {
-        setUpscaling(false);
+        if (upCanvas) {
+          upCanvas.width = 0;
+          upCanvas.height = 0;
+        }
         onShowToast?.(isTr ? '2× büyütme başarısız oldu.' : '2× upscale failed.');
+      } finally {
+        setUpscaling(false);
       }
-    }, 20);
+    })();
   };
 
   return (

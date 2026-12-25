@@ -72,11 +72,29 @@ export interface ExtractedEntry {
 }
 
 export function isSafeZipEntryPath(entryName: string): boolean {
+  if (!entryName || entryName.includes('\0')) {
+    return false;
+  }
   const normalized = entryName.replace(/\\/g, '/');
   if (normalized.startsWith('/') || /^[a-zA-Z]:/.test(normalized)) {
     return false;
   }
   return !normalized.split('/').some((seg) => seg === '..');
+}
+
+/**
+ * D-7: Normalizes backslashes to forward slashes and rejects traversal/absolute/NUL archive paths
+ * consistently across ZIP, RAR, and 7z extractors.
+ */
+export function sanitizeArchiveEntryPath(entryPath: string, fallbackName: string): string | null {
+  if (!isSafeZipEntryPath(entryPath)) return null;
+  const normalized = entryPath.replace(/\\/g, '/');
+  const safeParts = normalized
+    .split('/')
+    .map((seg) => seg.trim())
+    .filter((seg) => seg.length > 0 && seg !== '.');
+  if (safeParts.length === 0) return fallbackName;
+  return safeParts.join('_');
 }
 
 export async function extractZipArchive(

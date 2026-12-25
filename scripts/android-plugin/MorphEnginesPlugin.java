@@ -6688,7 +6688,9 @@ public class MorphEnginesPlugin extends Plugin {
         final Context launchCtx = hasActiveActivity ? activity : appCtx;
 
         final java.util.concurrent.atomic.AtomicBoolean launched = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
         final Runnable launchTask = () -> {
+            if (cancelled.get()) return;
             try {
                 android.content.Intent installIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
                 installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
@@ -6735,8 +6737,12 @@ public class MorphEnginesPlugin extends Plugin {
                 }
             });
             try {
-                latch.await(3000L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                boolean completed = latch.await(3000L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (!completed) {
+                    cancelled.set(true);
+                }
             } catch (InterruptedException ignored) {
+                cancelled.set(true);
                 Thread.currentThread().interrupt();
             }
         } else {
@@ -11928,48 +11934,30 @@ public class MorphEnginesPlugin extends Plugin {
 
     @PluginMethod
     public void saveVaultSecret(PluginCall call) {
-        String key = call.getString("key", "").trim();
-        String value = call.getString("value", null);
+        final String key = call.getString("key", "").trim();
+        final String value = call.getString("value", null);
         if (key.isEmpty() || value == null) {
             JSObject res = new JSObject();
             res.put("saved", false);
             call.resolve(res);
             return;
         }
-        Context ctx = getContext();
+        final Context ctx = getContext();
         if (ctx == null) {
             JSObject res = new JSObject();
             res.put("saved", false);
             call.resolve(res);
             return;
         }
-        try {
-            SecretKey secretKey = getOrCreateVaultSecretKeyV2();
-            Cipher cipher = Cipher.getInstance(VAULT_CIPHER_TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey);
-            byte[] iv = cipher.getIV();
-            if (iv == null || iv.length != VAULT_GCM_IV_BYTES) {
-                throw new IllegalStateException("Unexpected GCM IV length from AndroidKeyStore");
-            }
-            byte[] ciphertext = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
-            byte[] combined = new byte[iv.length + ciphertext.length];
-            System.arraycopy(iv, 0, combined, 0, iv.length);
-            System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
-            String encoded = VAULT_V2_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
-            boolean saved = ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(key, encoded)
-                    .commit();
-            JSObject res = new JSObject();
-            res.put("saved", saved);
-            call.resolve(res);
-        } catch (KeyPermanentlyInvalidatedException err) {
-            deleteVaultKeyAlias(VAULT_KEY_ALIAS_V2);
+        executor.execute(() -> {
             try {
-                SecretKey freshKey = getOrCreateVaultSecretKeyV2();
+                SecretKey secretKey = getOrCreateVaultSecretKeyV2();
                 Cipher cipher = Cipher.getInstance(VAULT_CIPHER_TRANSFORMATION);
-                cipher.init(Cipher.ENCRYPT_MODE, freshKey);
+                cipher.init(Cipher.ENCRYPT_MODE, secretKey);
                 byte[] iv = cipher.getIV();
+                if (iv == null || iv.length != VAULT_GCM_IV_BYTES) {
+                    throw new IllegalStateException("Unexpected GCM IV length from AndroidKeyStore");
+                }
                 byte[] ciphertext = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
                 byte[] combined = new byte[iv.length + ciphertext.length];
                 System.arraycopy(iv, 0, combined, 0, iv.length);
@@ -11982,96 +11970,130 @@ public class MorphEnginesPlugin extends Plugin {
                 JSObject res = new JSObject();
                 res.put("saved", saved);
                 call.resolve(res);
-            } catch (Throwable retryErr) {
+            } catch (KeyPermanentlyInvalidatedException err) {
+                deleteVaultKeyAlias(VAULT_KEY_ALIAS_V2);
+                try {
+                    SecretKey freshKey = getOrCreateVaultSecretKeyV2();
+                    Cipher cipher = Cipher.getInstance(VAULT_CIPHER_TRANSFORMATION);
+                    cipher.init(Cipher.ENCRYPT_MODE, freshKey);
+                    byte[] iv = cipher.getIV();
+                    byte[] ciphertext = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+                    byte[] combined = new byte[iv.length + ciphertext.length];
+                    System.arraycopy(iv, 0, combined, 0, iv.length);
+                    System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
+                    String encoded = VAULT_V2_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
+                    boolean saved = ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putString(key, encoded)
+                            .commit();
+                    JSObject res = new JSObject();
+                    res.put("saved", saved);
+                    call.resolve(res);
+                } catch (Throwable retryErr) {
+                    JSObject res = new JSObject();
+                    res.put("saved", false);
+                    call.resolve(res);
+                }
+            } catch (Throwable err) {
                 JSObject res = new JSObject();
                 res.put("saved", false);
                 call.resolve(res);
             }
-        } catch (Throwable err) {
-            JSObject res = new JSObject();
-            res.put("saved", false);
-            call.resolve(res);
-        }
+        });
     }
 
     @PluginMethod
     public void loadVaultSecret(PluginCall call) {
-        String key = call.getString("key", "").trim();
-        JSObject res = new JSObject();
-        res.put("value", JSObject.NULL);
+        final String key = call.getString("key", "").trim();
         if (key.isEmpty()) {
+            JSObject res = new JSObject();
+            res.put("value", JSObject.NULL);
             call.resolve(res);
             return;
         }
-        Context ctx = getContext();
+        final Context ctx = getContext();
         if (ctx == null) {
+            JSObject res = new JSObject();
+            res.put("value", JSObject.NULL);
             call.resolve(res);
             return;
         }
-        String encoded = ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(key, null);
-        if (encoded == null || encoded.isEmpty()) {
-            call.resolve(res);
-            return;
-        }
-        final boolean isV2 = encoded.startsWith(VAULT_V2_PREFIX);
-        final String payloadB64 = isV2 ? encoded.substring(VAULT_V2_PREFIX.length()) : encoded;
-        try {
-            byte[] combined = Base64.decode(payloadB64, Base64.NO_WRAP);
-            if (combined.length <= VAULT_GCM_IV_BYTES) {
-                resetVaultKeyAndClearCorruptEntry(key, false);
+        executor.execute(() -> {
+            JSObject res = new JSObject();
+            res.put("value", JSObject.NULL);
+            String encoded = ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(key, null);
+            if (encoded == null || encoded.isEmpty()) {
                 call.resolve(res);
                 return;
             }
-            byte[] iv = new byte[VAULT_GCM_IV_BYTES];
-            byte[] ciphertext = new byte[combined.length - VAULT_GCM_IV_BYTES];
-            System.arraycopy(combined, 0, iv, 0, VAULT_GCM_IV_BYTES);
-            System.arraycopy(combined, VAULT_GCM_IV_BYTES, ciphertext, 0, ciphertext.length);
+            final boolean isV2 = encoded.startsWith(VAULT_V2_PREFIX);
+            final String payloadB64 = isV2 ? encoded.substring(VAULT_V2_PREFIX.length()) : encoded;
+            try {
+                byte[] combined = Base64.decode(payloadB64, Base64.NO_WRAP);
+                if (combined.length <= VAULT_GCM_IV_BYTES) {
+                    resetVaultKeyAndClearCorruptEntry(key, false);
+                    call.resolve(res);
+                    return;
+                }
+                byte[] iv = new byte[VAULT_GCM_IV_BYTES];
+                byte[] ciphertext = new byte[combined.length - VAULT_GCM_IV_BYTES];
+                System.arraycopy(combined, 0, iv, 0, VAULT_GCM_IV_BYTES);
+                System.arraycopy(combined, VAULT_GCM_IV_BYTES, ciphertext, 0, ciphertext.length);
 
-            SecretKey secretKey = isV2 ? getOrCreateVaultSecretKeyV2() : getLegacyVaultSecretKeyV1();
-            if (secretKey == null) {
+                SecretKey secretKey = isV2 ? getOrCreateVaultSecretKeyV2() : getLegacyVaultSecretKeyV1();
+                if (secretKey == null) {
+                    resetVaultKeyAndClearCorruptEntry(key, false);
+                    call.resolve(res);
+                    return;
+                }
+                Cipher cipher = Cipher.getInstance(VAULT_CIPHER_TRANSFORMATION);
+                cipher.init(Cipher.DECRYPT_MODE, secretKey, new GCMParameterSpec(VAULT_GCM_TAG_BITS, iv));
+                byte[] plain = cipher.doFinal(ciphertext);
+                res.put("value", new String(plain, StandardCharsets.UTF_8));
+                call.resolve(res);
+            } catch (KeyPermanentlyInvalidatedException err) {
+                resetVaultKeyAndClearCorruptEntry(key, true);
+                call.resolve(res);
+            } catch (AEADBadTagException | javax.crypto.BadPaddingException | IllegalArgumentException err) {
                 resetVaultKeyAndClearCorruptEntry(key, false);
                 call.resolve(res);
-                return;
+            } catch (Throwable err) {
+                // O-9: Transient KeyStore/Binder/IO errors must never wipe stored vault secrets.
+                call.resolve(res);
             }
-            Cipher cipher = Cipher.getInstance(VAULT_CIPHER_TRANSFORMATION);
-            cipher.init(Cipher.DECRYPT_MODE, secretKey, new GCMParameterSpec(VAULT_GCM_TAG_BITS, iv));
-            byte[] plain = cipher.doFinal(ciphertext);
-            res.put("value", new String(plain, StandardCharsets.UTF_8));
-            call.resolve(res);
-        } catch (KeyPermanentlyInvalidatedException err) {
-            resetVaultKeyAndClearCorruptEntry(key, true);
-            call.resolve(res);
-        } catch (AEADBadTagException | IllegalArgumentException err) {
-            resetVaultKeyAndClearCorruptEntry(key, false);
-            call.resolve(res);
-        } catch (Throwable err) {
-            resetVaultKeyAndClearCorruptEntry(key, false);
-            call.resolve(res);
-        }
+        });
     }
 
     @PluginMethod
     public void deleteVaultSecret(PluginCall call) {
-        String key = call.getString("key", "").trim();
-        JSObject res = new JSObject();
+        final String key = call.getString("key", "").trim();
         if (key.isEmpty()) {
+            JSObject res = new JSObject();
             res.put("deleted", false);
             call.resolve(res);
             return;
         }
-        Context ctx = getContext();
+        final Context ctx = getContext();
         if (ctx == null) {
+            JSObject res = new JSObject();
             res.put("deleted", false);
             call.resolve(res);
             return;
         }
-        boolean deleted = ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .remove(key)
-                .commit();
-        res.put("deleted", deleted);
-        call.resolve(res);
+        executor.execute(() -> {
+            JSObject res = new JSObject();
+            try {
+                boolean deleted = ctx.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .remove(key)
+                        .commit();
+                res.put("deleted", deleted);
+            } catch (Throwable err) {
+                res.put("deleted", false);
+            }
+            call.resolve(res);
+        });
     }
 
     private boolean isAllowedHashFilePath(Context ctx, File target) {

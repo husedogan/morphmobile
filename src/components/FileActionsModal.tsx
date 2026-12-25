@@ -824,16 +824,34 @@ export const FileActionsModal: React.FC<FileActionsModalProps> = ({
                         onClick={async () => {
                           setPackingLock(true);
                           try {
+                            // O-14: Enforce total RAM cap and read sequentially instead of unbounded concurrent Promise.all.
+                            const MAX_MORPHLOCK_TOTAL_BYTES = 200 * 1024 * 1024;
+                            const declaredTotalBytes = localFiles.reduce(
+                              (sum, f) => sum + (f.file.size || f.size || 0),
+                              0
+                            );
+                            if (declaredTotalBytes > MAX_MORPHLOCK_TOTAL_BYTES) {
+                              onShowToast(
+                                isTr
+                                  ? 'Kapsül toplam boyutu 200 MB bellek sınırını aşıyor. Daha az veya daha küçük dosyalar seçin.'
+                                  : 'Total capsule size exceeds the 200 MB memory limit. Select fewer or smaller files.'
+                              );
+                              return;
+                            }
                             const {packMultiFileMorphLock, estimatePasswordStrength} = await import(
                               '../engine/docOfficeExtras'
                             );
                             const strength = estimatePasswordStrength(lockPass);
-                            const entries = await Promise.all(
-                              localFiles.map(async (f) => ({
-                                name: f.name,
-                                bytes: new Uint8Array(await f.file.arrayBuffer()),
-                              }))
-                            );
+                            const entries: Array<{name: string; bytes: Uint8Array}> = [];
+                            let readTotalBytes = 0;
+                            for (const f of localFiles) {
+                              const bytes = new Uint8Array(await f.file.arrayBuffer());
+                              readTotalBytes += bytes.byteLength;
+                              if (readTotalBytes > MAX_MORPHLOCK_TOTAL_BYTES) {
+                                throw new Error('MORPHLOCK_SIZE_LIMIT');
+                              }
+                              entries.push({name: f.name, bytes});
+                            }
                             const locked = await packMultiFileMorphLock(entries, lockPass);
                             const ab = locked.buffer.slice(
                               locked.byteOffset,
@@ -850,8 +868,16 @@ export const FileActionsModal: React.FC<FileActionsModalProps> = ({
                                 ? `.morphlock kapsülü oluşturuldu (Parola: ${strength.labelTr}).`
                                 : `.morphlock capsule created (Strength: ${strength.labelEn}).`
                             );
-                          } catch {
-                            onShowToast(isTr ? 'Şifreli kapsül oluşturulamadı.' : 'Failed to create encrypted capsule.');
+                          } catch (err) {
+                            if (err instanceof Error && err.message === 'MORPHLOCK_SIZE_LIMIT') {
+                              onShowToast(
+                                isTr
+                                  ? 'Kapsül toplam boyutu 200 MB bellek sınırını aşıyor.'
+                                  : 'Total capsule size exceeds the 200 MB memory limit.'
+                              );
+                            } else {
+                              onShowToast(isTr ? 'Şifreli kapsül oluşturulamadı.' : 'Failed to create encrypted capsule.');
+                            }
                           } finally {
                             setPackingLock(false);
                           }

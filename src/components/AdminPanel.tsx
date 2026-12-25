@@ -82,7 +82,7 @@ import {
 } from '../engine/adminErrorLog';
 import {clearFilmstripCache, getFilmstripCacheStats} from '../engine/filmstripEngine';
 import {DEFAULT_PREFS} from '../engine/libraryDb';
-import {validateImportedPrefsPatch} from '../engine/prefsBackup';
+import {maskAdminPrefsForExport, validateImportedPrefsPatch} from '../engine/prefsBackup';
 import {isNativeApp, probeNativeFfmpegAvailable, saveOrDownloadBlob} from '../engine/nativeBridge';
 import {deleteNleProjectIdb, listNleProjectsIdb} from '../engine/projectStorage';
 import {ServerHealth, checkServerHealth} from '../engine/serverApi';
@@ -1364,12 +1364,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleCopyPrefs = async () => {
     try {
-      const safePrefs = {
-        ...prefs,
-        serverToken: prefs.serverToken ? '***' : '',
-        cobaltApiKey: prefs.cobaltApiKey ? '***' : '',
-        proDlDebridApiKey: prefs.proDlDebridApiKey ? '***' : '',
-      };
+      const safePrefs = maskAdminPrefsForExport(prefs);
       await navigator.clipboard.writeText(JSON.stringify(safePrefs, null, 2));
       setCopiedPrefs(true);
       window.setTimeout(() => setCopiedPrefs(false), 1800);
@@ -1380,12 +1375,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleDownloadPrefsJson = async () => {
-    const safePrefs = {
-      ...prefs,
-      serverToken: prefs.serverToken ? '***' : '',
-      cobaltApiKey: prefs.cobaltApiKey ? '***' : '',
-      proDlDebridApiKey: prefs.proDlDebridApiKey ? '***' : '',
-    };
+    const safePrefs = maskAdminPrefsForExport(prefs);
     const blob = new Blob([JSON.stringify(safePrefs, null, 2)], {type: 'application/json'});
     try {
       const res = await saveOrDownloadBlob(blob, `morph-prefs-v${appVersion}.json`);

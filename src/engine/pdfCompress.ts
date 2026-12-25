@@ -6,6 +6,7 @@
  * stream at the original `PDFRef` without breaking cross-references or touching text layers.
  */
 import {
+  PDFArray,
   PDFDict,
   PDFDocument,
   PDFName,
@@ -73,6 +74,63 @@ function getColorSpaceName(dict: PDFDict): string {
   return '';
 }
 
+/**
+ * K-6: Returns true if the image dictionary has a non-standard `/Decode` array
+ * (e.g. inverted `[1 0]` grayscale or CMYK `[1 0 1 0 1 0 1 0]`) that would invert/corrupt colors on re-encode.
+ */
+function hasNonStandardDecode(dict: PDFDict, expectedComponents: number): boolean {
+  if (!dict.has(PDFName.of('Decode'))) return false;
+  const dec = dict.lookup(PDFName.of('Decode'));
+  if (!(dec instanceof PDFArray) || dec.size() !== expectedComponents * 2) return true;
+  for (let i = 0; i < expectedComponents; i++) {
+    const dMin = dec.lookup(i * 2);
+    const dMax = dec.lookup(i * 2 + 1);
+    if (!(dMin instanceof PDFNumber) || !(dMax instanceof PDFNumber)) return true;
+    if (dMin.asNumber() !== 0 || dMax.asNumber() !== 1) return true;
+  }
+  return false;
+}
+
+/**
+ * K-6: Inspects JPEG SOF0/SOF1/SOF2 frame header to read the encoded channel count (1=Gray, 3=RGB/YCbCr, 4=CMYK).
+ */
+function detectJpegComponents(bytes: Uint8Array): number | null {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let pos = 2;
+  while (pos + 3 < bytes.length) {
+    while (pos < bytes.length && bytes[pos] !== 0xff) pos++;
+    while (pos < bytes.length && bytes[pos] === 0xff) pos++;
+    if (pos >= bytes.length) break;
+    const marker = bytes[pos++];
+    if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue; // standalone
+    if (pos + 1 >= bytes.length) break;
+    const segLen = (bytes[pos] << 8) | bytes[pos + 1];
+    if (segLen < 2 || pos + segLen > bytes.length) break;
+    // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
+    const isSof =
+      (marker >= 0xc0 && marker <= 0xc3) ||
+      (marker >= 0xc5 && marker <= 0xc7) ||
+      (marker >= 0xc9 && marker <= 0xcb) ||
+      (marker >= 0xcd && marker <= 0xcf);
+    if (isSof && segLen >= 8) {
+      return bytes[pos + 7];
+    }
+    pos += segLen;
+  }
+  return null;
+}
+
+function releaseCanvas(canvas: OffscreenCanvas | HTMLCanvasElement | null | undefined): void {
+  if (!canvas) return;
+  try {
+    canvas.width = 0;
+    canvas.height = 0;
+  } catch {
+    // Ignore detached canvas cleanup errors
+  }
+}
+
 async function defaultBrowserEncodeToJpeg(input: {
   kind: 'jpeg' | 'rgb' | 'gray';
   bytes: Uint8Array;
@@ -117,8 +175,9 @@ async function defaultBrowserEncodeToJpeg(input: {
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
       const bmp = await createImageBitmap(new Blob([copy], {type: 'image/jpeg'}));
+      let dst: OffscreenCanvas | HTMLCanvasElement | null = null;
       try {
-        const dst = makeCanvas(targetWidth, targetHeight);
+        dst = makeCanvas(targetWidth, targetHeight);
         const ctx = dst.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
         if (!ctx) return null;
         ctx.fillStyle = '#FFFFFF';
@@ -126,6 +185,8 @@ async function defaultBrowserEncodeToJpeg(input: {
         ctx.drawImage(bmp, 0, 0, targetWidth, targetHeight);
         return await canvasToJpeg(dst, quality);
       } finally {
+        // O-8: Always release temporary canvas buffer & bitmap memory
+        releaseCanvas(dst);
         bmp.close();
       }
     }
@@ -154,25 +215,32 @@ async function defaultBrowserEncodeToJpeg(input: {
     }
 
     const srcCanvas = makeCanvas(width, height);
-    const srcCtx = srcCanvas.getContext('2d') as
-      | CanvasRenderingContext2D
-      | OffscreenCanvasRenderingContext2D
-      | null;
-    if (!srcCtx) return null;
-    srcCtx.putImageData(new ImageData(rgba, width, height), 0, 0);
+    let dstCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;
+    try {
+      const srcCtx = srcCanvas.getContext('2d') as
+        | CanvasRenderingContext2D
+        | OffscreenCanvasRenderingContext2D
+        | null;
+      if (!srcCtx) return null;
+      srcCtx.putImageData(new ImageData(rgba, width, height), 0, 0);
 
-    if (targetWidth === width && targetHeight === height) {
-      return await canvasToJpeg(srcCanvas, quality);
+      if (targetWidth === width && targetHeight === height) {
+        return await canvasToJpeg(srcCanvas, quality);
+      }
+
+      dstCanvas = makeCanvas(targetWidth, targetHeight);
+      const dstCtx = dstCanvas.getContext('2d') as
+        | CanvasRenderingContext2D
+        | OffscreenCanvasRenderingContext2D
+        | null;
+      if (!dstCtx) return null;
+      dstCtx.drawImage(srcCanvas as CanvasImageSource, 0, 0, targetWidth, targetHeight);
+      return await canvasToJpeg(dstCanvas, quality);
+    } finally {
+      // O-8: Release both source and destination temporary canvases
+      releaseCanvas(dstCanvas);
+      releaseCanvas(srcCanvas);
     }
-
-    const dstCanvas = makeCanvas(targetWidth, targetHeight);
-    const dstCtx = dstCanvas.getContext('2d') as
-      | CanvasRenderingContext2D
-      | OffscreenCanvasRenderingContext2D
-      | null;
-    if (!dstCtx) return null;
-    dstCtx.drawImage(srcCanvas as CanvasImageSource, 0, 0, targetWidth, targetHeight);
-    return await canvasToJpeg(dstCanvas, quality);
   } catch {
     return null;
   }
@@ -248,8 +316,27 @@ export async function compressPdfBytes(
         continue;
       }
 
+      // K-6: Validate ColorSpace and /Decode for BOTH DCTDecode and Flate/Raw images.
+      // Reject DeviceCMYK, ICCBased, Indexed, Separation, and inverted/non-standard /Decode arrays.
+      const csName = getColorSpaceName(dict);
+      if (csName !== 'DeviceRGB' && csName !== 'DeviceGray') {
+        imagesSkipped++;
+        continue;
+      }
+      const srcComponents = csName === 'DeviceGray' ? 1 : 3;
+      if (hasNonStandardDecode(dict, srcComponents)) {
+        imagesSkipped++;
+        continue;
+      }
+
       let jpegBytes: Uint8Array | null = null;
       if (isDct) {
+        // Double-check SOF header on JPEG payloads so mislabeled CMYK JPEGs are never mangled
+        const srcJpegChannels = detectJpegComponents(rawContents);
+        if (srcJpegChannels !== null && srcJpegChannels !== 1 && srcJpegChannels !== 3) {
+          imagesSkipped++;
+          continue;
+        }
         jpegBytes = await encoder({
           kind: 'jpeg',
           bytes: rawContents,
@@ -260,13 +347,7 @@ export async function compressPdfBytes(
           quality,
         });
       } else if (isFlateOrRaw) {
-        const csName = getColorSpaceName(dict);
-        const kind =
-          csName === 'DeviceRGB' ? 'rgb' : csName === 'DeviceGray' ? 'gray' : null;
-        if (!kind) {
-          imagesSkipped++;
-          continue;
-        }
+        const kind = csName === 'DeviceRGB' ? 'rgb' : 'gray';
         try {
           const decoded =
             filters.length === 0
@@ -304,12 +385,20 @@ export async function compressPdfBytes(
         continue;
       }
 
+      // K-6: Detect actual output JPEG channel count; never bloat/convert a DeviceGray JPEG into 3-channel DeviceRGB
+      const outChannels = detectJpegComponents(jpegBytes);
+      if (isDct && csName === 'DeviceGray' && outChannels !== 1) {
+        imagesSkipped++;
+        continue;
+      }
+      const outColorSpace = outChannels === 1 ? 'DeviceGray' : 'DeviceRGB';
+
       const newDict = doc.context.obj({
         Type: PDFName.of('XObject'),
         Subtype: PDFName.of('Image'),
         Width: PDFNumber.of(targetWidth),
         Height: PDFNumber.of(targetHeight),
-        ColorSpace: PDFName.of('DeviceRGB'),
+        ColorSpace: PDFName.of(outColorSpace),
         BitsPerComponent: PDFNumber.of(8),
         Filter: PDFName.of('DCTDecode'),
         Length: PDFNumber.of(jpegBytes.byteLength),
@@ -321,14 +410,15 @@ export async function compressPdfBytes(
   }
 
   const saved = new Uint8Array(await doc.save({useObjectStreams: true}));
-  const finalBytes =
-    imagesProcessed === 0 && saved.byteLength >= inputBytes.byteLength ? inputBytes : saved;
+  // O-7: Never return a larger PDF than the input, even if some images were processed
+  const grewOrSame = saved.byteLength >= inputBytes.byteLength;
+  const finalBytes = grewOrSame ? inputBytes : saved;
 
   return {
     bytes: finalBytes,
     originalBytes: inputBytes.byteLength,
     compressedBytes: finalBytes.byteLength,
-    imagesProcessed,
+    imagesProcessed: grewOrSame ? 0 : imagesProcessed,
     imagesSkipped,
   };
 }

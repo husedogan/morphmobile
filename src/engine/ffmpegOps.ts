@@ -58,7 +58,7 @@ function scheduleFfmpegIdleRelease(): void {
   }, FFMPEG_IDLE_RELEASE_MS);
 }
 
-function enqueueFfmpegJob<T>(task: () => Promise<T>): Promise<T> {
+export function enqueueFfmpegJob<T>(task: () => Promise<T>): Promise<T> {
   if (ffmpegIdleTimer !== null) {
     clearTimeout(ffmpegIdleTimer);
     ffmpegIdleTimer = null;
@@ -650,7 +650,7 @@ export interface FfmpegWatchdogOptions {
   silentTimeoutLog?: boolean;
 }
 
-async function execFfmpegWithWatchdog(
+export async function execFfmpegWithWatchdog(
   ffmpeg: StudioFfmpegLike,
   args: string[],
   timeoutOrOpts: number | FfmpegWatchdogOptions = {}
@@ -964,6 +964,47 @@ async function getFFmpeg(onStatus?: (msg: string) => void): Promise<FFmpeg> {
   } catch (err) {
     ffmpegLoading = null;
     throw err;
+  }
+}
+
+/**
+ * K-6: Serializes all auxiliary WASM FFmpeg jobs (VideoExtras, MediaConverters, AudioPro)
+ * through the shared singleton queue so concurrent `new FFmpeg()` instances never OOM mobile WebView.
+ */
+export function runQueuedWasmFfmpeg<T>(
+  task: (ffmpeg: FFmpeg) => Promise<T>,
+  onStatus?: (msg: string) => void
+): Promise<T> {
+  return enqueueFfmpegJob(async () => {
+    const ff = await getFFmpeg(onStatus);
+    return await task(ff);
+  });
+}
+
+export function buildColorFilterPresetStr(preset: string | undefined): string | null {
+  if (!preset || preset === 'orig' || preset === 'none') return null;
+  switch (preset) {
+    case 'cinema':
+    case 'cinematic':
+      return 'eq=contrast=1.14:saturation=0.88:brightness=-0.02,colorbalance=rs=-0.04:bs=0.06:rh=0.05:bh=-0.04';
+    case 'vintage':
+      return 'eq=contrast=0.94:saturation=0.72:brightness=0.03,colorbalance=rs=0.08:gs=0.03:bs=-0.08';
+    case 'warm':
+      return 'colorbalance=rs=0.09:rm=0.06:rh=0.04:bs=-0.07:bm=-0.05';
+    case 'cold':
+    case 'cool':
+      return 'colorbalance=bs=0.10:bm=0.06:bh=0.05:rs=-0.06:rm=-0.04';
+    case 'bw':
+    case 'noir':
+      return 'hue=s=0,eq=contrast=1.15';
+    case 'film':
+      return 'eq=contrast=1.10:saturation=0.92:gamma=1.05,colorbalance=gs=0.03:bh=-0.03';
+    case 'retro':
+      return 'eq=contrast=1.08:saturation=1.18,colorbalance=rs=0.06:gm=-0.04:bs=0.05';
+    case 'vivid':
+      return 'eq=contrast=1.14:saturation=1.38';
+    default:
+      return null;
   }
 }
 
@@ -3962,27 +4003,7 @@ async function runLocalFfmpegToolInternal(
         return `format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='${alphaExpr}'`;
       };
 
-      const buildColorFilterPresetStr = (preset: string | undefined): string | null => {
-        if (!preset || preset === 'orig') return null;
-        switch (preset) {
-          case 'cinema':
-            return 'eq=contrast=1.14:saturation=0.88:brightness=-0.02,colorbalance=rs=-0.04:bs=0.06:rh=0.05:bh=-0.04';
-          case 'vintage':
-            return 'eq=contrast=0.94:saturation=0.72:brightness=0.03,colorbalance=rs=0.08:gs=0.03:bs=-0.08';
-          case 'warm':
-            return 'colorbalance=rs=0.09:rm=0.06:rh=0.04:bs=-0.07:bm=-0.05';
-          case 'cold':
-            return 'colorbalance=bs=0.10:bm=0.06:bh=0.05:rs=-0.06:rm=-0.04';
-          case 'bw':
-            return 'hue=s=0,eq=contrast=1.15';
-          case 'film':
-            return 'eq=contrast=1.10:saturation=0.92:gamma=1.05,colorbalance=gs=0.03:bh=-0.03';
-          case 'retro':
-            return 'eq=contrast=1.08:saturation=1.18,colorbalance=rs=0.06:gm=-0.04:bs=0.05';
-          default:
-            return null;
-        }
-      };
+      // O-1: Reuse exported buildColorFilterPresetStr so Preview and Export presets stay synchronized.
 
       // [Roadmap Stage 2 #1, #3] Supports global + per-clip Color Grading, Color Filter Preset, Selective HSL, RGB Tone Curves & Real 3D .cube LUT (`lut3d`)
       const buildColorGradeFilters = (

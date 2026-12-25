@@ -14,17 +14,22 @@ const {packMultiFileMorphLock} = await tsImport('../src/engine/docOfficeExtras.t
 
 test('beta.16 Kritik #1: Slideshow FFmpeg passes single-frame inputs with framesPerSlide-normalized zoompan and guards empty plan export', () => {
   const src = fs.readFileSync(path.join(ROOT, 'src/components/VideoExtrasDrawer.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const engineSrc = fs.readFileSync(path.join(ROOT, 'src/engine/videoMediaExtras.ts'), 'utf8').replace(/\r\n/g, '\n');
 
   assert.ok(
     !src.includes("'-loop', '1', '-t', String(slideDuration)"),
     'Slideshow must not combine -loop 1 -t with zoompan (causes N^2 frame explosion)'
   );
   assert.ok(
-    src.includes("min(1.0+0.12*on/${framesPerSlide},1.12)"),
+    src.includes('buildSlideshowFilterGraph('),
+    'VideoExtrasDrawer should delegate slideshow filter graph generation to buildSlideshowFilterGraph'
+  );
+  assert.ok(
+    engineSrc.includes("min(1.0+0.12*on/${framesPerSlide},1.12)"),
     'Zoom-in expression must normalize by framesPerSlide'
   );
   assert.ok(
-    src.includes("max(1.12-0.12*on/${framesPerSlide},1.0)"),
+    engineSrc.includes("max(1.12-0.12*on/${framesPerSlide},1.0)"),
     'Zoom-out expression must normalize by framesPerSlide'
   );
   assert.ok(

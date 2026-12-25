@@ -10,6 +10,7 @@ import {
 import {DiagnosticSession} from './downloadDiagnostics';
 import {BROWSER_USER_AGENT, ResolvedMediaTarget, sanitizeSuggestedBase} from './mediaUrlResolver';
 import {isNativeApp} from './nativeBridge';
+import {getOwnApiHeaders} from './serverApi';
 
 export type NetworkConnectionKind = 'wifi' | 'cellular' | 'ethernet' | 'none' | 'unknown';
 
@@ -1064,7 +1065,7 @@ export async function resolveViaCobaltEngine(
   // Web mode: route via server-side /api/cobalt-proxy so custom Cobalt instances never fail CORS
   const proxyRes = await fetch('/api/cobalt-proxy', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: getOwnApiHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify({
       cobaltUrl: normalizedBase,
       apiKey: cobaltApiKey?.trim() || '',
