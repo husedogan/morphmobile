@@ -95,3 +95,39 @@ test('BUG-02: single-line edit in narrow box auto-scales instead of wrapping int
   assert.equal(ops.length, 1, `Expected 1 single-line op (no stacked wrap), got ${ops.length}`);
   assert.ok(ops[0].fontSize < 10, `Expected auto-scaled fontSize < 10 to fit narrow box, got ${ops[0].fontSize}`);
 });
+
+test('Android WebView font floor & sub-6pt invoice preservation + transform:scale overlay shield', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const root = process.cwd();
+
+  // 1) Sub-6pt (5pt) invoice text preserves exact 5pt instead of clamping to 6pt
+  const tinyBlocks = extractEditableTextLines(
+    [{str: 'e-Arşiv', transform: [5, 0, 0, 5, 40, 200], width: 22, height: 5, fontName: 'f_serif'}],
+    595,
+    842,
+    1,
+    {f_serif: {fontFamily: 'Times New Roman, sans-serif'}}
+  );
+  assert.equal(tinyBlocks.length, 1);
+  assert.equal(tinyBlocks[0].fontSize, 5);
+
+  // 2) prepare-android.mjs (and generated MainActivity.java when present) disable WebView 8px font floor & system textZoom
+  const targets = ['scripts/prepare-android.mjs'];
+  const genMainActivity = 'android/app/src/main/java/com/morphstudio/app/MainActivity.java';
+  if (fs.existsSync(path.join(root, genMainActivity))) {
+    targets.push(genMainActivity);
+  }
+  for (const rel of targets) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.ok(src.includes('setMinimumFontSize(1)'), `${rel} must setMinimumFontSize(1)`);
+    assert.ok(src.includes('setMinimumLogicalFontSize(1)'), `${rel} must setMinimumLogicalFontSize(1)`);
+    assert.ok(src.includes('setTextZoom(100)'), `${rel} must setTextZoom(100)`);
+  }
+
+  // 3) PdfDirectEditModal uses transform:scale unscaled PDF pt overlay + single-row rail + 400% zoom
+  const modalSrc = fs.readFileSync(path.join(root, 'src/components/PdfDirectEditModal.tsx'), 'utf8');
+  assert.ok(modalSrc.includes('transform: `scale(${scaleRatio})`'), 'overlay must use transform: scale(scaleRatio)');
+  assert.ok(modalSrc.includes("transformOrigin: 'top left'"), 'overlay must anchor transformOrigin top left');
+  assert.ok(modalSrc.includes('Math.min(400, z + 25)'), 'zoom max must be 400%');
+});

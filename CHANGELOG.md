@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.28] - Pre-release
+
+### Fixed
+- **Android WebView 2–3× Oversized PDF Overlay Text (`MainActivity.java`, `scripts/prepare-android.mjs`, `PdfDirectEditModal.tsx`, `pdfTextEdit.ts`):** Disabled Android WebView's default 8px minimum font floor and system font zoom via `setMinimumFontSize(1)`, `setMinimumLogicalFontSize(1)`, and `setTextZoom(100)`, rendered PDF text overlays in true unscaled PDF `pt` space wrapped with `transform: scale(scaleRatio)` (`transformOrigin: 'top left'`) for pixel-exact alignment across all devices, and lowered the minimum font clamp from `6pt` to `3pt`.
+- **Mobile-First PDF Direct Editor UX (`PdfDirectEditModal.tsx`):** Replaced the wrapping 3–4 row top mode strip with a single-row horizontally scrollable rail that collapses while editing text, added smart auto-zoom (`175%–300%`) and `visualViewport`-aware recentering when tapping tiny invoice cells, raised max zoom to `400%`, and compacted the bottom formatting bar into a single sticky row with functional state updates.
+
 ## [1.4.9-beta.27] - Pre-release
 
 ### Fixed

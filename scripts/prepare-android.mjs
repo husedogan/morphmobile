@@ -929,6 +929,9 @@ public class MainActivity extends BridgeActivity {
                 wv.getSettings().setSupportZoom(false);
                 wv.getSettings().setBuiltInZoomControls(false);
                 wv.getSettings().setDisplayZoomControls(false);
+                wv.getSettings().setMinimumFontSize(1);
+                wv.getSettings().setMinimumLogicalFontSize(1);
+                wv.getSettings().setTextZoom(100);
             }
             wv.setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
                 @Override

@@ -269,7 +269,7 @@ export function extractEditableTextLines(
     if (!str.trim() || !Array.isArray(it.transform) || it.transform.length < 6) continue;
     const t = hasVp ? multiplyTransform(viewportTransform!, it.transform) : it.transform;
     const [a, b, c, d, tx, ty] = t;
-    const fontSize = Math.max(6, Math.hypot(c, d) || Math.hypot(a, b) || it.height || 12);
+    const fontSize = Math.max(3, Math.hypot(c, d) || Math.hypot(a, b) || it.height || 12);
     const w = Math.max(fontSize * 0.4, it.width || str.length * fontSize * 0.52);
     const h = Math.max(fontSize * 1.15, it.height || fontSize * 1.15);
     runs.push({

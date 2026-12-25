@@ -343,18 +343,15 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   useEffect(() => {
     const ta = inPlaceTextareaRef.current;
     if (!ta || !activeEdit) return;
-    const stageH = stageRef.current?.getBoundingClientRect().height || 0;
-    const blockHeightPx = stageH > 0 ? activeEdit.rect.h * stageH : 0;
+    const blockHeightPt = activeEdit.rect.h * Math.max(1, pageSizeRef.current.h);
     const isMultiLine =
       activeEdit.newText.includes('\n') || activeEdit.originalText.includes('\n');
     if (!isMultiLine) {
-      // Single-line cell: lock height to the cell box without resetting height='0px' (preserves Android IME composition)
-      if (blockHeightPx > 0) {
-        ta.style.height = `${Math.max(Math.ceil(blockHeightPx), 4)}px`;
-      }
+      // Single-line cell in unscaled PDF pt space (scaled by transform: scale(scaleRatio))
+      ta.style.height = `${Math.max(Math.ceil(blockHeightPt), 4)}px`;
       return;
     }
-    const targetH = Math.max(ta.scrollHeight, Math.ceil(blockHeightPx), 4);
+    const targetH = Math.max(ta.scrollHeight, Math.ceil(blockHeightPt), 4);
     if (ta.style.height !== `${targetH}px`) {
       ta.style.height = `${targetH}px`;
     }
@@ -374,11 +371,22 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     const ta = inPlaceTextareaRef.current;
     if (!ta || !activeEdit) return;
     ta.focus();
-    try {
-      ta.scrollIntoView({block: 'nearest', behavior: 'smooth'});
-    } catch {
-      // ignore unsupported scrollIntoView options
-    }
+    const recenter = () => {
+      try {
+        ta.scrollIntoView({block: 'center', inline: 'center', behavior: 'smooth'});
+      } catch {
+        try {
+          ta.scrollIntoView();
+        } catch {
+          // ignore
+        }
+      }
+    };
+    recenter();
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv) return;
+    vv.addEventListener('resize', recenter);
+    return () => vv.removeEventListener('resize', recenter);
   }, [activeEdit?.id]);
 
   useEffect(() => {
@@ -648,7 +656,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       newText: block.text,
       bgColor: sampled.bgColor,
       textColor: sampled.textColor,
-      fontSize: Math.max(6, Math.min(96, Math.round(block.fontSize * 10) / 10)),
+      fontSize: Math.max(3, Math.min(96, Math.round(block.fontSize * 10) / 10)),
       fontFamily: block.fontFamily,
       bold: block.bold,
       italic: block.italic,
@@ -658,6 +666,20 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       userModifiedStyle: false,
     };
     setActiveEdit(baseEdit);
+
+    // Smart auto-zoom on mobile when tapping tiny invoice text (< 11px visually)
+    const liveStageW =
+      stageWidthPx > 0
+        ? stageWidthPx
+        : stageRef.current?.getBoundingClientRect().width || pageSizeRef.current.w;
+    const curScale = liveStageW / Math.max(1, pageSizeRef.current.w);
+    const renderedPx = baseEdit.fontSize * curScale;
+    if (renderedPx > 0 && renderedPx < 11 && zoomPct < 250) {
+      const baseScaleAt100 = curScale / Math.max(0.5, zoomPct / 100);
+      const neededZoom = Math.ceil((13 / Math.max(0.1, baseEdit.fontSize * baseScaleAt100)) * 4) * 25;
+      const targetZoom = Math.max(zoomPct, Math.min(300, Math.max(175, neededZoom)));
+      if (targetZoom > zoomPct) setZoomPct(targetZoom);
+    }
 
     const targetId = block.id;
     const targetPage = pageNumber;
@@ -674,12 +696,12 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
           // Do not mutate style/size while the user has already started typing or changed styles
           if (cur.newText !== cur.originalText) return cur;
           const probedSizeConsistent =
-            probed.fontSize >= 6 &&
+            probed.fontSize >= 3 &&
             probed.fontSize <= Math.max(baseFontSize * 1.35, baseFontSize + 4) &&
             probed.fontSize >= baseFontSize * 0.65;
           const nextFontSize =
             !cur.userModifiedFontSize && probedSizeConsistent
-              ? Math.max(6, Math.min(96, Math.round(probed.fontSize * 10) / 10))
+              ? Math.max(3, Math.min(96, Math.round(probed.fontSize * 10) / 10))
               : cur.fontSize;
           return {
             ...cur,
@@ -1266,8 +1288,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         </div>
       )}
 
-      {/* Mode Strip (wraps cleanly without cramped grid columns) */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
+      {/* Mode Strip: single-row horizontally scrollable rail (collapses while activeEdit is open to maximize mobile canvas) */}
+      {!activeEdit && (
+      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar border-b border-[var(--line)] bg-[var(--inset)] px-2.5 py-1.5">
         {(
           [
             {id: 'edit_text', icon: Type, tr: 'Metin Düzenle', en: 'Edit Text'},
@@ -1372,6 +1395,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Secondary Sub-Options for Shape / Stamp */}
       {toolMode === 'shape' && (
@@ -1634,7 +1658,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
           <span className="min-w-[42px] text-center font-mono-num text-[var(--ink)]">{zoomPct}%</span>
           <button
             type="button"
-            onClick={() => setZoomPct((z) => Math.min(250, z + 25))}
+            onClick={() => setZoomPct((z) => Math.min(400, z + 25))}
             aria-label={isTr ? 'Yakınlaştır' : 'Zoom in'}
             className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink)] hover:bg-[var(--surface)]"
           >
@@ -1840,16 +1864,18 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                   style={{
                     left: `${ed.rect.x * 100}%`,
                     top: `${ed.rect.y * 100}%`,
-                    width: `${ed.rect.w * 100}%`,
-                    minHeight: `${ed.rect.h * 100}%`,
+                    width: `${(ed.rect.w * Math.max(1, pageSizeRef.current.w)).toFixed(2)}px`,
+                    minHeight: `${(ed.rect.h * Math.max(1, pageSizeRef.current.h)).toFixed(2)}px`,
                     maxHeight:
                       ed.newText.includes('\n') || ed.originalText.includes('\n')
                         ? undefined
-                        : `${ed.rect.h * 100}%`,
+                        : `${(ed.rect.h * Math.max(1, pageSizeRef.current.h)).toFixed(2)}px`,
+                    transform: `scale(${scaleRatio})`,
+                    transformOrigin: 'top left',
                     backgroundColor: ed.bgColor && ed.bgColor !== 'transparent' ? ed.bgColor : 'transparent',
                     color: ed.textColor,
                     fontFamily: resolvePreviewFontFamily(ed.fontFamily),
-                    fontSize: `${Math.max(2, ed.fontSize * scaleRatio).toFixed(2)}px`,
+                    fontSize: `${Math.max(3, ed.fontSize).toFixed(2)}px`,
                     fontWeight: ed.bold ? 700 : 400,
                     fontStyle: ed.italic ? 'italic' : 'normal',
                     WebkitTextSizeAdjust: 'none',
@@ -1861,17 +1887,20 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
               );
             })}
 
-            {/* C1: In-Place On-Page Overlay Text Editor */}
+            {/* C1: In-Place On-Page Overlay Text Editor (unscaled PDF pt + transform:scale immune to WebView min-font-size) */}
             {activeEdit && activeEdit.pageNumber === pageNumber && (() => {
+              const pageW = Math.max(1, pageSizeRef.current.w);
+              const pageH = Math.max(1, pageSizeRef.current.h);
               const liveStageW =
                 stageWidthPx > 0
                   ? stageWidthPx
-                  : stageRef.current?.getBoundingClientRect().width || pageSizeRef.current.w;
-              const scaleRatio = liveStageW / Math.max(1, pageSizeRef.current.w);
-              const pxFontSize = Math.max(2, activeEdit.fontSize * scaleRatio);
+                  : stageRef.current?.getBoundingClientRect().width || pageW;
+              const scaleRatio = liveStageW / pageW;
               const boxWidthPct = activeEdit.isNewBox
                 ? Math.max(activeEdit.rect.w * 100, 16)
                 : activeEdit.rect.w * 100;
+              const boxWidthPt = (boxWidthPct / 100) * pageW;
+              const boxHeightPt = activeEdit.rect.h * pageH;
               const veilBg =
                 activeEdit.bgColor && activeEdit.bgColor !== 'transparent'
                   ? activeEdit.bgColor
@@ -1917,12 +1946,14 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     style={{
                       left: `${activeEdit.rect.x * 100}%`,
                       top: `${activeEdit.rect.y * 100}%`,
-                      width: `${boxWidthPct}%`,
-                      minHeight: `${activeEdit.rect.h * 100}%`,
+                      width: `${boxWidthPt.toFixed(2)}px`,
+                      minHeight: `${boxHeightPt.toFixed(2)}px`,
+                      transform: `scale(${scaleRatio})`,
+                      transformOrigin: 'top left',
                       backgroundColor: 'transparent',
                       color: activeEdit.textColor,
                       fontFamily: resolvePreviewFontFamily(activeEdit.fontFamily),
-                      fontSize: `${pxFontSize.toFixed(2)}px`,
+                      fontSize: `${Math.max(3, activeEdit.fontSize).toFixed(2)}px`,
                       lineHeight: 1.15,
                       fontWeight: activeEdit.bold ? 700 : 400,
                       fontStyle: activeEdit.italic ? 'italic' : 'normal',
@@ -2266,61 +2297,68 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         </div>
       </div>
 
-      {/* C1: Compact Bottom Formatting Bar (never blocks page; text is edited in-place above) */}
+      {/* C1: Single-Row Compact Bottom Formatting Bar (never blocks page; text is edited in-place above) */}
       {activeEdit && (
-        <div className="border-t border-[var(--line)] bg-[var(--surface)] px-2.5 py-2 pb-[calc(var(--morph-safe-bottom,0px)+0.5rem)] shadow-xl">
-          <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <div className="border-t border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 pb-[calc(var(--morph-safe-bottom,0px)+0.375rem)] shadow-xl">
+          <div className="mx-auto flex max-w-3xl flex-nowrap items-center justify-between gap-1.5">
+            <div className="flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar text-xs">
               {/* Font size stepper */}
-              <div className="flex items-center rounded-xl border border-[var(--line)] bg-[var(--inset)] p-0.5">
+              <div className="flex shrink-0 items-center rounded-xl border border-[var(--line)] bg-[var(--inset)] p-0.5">
                 <button
                   type="button"
                   aria-label={isTr ? 'Punto küçült' : 'Decrease font size'}
                   onClick={() =>
-                    setActiveEdit({
-                      ...activeEdit,
-                      fontSize: Math.max(6, Math.round((activeEdit.fontSize - 1) * 10) / 10),
-                      userModifiedFontSize: true,
-                    })
+                    setActiveEdit((cur) =>
+                      cur
+                        ? {
+                            ...cur,
+                            fontSize: Math.max(3, Math.round((cur.fontSize - 1) * 10) / 10),
+                            userModifiedFontSize: true,
+                          }
+                        : cur
+                    )
                   }
-                  className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--ink)] hover:bg-[var(--surface)]"
+                  className="flex h-9 w-8 items-center justify-center rounded-lg text-[var(--ink)] hover:bg-[var(--surface)]"
                 >
                   <Minus className="h-3.5 w-3.5" />
                 </button>
                 <input
                   type="number"
-                  min={6}
+                  min={3}
                   max={72}
+                  step={0.5}
                   aria-label={isTr ? 'Punto boyutu' : 'Font size'}
                   value={activeEdit.fontSize}
-                  onChange={(e) =>
-                    setActiveEdit({
-                      ...activeEdit,
-                      fontSize: Math.max(6, Math.min(72, Number(e.target.value) || 12)),
-                      userModifiedFontSize: true,
-                    })
-                  }
-                  className="w-12 bg-transparent text-center font-mono-num text-xs font-bold text-[var(--ink)] outline-none"
+                  onChange={(e) => {
+                    const nextSz = Math.max(3, Math.min(72, Number(e.target.value) || 8));
+                    setActiveEdit((cur) =>
+                      cur ? {...cur, fontSize: nextSz, userModifiedFontSize: true} : cur
+                    );
+                  }}
+                  className="w-10 bg-transparent text-center font-mono-num text-xs font-bold text-[var(--ink)] outline-none"
                 />
                 <button
                   type="button"
                   aria-label={isTr ? 'Punto büyüt' : 'Increase font size'}
                   onClick={() =>
-                    setActiveEdit({
-                      ...activeEdit,
-                      fontSize: Math.min(72, Math.round((activeEdit.fontSize + 1) * 10) / 10),
-                      userModifiedFontSize: true,
-                    })
+                    setActiveEdit((cur) =>
+                      cur
+                        ? {
+                            ...cur,
+                            fontSize: Math.min(72, Math.round((cur.fontSize + 1) * 10) / 10),
+                            userModifiedFontSize: true,
+                          }
+                        : cur
+                    )
                   }
-                  className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--ink)] hover:bg-[var(--surface)]"
+                  className="flex h-9 w-8 items-center justify-center rounded-lg text-[var(--ink)] hover:bg-[var(--surface)]"
                 >
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
 
               {/* Ink color */}
-              <label className="flex h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5">
-                <span className="text-[11px] font-semibold text-[var(--muted)]">{isTr ? 'Renk' : 'Color'}</span>
+              <label className="flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2">
                 <input
                   type="color"
                   aria-label={isTr ? 'Metin rengi' : 'Text color'}
@@ -2345,7 +2383,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     cur ? {...cur, bold: !cur.bold, userModifiedStyle: true} : cur
                   )
                 }
-                className={`flex h-11 min-w-[44px] items-center justify-center rounded-xl px-3 text-sm font-extrabold ${
+                className={`flex h-10 min-w-[38px] shrink-0 items-center justify-center rounded-xl px-2.5 text-sm font-extrabold ${
                   activeEdit.bold
                     ? 'morph-accent-btn'
                     : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
@@ -2364,7 +2402,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     cur ? {...cur, italic: !cur.italic, userModifiedStyle: true} : cur
                   )
                 }
-                className={`flex h-11 min-w-[44px] items-center justify-center rounded-xl px-3 font-serif text-sm italic font-bold ${
+                className={`flex h-10 min-w-[38px] shrink-0 items-center justify-center rounded-xl px-2.5 font-serif text-sm italic font-bold ${
                   activeEdit.italic
                     ? 'morph-accent-btn'
                     : 'border border-[var(--line)] bg-[var(--inset)] text-[var(--muted)]'
@@ -2374,24 +2412,20 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              {activeEdit.newText.includes('\n') && (
-                <span className="hidden text-[11px] text-[var(--muted)] sm:inline">
-                  {isTr ? 'Alt satırlar kayıtta aşağı kaydırılır' : 'Lower lines reflow on save'}
-                </span>
-              )}
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 onClick={() => setActiveEdit(null)}
-                className="flex h-11 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-3 text-xs font-semibold text-[var(--ink)]"
+                aria-label={isTr ? 'İptal' : 'Cancel'}
+                className="flex h-10 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--inset)] px-2.5 text-xs font-semibold text-[var(--ink)]"
               >
                 <X className="h-3.5 w-3.5" />
-                <span>{isTr ? 'İptal' : 'Cancel'}</span>
+                <span className="hidden sm:inline">{isTr ? 'İptal' : 'Cancel'}</span>
               </button>
               <button
                 type="button"
                 onClick={commitActiveEdit}
-                className="morph-accent-btn flex h-11 items-center gap-1.5 rounded-xl px-4 text-xs font-bold"
+                className="morph-accent-btn flex h-10 items-center gap-1 rounded-xl px-3 text-xs font-bold"
               >
                 <Check className="h-4 w-4" />
                 <span>{isTr ? 'Uygula' : 'Apply'}</span>
