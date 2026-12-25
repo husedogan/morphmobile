@@ -1857,9 +1857,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                   className={`absolute box-border leading-[1.15] ${
                     ed.newText.includes('\n') || ed.originalText.includes('\n')
                       ? 'whitespace-pre-wrap break-normal'
-                      : ed.userModifiedFontSize
-                        ? 'overflow-visible whitespace-nowrap'
-                        : 'overflow-hidden whitespace-nowrap'
+                      : 'overflow-visible whitespace-nowrap'
                   } ${
                     toolMode === 'eraser'
                       ? 'cursor-pointer'
@@ -1870,10 +1868,15 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                   style={{
                     left: `${ed.rect.x * 100}%`,
                     top: `${ed.rect.y * 100}%`,
-                    width: `${(ed.rect.w * Math.max(1, pageSizeRef.current.w)).toFixed(2)}px`,
+                    minWidth: `${(ed.rect.w * Math.max(1, pageSizeRef.current.w)).toFixed(2)}px`,
+                    width:
+                      ed.newText.includes('\n') || ed.originalText.includes('\n')
+                        ? `${(ed.rect.w * Math.max(1, pageSizeRef.current.w)).toFixed(2)}px`
+                        : 'max-content',
+                    maxWidth: `${Math.max(24, Math.max(1, pageSizeRef.current.w) - ed.rect.x * Math.max(1, pageSizeRef.current.w) - 4).toFixed(2)}px`,
                     minHeight: `${Math.max(
                       ed.rect.h * Math.max(1, pageSizeRef.current.h),
-                      Math.max(3, ed.fontSize) * 1.25
+                      Math.max(3, ed.fontSize) * 1.15
                     ).toFixed(2)}px`,
                     maxHeight:
                       ed.newText.includes('\n') || ed.originalText.includes('\n') || ed.userModifiedFontSize
@@ -1929,7 +1932,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 ? boxWidthPt
                 : Math.min(
                     maxAvailWidthPt,
-                    Math.max(boxWidthPt + 8, boxWidthPt * fontGrowth * textLenGrowth + 12),
+                    Math.max(boxWidthPt * 1.35 + 12, boxWidthPt * fontGrowth * textLenGrowth * 1.25 + 16),
                   );
               const veilBg =
                 activeEdit.bgColor && activeEdit.bgColor !== 'transparent'
@@ -1971,9 +1974,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     className={`absolute z-20 m-0 box-border min-w-0 resize-none rounded-sm border-0 p-0 outline-none ring-2 ring-[var(--accent)] ${
                       activeEdit.newText.includes('\n') || activeEdit.originalText.includes('\n')
                         ? 'overflow-visible break-normal'
-                        : activeEdit.userModifiedFontSize
-                          ? 'overflow-visible whitespace-nowrap'
-                          : 'overflow-hidden whitespace-nowrap'
+                        : 'overflow-visible whitespace-nowrap'
                     }`}
                     style={{
                       left: `${activeEdit.rect.x * 100}%`,

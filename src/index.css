@@ -2,6 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   --paper: #0D1320;
   --sidebar: #080C15;
   --surface: #162033;

@@ -1,5 +1,12 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.30] - Pre-release
+
+### Fixed
+- **Android WebView `TEXT_AUTOSIZING` Font Boosting (`scripts/prepare-android.mjs`, `src/index.css`):** Disabled Chromium Android WebView's default `WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING` by setting `WebSettings.LayoutAlgorithm.NORMAL` alongside `setMinimumFontSize(1)` / `setTextZoom(100)` and root `text-size-adjust: 100%`, preventing 1.7–2× font inflation on small invoice text overlays inside the native APK.
+- **Serif Font Classification Parity (`src/engine/pdfContentEdit.ts`):** Added `PlayfairDisplay` and other common editorial/invoice serif families to `inspectPdfFontResource` so `probePdfBlockTrueStyle` no longer overrides serif invoice blocks with wider/taller `DejaVu Sans`.
+- **Unclipped Long-Text PDF Overlay Preview (`src/components/PdfDirectEditModal.tsx`):** Switched committed and active single-line PDF overlays to `overflow-visible whitespace-nowrap` with `max-content` width bounded by the page right margin so replacing short text with a longer sentence stays completely visible on screen.
+
 ## [1.4.9-beta.29] - Pre-release
 
 ### Fixed

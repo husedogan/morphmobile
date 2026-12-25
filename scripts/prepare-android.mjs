@@ -932,6 +932,7 @@ public class MainActivity extends BridgeActivity {
                 wv.getSettings().setMinimumFontSize(1);
                 wv.getSettings().setMinimumLogicalFontSize(1);
                 wv.getSettings().setTextZoom(100);
+                wv.getSettings().setLayoutAlgorithm(android.webkit.WebSettings.LayoutAlgorithm.NORMAL);
             }
             wv.setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
                 @Override

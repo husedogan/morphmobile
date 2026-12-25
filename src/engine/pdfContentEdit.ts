@@ -1998,13 +1998,29 @@ export function inspectPdfFontResource(
       lower.includes('menlo')
         ? 'mono'
         : isSerifFlag ||
-            lower.includes('times') ||
-            lower.includes('serif') ||
-            lower.includes('georgia') ||
-            lower.includes('garamond') ||
-            lower.includes('cambria') ||
-            lower.includes('palatino') ||
-            lower.includes('minion')
+            ((lower.includes('times') ||
+              lower.includes('serif') ||
+              lower.includes('georgia') ||
+              lower.includes('garamond') ||
+              lower.includes('cambria') ||
+              lower.includes('palatino') ||
+              lower.includes('minion') ||
+              lower.includes('playfair') ||
+              lower.includes('baskerville') ||
+              lower.includes('crimson') ||
+              lower.includes('merriweather') ||
+              lower.includes('lora') ||
+              lower.includes('tinos') ||
+              lower.includes('century') ||
+              lower.includes('bookman') ||
+              lower.includes('bodoni') ||
+              lower.includes('didot') ||
+              lower.includes('caslon') ||
+              lower.includes('roman') ||
+              lower.includes('vollkorn') ||
+              lower.includes('spectral') ||
+              lower.includes('charter')) &&
+              !lower.includes('sans-serif'))
           ? 'serif'
           : 'sans';
 
