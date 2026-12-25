@@ -4151,8 +4151,8 @@ export const LinkDownloaderPro: React.FC<LinkDownloaderProProps> = ({
                                         void saveCookieVaultRaw('');
                                       }
                                     }}
-                                    onBlur={() => {
-                                      void saveCookieVaultRaw(cookieText);
+                                    onBlur={(e) => {
+                                      void saveCookieVaultRaw(e.currentTarget.value);
                                     }}
                                     placeholder="sessionid=...; csrftoken=..."
                                     className="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--inset)] p-2.5 font-mono text-[11px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"

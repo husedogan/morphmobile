@@ -1391,6 +1391,18 @@ export const PdfAdvancedToolsPanel: React.FC<PdfAdvancedToolsPanelProps> = ({
                             {isTr ? 'Sağlayıcı:' : 'Issuer:'} {sig.issuerCN} · {sig.digestAlgorithm}
                             {sig.expired ? (isTr ? ' · Süresi Dolmuş' : ' · Expired') : ''}
                           </p>
+                          <p className="truncate text-[10.5px] font-medium text-[var(--muted)]">
+                            {isTr ? 'Sertifika Zinciri:' : 'Certificate Chain:'}{' '}
+                            <span className={sig.certChainOk ? 'text-emerald-500' : 'text-amber-500'}>
+                              {sig.certChainOk
+                                ? isTr
+                                  ? 'Güvenilir'
+                                  : 'Trusted'
+                                : isTr
+                                  ? 'Güvenilir değil / self-signed'
+                                  : 'Untrusted / self-signed'}
+                            </span>
+                          </p>
                           {(sig.signedAt || sig.reason) && (
                             <p className="truncate text-[10.5px] text-[var(--muted)]">
                               {[sig.signedAt ? sig.signedAt.slice(0, 19).replace('T', ' ') : '', sig.reason]

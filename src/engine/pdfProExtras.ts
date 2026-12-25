@@ -18,18 +18,19 @@ function resolveBundledFontFileName(
 ): {fileName: string; exactBold: boolean; exactItalic: boolean} {
   if (family === 'serif') {
     if (bold && italic) return {fileName: 'DejaVuSerif-BoldItalic.ttf', exactBold: true, exactItalic: true};
-    if (bold) return {fileName: 'DejaVuSerif-Bold.ttf', exactBold: true, exactItalic: true};
-    if (italic) return {fileName: 'DejaVuSerif-Italic.ttf', exactBold: true, exactItalic: true};
-    return {fileName: 'DejaVuSerif.ttf', exactBold: true, exactItalic: true};
+    if (bold) return {fileName: 'DejaVuSerif-Bold.ttf', exactBold: true, exactItalic: false};
+    if (italic) return {fileName: 'DejaVuSerif-Italic.ttf', exactBold: false, exactItalic: true};
+    return {fileName: 'DejaVuSerif.ttf', exactBold: false, exactItalic: false};
   }
   if (family === 'mono') {
-    if (bold) return {fileName: 'DejaVuSansMono-Bold.ttf', exactBold: true, exactItalic: !italic};
-    return {fileName: 'DejaVuSansMono.ttf', exactBold: true, exactItalic: !italic};
+    // DejaVuSansMono italic TTF is not bundled; italic always uses synthetic Tm shear.
+    if (bold) return {fileName: 'DejaVuSansMono-Bold.ttf', exactBold: true, exactItalic: false};
+    return {fileName: 'DejaVuSansMono.ttf', exactBold: false, exactItalic: false};
   }
   if (bold && italic) return {fileName: 'DejaVuSans-BoldOblique.ttf', exactBold: true, exactItalic: true};
-  if (bold) return {fileName: 'DejaVuSans-Bold.ttf', exactBold: true, exactItalic: true};
-  if (italic) return {fileName: 'DejaVuSans-Oblique.ttf', exactBold: true, exactItalic: true};
-  return {fileName: 'DejaVuSans.ttf', exactBold: true, exactItalic: true};
+  if (bold) return {fileName: 'DejaVuSans-Bold.ttf', exactBold: true, exactItalic: false};
+  if (italic) return {fileName: 'DejaVuSans-Oblique.ttf', exactBold: false, exactItalic: true};
+  return {fileName: 'DejaVuSans.ttf', exactBold: false, exactItalic: false};
 }
 
 async function fetchBundledFontBytes(fileName: string): Promise<Uint8Array | null> {

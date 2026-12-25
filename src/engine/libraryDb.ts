@@ -500,9 +500,16 @@ function getOrCreateCachedPreviewUrl(rec: StoredExportRecord): string | undefine
   if (existing) {
     safeRevokeObjectUrl(existing.url);
   }
-  const url = URL.createObjectURL(rec.blob);
-  previewUrlCache.set(rec.id, {signature, url});
-  return url;
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return undefined;
+  }
+  try {
+    const url = URL.createObjectURL(rec.blob);
+    previewUrlCache.set(rec.id, {signature, url});
+    return url;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function loadLibraryItems(
@@ -787,8 +794,8 @@ export async function deleteExportItem(
       await deleteNativeDiskFileIfPresent(removedRecord);
     }
     notifyLibraryChanged();
-  } catch {
-    // Ignore
+  } catch (err) {
+    console.warn('[libraryDb] deleteExportItem failed:', err);
   }
 }
 
@@ -890,8 +897,8 @@ export async function clearAllExports(): Promise<void> {
       });
     });
     notifyLibraryChanged();
-  } catch {
-    // Ignore
+  } catch (err) {
+    console.warn('[libraryDb] clearAllExports failed:', err);
   }
 }
 
@@ -1293,8 +1300,8 @@ export async function saveSmartAlbum(album: SmartAlbum): Promise<void> {
         tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
       });
     });
-  } catch {
-    // Ignore
+  } catch (err) {
+    console.warn('[libraryDb] saveSmartAlbum failed:', err);
   }
 }
 
@@ -1309,8 +1316,8 @@ export async function deleteSmartAlbum(id: string): Promise<void> {
         tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
       });
     });
-  } catch {
-    // Ignore
+  } catch (err) {
+    console.warn('[libraryDb] deleteSmartAlbum failed:', err);
   }
 }
 

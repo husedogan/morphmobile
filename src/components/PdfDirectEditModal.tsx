@@ -106,8 +106,8 @@ function rgb01ToHex(rgb: [number, number, number]): string {
 }
 
 function resolvePreviewFontFamily(family?: 'sans' | 'serif' | 'mono'): string {
-  if (family === 'serif') return 'Georgia, "Times New Roman", Times, serif';
-  if (family === 'mono') return '"Courier New", Courier, ui-monospace, monospace';
+  if (family === 'serif') return '"DejaVu Serif", Georgia, "Times New Roman", Times, serif';
+  if (family === 'mono') return '"DejaVu Sans Mono", "Courier New", Courier, ui-monospace, monospace';
   return '"DejaVu Sans", Arial, Helvetica, sans-serif';
 }
 
@@ -345,9 +345,30 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     if (!ta || !activeEdit) return;
     const stageH = stageRef.current?.getBoundingClientRect().height || 0;
     const blockHeightPx = stageH > 0 ? activeEdit.rect.h * stageH : 0;
-    ta.style.height = '0px';
-    ta.style.height = `${Math.max(ta.scrollHeight, Math.ceil(blockHeightPx), 4)}px`;
-  }, [activeEdit?.id, activeEdit?.newText, activeEdit?.fontSize, activeEdit?.rect.h, stageWidthPx, zoomPct]);
+    const isMultiLine =
+      activeEdit.newText.includes('\n') || activeEdit.originalText.includes('\n');
+    if (!isMultiLine) {
+      // Single-line cell: lock height to the cell box without resetting height='0px' (preserves Android IME composition)
+      if (blockHeightPx > 0) {
+        ta.style.height = `${Math.max(Math.ceil(blockHeightPx), 4)}px`;
+      }
+      return;
+    }
+    const targetH = Math.max(ta.scrollHeight, Math.ceil(blockHeightPx), 4);
+    if (ta.style.height !== `${targetH}px`) {
+      ta.style.height = `${targetH}px`;
+    }
+  }, [
+    activeEdit?.id,
+    activeEdit?.newText,
+    activeEdit?.fontSize,
+    activeEdit?.fontFamily,
+    activeEdit?.bold,
+    activeEdit?.italic,
+    activeEdit?.rect.h,
+    stageWidthPx,
+    zoomPct,
+  ]);
 
   useEffect(() => {
     const ta = inPlaceTextareaRef.current;
@@ -590,10 +611,27 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     setUndoStack(next.undoStack);
   };
 
+  const hasUnsavedDraftChanges = (ed: PdfTextEditItem | null): boolean => {
+    if (!ed) return false;
+    return (
+      ed.newText !== ed.originalText ||
+      Boolean(ed.userModifiedFontSize) ||
+      Boolean(ed.userModifiedColor) ||
+      Boolean(ed.userModifiedStyle)
+    );
+  };
+
   const openBlockEditor = (block: PdfTextBlock) => {
     if (isEncryptedPdf) return;
     if (activeEdit && activeEdit.id !== block.id) {
-      commitEditNow(activeEdit);
+      if (hasUnsavedDraftChanges(activeEdit)) {
+        setStatusMsg(
+          isTr
+            ? 'Önce açık metin düzenlemesinde Uygula veya İptal’e dokunun.'
+            : 'Apply or Cancel the active text edit first.'
+        );
+        return;
+      }
       setActiveEdit(null);
     }
     const existing = textEdits.find((e) => e.id === block.id);
@@ -633,6 +671,8 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         if (!probed) return;
         setActiveEdit((cur) => {
           if (!cur || cur.id !== targetId || cur.pageNumber !== targetPage) return cur;
+          // Do not mutate style/size while the user has already started typing or changed styles
+          if (cur.newText !== cur.originalText) return cur;
           const probedSizeConsistent =
             probed.fontSize >= 6 &&
             probed.fontSize <= Math.max(baseFontSize * 1.35, baseFontSize + 4) &&
@@ -670,7 +710,14 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
 
   const selectToolMode = (mode: EditorToolMode) => {
     if (activeEdit && mode !== 'edit_text') {
-      commitEditNow(activeEdit);
+      if (hasUnsavedDraftChanges(activeEdit)) {
+        setStatusMsg(
+          isTr
+            ? 'Araç değiştirmeden önce açık düzenlemede Uygula veya İptal’e dokunun.'
+            : 'Apply or Cancel the active edit before switching tools.'
+        );
+        return;
+      }
       setActiveEdit(null);
     }
     setToolMode(mode);
@@ -678,7 +725,14 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
 
   const changePage = (next: number) => {
     if (activeEdit) {
-      commitEditNow(activeEdit);
+      if (hasUnsavedDraftChanges(activeEdit)) {
+        setStatusMsg(
+          isTr
+            ? 'Sayfa değiştirmeden önce açık düzenlemede Uygula veya İptal’e dokunun.'
+            : 'Apply or Cancel the active edit before changing pages.'
+        );
+        return;
+      }
       setActiveEdit(null);
     }
     hideLoupe();
@@ -988,6 +1042,10 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   };
 
   const handleUndo = () => {
+    if (activeEdit && hasUnsavedDraftChanges(activeEdit)) {
+      setActiveEdit(null);
+      return;
+    }
     const res = undoLastTextEditSnapshot(textEdits, undoStack);
     if (!res.popped) return;
     setUndoStack(res.undoStack);
@@ -1003,17 +1061,10 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     else if (res.popped.kind === 'form') setNewFormFields((prev) => prev.filter((x) => x.id !== res.popped!.id));
   };
 
-  const effectiveTextEdits = (() => {
-    if (!activeEdit || !shouldKeepEdit(activeEdit)) return textEdits;
-    const exists = textEdits.some((e) => e.id === activeEdit.id);
-    return exists
-      ? textEdits.map((e) => (e.id === activeEdit.id ? activeEdit : e))
-      : [...textEdits, activeEdit];
-  })();
-
+  // Counter & Save strictly include only committed edits (never silently leak uncommitted drafts)
   const hasSearchableOcrPending = embedSearchableOcr && ocrLineCount > 0;
   const totalPendingChanges =
-    effectiveTextEdits.length +
+    textEdits.length +
     shapes.length +
     stamps.length +
     blankPages.length +
@@ -1026,6 +1077,14 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     fallbackPolicy: 'strict' | 'allow_fallback' | 'skip_fallback' = 'strict',
     cachedSession?: PendingFallbackSession | null
   ) => {
+    if (activeEdit && hasUnsavedDraftChanges(activeEdit)) {
+      setStatusMsg(
+        isTr
+          ? 'Kaydetmeden önce açık düzenlemede Uygula veya İptal’e dokunun.'
+          : 'Apply or Cancel the active text edit before saving.'
+      );
+      return;
+    }
     if (totalPendingChanges === 0 || saving) return;
     if (isEncryptedPdf) {
       setStatusMsg(
@@ -1039,7 +1098,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     try {
       const flow = await executePdfDirectSaveFlow(
         sourceBytes,
-        {textEdits: effectiveTextEdits, shapes, stamps, blankPages},
+        {textEdits, shapes, stamps, blankPages},
         fallbackPolicy,
         cachedSession
       );
@@ -1755,12 +1814,23 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                       setUndoStack((prev) => prev.filter((u) => u.id !== ed.id));
                     } else if (toolMode === 'edit_text' && !isEncryptedPdf) {
                       if (activeEdit && activeEdit.id !== ed.id) {
-                        commitEditNow(activeEdit);
+                        if (hasUnsavedDraftChanges(activeEdit)) {
+                          setStatusMsg(
+                            isTr
+                              ? 'Önce açık metin düzenlemesinde Uygula veya İptal’e dokunun.'
+                              : 'Apply or Cancel the active text edit first.'
+                          );
+                          return;
+                        }
                       }
                       setActiveEdit({...ed});
                     }
                   }}
-                  className={`absolute box-border whitespace-pre-wrap break-normal leading-[1.15] ${
+                  className={`absolute box-border leading-[1.15] ${
+                    ed.newText.includes('\n') || ed.originalText.includes('\n')
+                      ? 'whitespace-pre-wrap break-normal'
+                      : 'overflow-hidden whitespace-nowrap'
+                  } ${
                     toolMode === 'eraser'
                       ? 'cursor-pointer'
                       : ed.isNewBox
@@ -1772,6 +1842,10 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     top: `${ed.rect.y * 100}%`,
                     width: `${ed.rect.w * 100}%`,
                     minHeight: `${ed.rect.h * 100}%`,
+                    maxHeight:
+                      ed.newText.includes('\n') || ed.originalText.includes('\n')
+                        ? undefined
+                        : `${ed.rect.h * 100}%`,
                     backgroundColor: ed.bgColor && ed.bgColor !== 'transparent' ? ed.bgColor : 'transparent',
                     color: ed.textColor,
                     fontFamily: resolvePreviewFontFamily(ed.fontFamily),
@@ -1830,9 +1904,16 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                         commitActiveEdit();
                       }
                     }}
-                    onChange={(e) => setActiveEdit({...activeEdit, newText: e.target.value})}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setActiveEdit((cur) => (cur ? {...cur, newText: nextVal} : cur));
+                    }}
                     placeholder={isTr ? 'Metni yazın (boş = sil)…' : 'Type text (empty = delete)…'}
-                    className="absolute z-20 m-0 box-border min-w-0 resize-none overflow-visible break-normal rounded-sm border-0 p-0 outline-none ring-2 ring-[var(--accent)]"
+                    className={`absolute z-20 m-0 box-border min-w-0 resize-none rounded-sm border-0 p-0 outline-none ring-2 ring-[var(--accent)] ${
+                      activeEdit.newText.includes('\n') || activeEdit.originalText.includes('\n')
+                        ? 'overflow-visible break-normal'
+                        : 'overflow-hidden whitespace-nowrap'
+                    }`}
                     style={{
                       left: `${activeEdit.rect.x * 100}%`,
                       top: `${activeEdit.rect.y * 100}%`,
@@ -2244,9 +2325,12 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                   type="color"
                   aria-label={isTr ? 'Metin rengi' : 'Text color'}
                   value={activeEdit.textColor}
-                  onChange={(e) =>
-                    setActiveEdit({...activeEdit, textColor: e.target.value, userModifiedColor: true})
-                  }
+                  onChange={(e) => {
+                    const nextColor = e.target.value;
+                    setActiveEdit((cur) =>
+                      cur ? {...cur, textColor: nextColor, userModifiedColor: true} : cur
+                    );
+                  }}
                   className="h-6 w-6 cursor-pointer rounded border border-[var(--line)]"
                 />
               </label>
@@ -2257,7 +2341,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 aria-pressed={Boolean(activeEdit.bold)}
                 aria-label={isTr ? 'Kalın' : 'Bold'}
                 onClick={() =>
-                  setActiveEdit({...activeEdit, bold: !activeEdit.bold, userModifiedStyle: true})
+                  setActiveEdit((cur) =>
+                    cur ? {...cur, bold: !cur.bold, userModifiedStyle: true} : cur
+                  )
                 }
                 className={`flex h-11 min-w-[44px] items-center justify-center rounded-xl px-3 text-sm font-extrabold ${
                   activeEdit.bold
@@ -2274,7 +2360,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 aria-pressed={Boolean(activeEdit.italic)}
                 aria-label={isTr ? 'İtalik' : 'Italic'}
                 onClick={() =>
-                  setActiveEdit({...activeEdit, italic: !activeEdit.italic, userModifiedStyle: true})
+                  setActiveEdit((cur) =>
+                    cur ? {...cur, italic: !cur.italic, userModifiedStyle: true} : cur
+                  )
                 }
                 className={`flex h-11 min-w-[44px] items-center justify-center rounded-xl px-3 font-serif text-sm italic font-bold ${
                   activeEdit.italic

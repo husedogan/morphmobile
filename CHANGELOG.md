@@ -1,5 +1,16 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.27] - Pre-release
+
+### Fixed
+- **BUG-01 Invoice Table Column Splitting (`pdfTextEdit.ts`):** Tightened horizontal run grouping gap from `1.45× fontSize` to `0.42× fontSize` so adjacent invoice columns (`KDV Matrahı`, `KDV Oranı`, `KDV Tutarı`) stay separate editable blocks instead of merging.
+- **BUG-02 Single-Line Cell Fit & Overflow Prevention (`pdfTextEdit.ts`, `PdfDirectEditModal.tsx`):** Single-line edits without explicit `\n` now auto-scale font size to fit `boxW` instead of wrapping into stacked overlapping rows, and single-line preview/textarea elements clamp to cell height with `overflow-hidden whitespace-nowrap`.
+- **BUG-03 / BUG-07 / BUG-08 Android WebView IME & Draft Safety (`PdfDirectEditModal.tsx`):** Switched `onChange`, color, bold, and italic updates to functional state setters; removed `height = '0px'` textarea reset for single-line cells; added `fontFamily`/`bold`/`italic` to sizing deps; prevented async style probes from overriding active user typing.
+- **BUG-04 / BUG-05 Explicit Draft Semantics (`PdfDirectEditModal.tsx`):** Removed silent auto-commit on clicking another cell, switching tools, or changing pages; `totalPendingChanges` and `handleSave` strictly include committed edits only; `Undo` clears an active unsaved draft first.
+- **BUG-06 Preview ↔ Export Font Parity (`src/fonts.css`, `PdfDirectEditModal.tsx`):** Added `@font-face` rules for all 10 bundled DejaVu Serif/Sans/Mono TTFs and mapped preview font families directly to them.
+- **BUG-09 / BUG-10 / BUG-11 Font Flag & Serif Detection Fixes (`pdfProExtras.ts`, `pdfTextEdit.ts`):** Fixed `exactBold`/`exactItalic` metadata flags to reflect actual bundled axes and parsed CSS font fallback lists so `"Times New Roman, sans-serif"` stays `serif`.
+- **BUG-12 / BUG-13 / BUG-14 / BUG-16 / BUG-18:** Displayed `certChainOk` status in `PdfAdvancedToolsPanel.tsx`; guarded `URL.createObjectURL` and logged delete errors in `libraryDb.ts`; fixed `onBlur` stale cookie closure in `LinkDownloaderPro.tsx`; skipped `Content-Length` on content-encoded relay responses and skipped non-HTTP URIs cleanly in `server.ts`.
+
 ## [1.4.9-beta.26] - Pre-release
 
 ### Added

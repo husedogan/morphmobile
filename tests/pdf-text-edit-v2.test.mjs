@@ -1218,22 +1218,22 @@ test('v2.5 #25 (Opaque Preview & Active Veil): committed preview covers canvas t
   );
 });
 
-test('v2.5 #26 (Zero Data Loss & Save Flow): auto-commit on switch/mode/page, effectiveTextEdits in save, and shouldKeepPdfTextEdit runtime verification', () => {
+test('v2.5 #26 (Explicit Draft & Save Flow): no silent auto-commit on switch/mode/page, committed-only save, and shouldKeepPdfTextEdit runtime verification', () => {
   const modalSrc = readNormalized('src/components/PdfDirectEditModal.tsx');
-  assert.ok(modalSrc.includes('const effectiveTextEdits ='), 'effectiveTextEdits must be computed');
+  assert.ok(modalSrc.includes('hasUnsavedDraftChanges('), 'hasUnsavedDraftChanges guard must be defined');
   assert.ok(
-    modalSrc.includes('{textEdits: effectiveTextEdits, shapes, stamps, blankPages}'),
-    'handleSave must pass effectiveTextEdits into executePdfDirectSaveFlow'
+    modalSrc.includes('{textEdits, shapes, stamps, blankPages}'),
+    'handleSave must strictly pass committed textEdits (never uncommitted drafts)'
   );
   assert.ok(modalSrc.includes('shouldKeepEdit('), 'shouldKeepEdit helper must be defined and used');
   assert.ok(modalSrc.includes('const commitEditNow ='), 'commitEditNow helper must be defined');
 
   const openIdx = modalSrc.indexOf('const openBlockEditor =');
   assert.ok(openIdx > 0, 'openBlockEditor must exist');
-  const openSlice = modalSrc.slice(openIdx, openIdx + 420);
+  const openSlice = modalSrc.slice(openIdx, openIdx + 460);
   assert.ok(
-    openSlice.includes('commitEditNow(activeEdit)'),
-    'openBlockEditor must auto-commit previous activeEdit before switching blocks'
+    openSlice.includes('hasUnsavedDraftChanges(activeEdit)'),
+    'openBlockEditor must guard unsaved draft instead of silently auto-committing'
   );
 
   assert.ok(modalSrc.includes('const selectToolMode ='), 'selectToolMode helper must be defined');

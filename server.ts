@@ -1373,20 +1373,28 @@ async function startServer() {
                 const bodyText = await readTextWithLimit(upstream, 1024 * 1024);
                 if (bodyText.trimStart().startsWith('#EXTM3U')) {
                   const relayBase = `http://127.0.0.1:${(relayServer.address() as net.AddressInfo).port}/${relayToken}/r?u=`;
-                  const rewriteUri = (rawUri: string) => {
-                    const resolved = new URL(rawUri.trim(), resolvedFinal.toString());
-                    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') {
-                      throw new Error('Blocked URL');
+                  const rewriteUri = (rawUri: string): string | null => {
+                    try {
+                      const resolved = new URL(rawUri.trim(), resolvedFinal.toString());
+                      if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') {
+                        return null;
+                      }
+                      return `${relayBase}${encodeURIComponent(resolved.toString())}`;
+                    } catch {
+                      return null;
                     }
-                    return `${relayBase}${encodeURIComponent(resolved.toString())}`;
                   };
                   const rewrittenLines = bodyText.split(/\r?\n/).map((rawLine) => {
                     const trimmed = rawLine.trim();
                     if (!trimmed) return rawLine;
                     if (trimmed.startsWith('#')) {
-                      return rawLine.replace(/URI="([^"]+)"/gi, (_m, uVal: string) => `URI="${rewriteUri(uVal)}"`);
+                      return rawLine.replace(/URI="([^"]+)"/gi, (_m, uVal: string) => {
+                        const rw = rewriteUri(uVal);
+                        return rw ? `URI="${rw}"` : `URI=""`;
+                      });
                     }
-                    return rewriteUri(trimmed);
+                    const rw = rewriteUri(trimmed);
+                    return rw ?? `# skipped-non-http-uri`;
                   });
                   const outText = rewrittenLines.join('\n');
                   relayRes.statusCode = 200;
@@ -1403,8 +1411,10 @@ async function startServer() {
               relayRes.statusCode = upstream.status;
               const passCt = upstream.headers.get('content-type');
               if (passCt) relayRes.setHeader('Content-Type', passCt);
+              const passEnc = upstream.headers.get('content-encoding');
               const passLen = upstream.headers.get('content-length');
-              if (passLen) relayRes.setHeader('Content-Length', passLen);
+              // Node fetch auto-decompresses gzip/br bodies, so only forward Content-Length when not content-encoded
+              if (passLen && !passEnc) relayRes.setHeader('Content-Length', passLen);
               const passRange = upstream.headers.get('content-range');
               if (passRange) relayRes.setHeader('Content-Range', passRange);
               if (!upstream.body) {

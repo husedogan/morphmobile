@@ -297,8 +297,8 @@ export function extractEditableTextLines(
       const prev = lastGroup[lastGroup.length - 1];
       const sameBaseline = Math.abs(prev.y - run.y) <= Math.max(prev.fontSize, run.fontSize) * 0.42;
       const gap = run.x - (prev.x + prev.w);
-      // P3.2: tighter horizontal threshold (1.45x fontSize instead of 2.4x) avoids merging neighboring columns
-      const reasonableGap = gap >= -prev.fontSize * 0.5 && gap <= prev.fontSize * 1.45;
+      // Tight horizontal threshold (0.42x fontSize) keeps neighboring invoice/table columns as separate blocks
+      const reasonableGap = gap >= -prev.fontSize * 0.5 && gap <= prev.fontSize * 0.42;
       if (sameBaseline && reasonableGap) {
         lastGroup.push(run);
         continue;
@@ -340,16 +340,32 @@ export function extractEditableTextLines(
       }
     }
     const familyRaw = `${fontName} ${styles?.[fontName]?.fontFamily || ''}`.toLowerCase();
+    const primaryFontName = fontName.toLowerCase();
+    const cssFamilies = (styles?.[fontName]?.fontFamily || '')
+      .split(',')
+      .map((s) => s.trim().replace(/^["']|["']$/g, '').toLowerCase())
+      .filter(Boolean);
+    const classifyFamily = (token: string): 'sans' | 'serif' | 'mono' | null => {
+      if (!token) return null;
+      if (/\b(mono|courier|consolas|menlo|inconsolata|cousine|fixed)\b/.test(token)) return 'mono';
+      if (token.includes('mono') || token.includes('courier')) return 'mono';
+      if (
+        /(serif|times|georgia|garamond|palatino|cambria|baskerville|minion|nimbusroman|roman|century|tinos|crimson|merriweather|lora|playfair|bookman)/.test(
+          token
+        ) &&
+        !/sans-serif/.test(token)
+      ) {
+        return 'serif';
+      }
+      if (/\bsans\b|helvetica|arial|verdana|tahoma|calibri|roboto|inter|dejavusans/.test(token)) {
+        return 'sans';
+      }
+      return null;
+    };
     const fontFamily: 'sans' | 'serif' | 'mono' =
-      /\b(mono|courier|consolas|menlo|inconsolata|cousine|fixed)\b/i.test(familyRaw) ||
-      familyRaw.includes('mono') ||
-      familyRaw.includes('courier')
-        ? 'mono'
-        : /serif|times|georgia|garamond|palatino|cambria|baskerville|minion|nimbusroman|roman|century|tinos|crimson|merriweather|lora|playfair|bookman/i.test(
-              familyRaw
-            ) && !/sans/i.test(familyRaw)
-          ? 'serif'
-          : 'sans';
+      classifyFamily(primaryFontName) ??
+      cssFamilies.map(classifyFamily).find((f): f is 'sans' | 'serif' | 'mono' => f !== null) ??
+      'sans';
     const bold = /bold|black|heavy|semibold|700|800/i.test(familyRaw);
     const italic = /italic|oblique/i.test(familyRaw);
 
@@ -1398,22 +1414,38 @@ export async function applyPdfTextAndOverlayEditsWithReport(
           if (!origFontInfo.measureWidth) {
             await getMeasureProxy();
           }
-          const wrapped = wrapTextToWidth(newText, boxW, (s) => {
+          const isNarrowCellOrShort =
+            newText.trim().split(/\s+/).length <= 2 && newText.trim().length <= 24;
+          const isExplicitMultiLine =
+            newText.includes('\n') || (edit.originalText || '').includes('\n');
+          const measureOrigWidth = (s: string, fSize = effectiveFontSize) => {
             if (origFontInfo.measureWidth) {
-              const nativeW = origFontInfo.measureWidth(s, effectiveFontSize);
+              const nativeW = origFontInfo.measureWidth(s, fSize);
               if (nativeW !== null && Number.isFinite(nativeW)) {
                 return nativeW * tzFactor;
               }
             }
             try {
               if (measureProxy && isWinAnsiEncodable(s)) {
-                return measureProxy.widthOfTextAtSize(s, effectiveFontSize) * tzFactor;
+                return measureProxy.widthOfTextAtSize(s, fSize) * tzFactor;
               }
             } catch {
               // fall through to heuristic
             }
-            return s.length * effectiveFontSize * 0.54 * tzFactor;
-          });
+            return s.length * fSize * 0.54 * tzFactor;
+          };
+          let fittedOrigDrawFontSize = drawFontSize;
+          let wrapped: string[];
+          if (!isExplicitMultiLine && isNarrowCellOrShort && boxW > 4) {
+            const singleW = measureOrigWidth(newText, effectiveFontSize);
+            if (singleW > boxW * 1.02) {
+              const fitRatio = Math.max(0.55, Math.min(1, boxW / Math.max(1, singleW)));
+              fittedOrigDrawFontSize = Math.max(4, Number((drawFontSize * fitRatio).toFixed(3)));
+            }
+            wrapped = [newText];
+          } else {
+            wrapped = wrapTextToWidth(newText, boxW, (s) => measureOrigWidth(s, effectiveFontSize));
+          }
 
           const encodedLines: string[] = [];
           let allEncoded = true;
@@ -1436,7 +1468,7 @@ export async function applyPdfTextAndOverlayEditsWithReport(
               fontKey: anchor.fontKey.replace(/^\//, ''),
               encodedLines,
               baseTm,
-              drawFontSize,
+              drawFontSize: fittedOrigDrawFontSize,
               lineStepStream,
               tz: anchor.tz || 100,
               fillColor: effectiveFillColor,
@@ -1446,17 +1478,34 @@ export async function applyPdfTextAndOverlayEditsWithReport(
           }
         }
 
-        // Priority 2 / 3: Family-matched Standard 14 (WinAnsi) or bundled Unicode TTF (DejaVuSans.ttf)
+        // Priority 2 / 3: Family-matched Standard 14 (WinAnsi) or bundled Unicode TTF (DejaVu Serif/Sans/Mono)
         if (!emittedBlock) {
           const picked = await pickEmbeddedFont(newText, family, bold, italic);
           const tzFactor = (anchor.tz || 100) / 100;
-          const wrapped = wrapTextToWidth(picked.text, boxW, (s) => {
+          const isNarrowCellOrShort =
+            picked.text.trim().split(/\s+/).length <= 2 && picked.text.trim().length <= 24;
+          const isExplicitMultiLine =
+            picked.text.includes('\n') || (edit.originalText || '').includes('\n');
+          const measureWidth = (s: string, fSize = effectiveFontSize) => {
             try {
-              return picked.font.widthOfTextAtSize(s, effectiveFontSize) * tzFactor;
+              return picked.font.widthOfTextAtSize(s, fSize) * tzFactor;
             } catch {
-              return s.length * effectiveFontSize * 0.54 * tzFactor;
+              return s.length * fSize * 0.54 * tzFactor;
             }
-          });
+          };
+          let fittedDrawFontSize = drawFontSize;
+          let wrapped: string[];
+          if (!isExplicitMultiLine && isNarrowCellOrShort && boxW > 4) {
+            // Single-line cell: keep on 1 line and auto-fit font size instead of stacking into overlapping rows
+            const singleW = measureWidth(picked.text, effectiveFontSize);
+            if (singleW > boxW * 1.02) {
+              const fitRatio = Math.max(0.55, Math.min(1, boxW / Math.max(1, singleW)));
+              fittedDrawFontSize = Math.max(4, Number((drawFontSize * fitRatio).toFixed(3)));
+            }
+            wrapped = [picked.text];
+          } else {
+            wrapped = wrapTextToWidth(picked.text, boxW, (s) => measureWidth(s, effectiveFontSize));
+          }
           wrappedLineCount = wrapped.length;
 
           const encodedLines = wrapped.map((line) =>
@@ -1484,7 +1533,7 @@ export async function applyPdfTextAndOverlayEditsWithReport(
             fontKey: attachedKey,
             encodedLines,
             baseTm,
-            drawFontSize,
+            drawFontSize: fittedDrawFontSize,
             lineStepStream,
             tz: anchor.tz || 100,
             fillColor: effectiveFillColor,
