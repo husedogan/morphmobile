@@ -341,9 +341,13 @@ export function extractEditableTextLines(
     }
     const familyRaw = `${fontName} ${styles?.[fontName]?.fontFamily || ''}`.toLowerCase();
     const fontFamily: 'sans' | 'serif' | 'mono' =
-      familyRaw.includes('mono') || familyRaw.includes('courier')
+      /\b(mono|courier|consolas|menlo|inconsolata|cousine|fixed)\b/i.test(familyRaw) ||
+      familyRaw.includes('mono') ||
+      familyRaw.includes('courier')
         ? 'mono'
-        : familyRaw.includes('serif') || familyRaw.includes('times') || familyRaw.includes('georgia')
+        : /serif|times|georgia|garamond|palatino|cambria|baskerville|minion|nimbusroman|roman|century|tinos|crimson|merriweather|lora|playfair|bookman/i.test(
+              familyRaw
+            ) && !/sans/i.test(familyRaw)
           ? 'serif'
           : 'sans';
     const bold = /bold|black|heavy|semibold|700|800/i.test(familyRaw);
@@ -1035,25 +1039,48 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     return f;
   };
 
-  let unicodeFont: PDFFont | null = null;
-  let unicodeTried = false;
-  const getUnicodeFont = async (): Promise<PDFFont | null> => {
-    if (unicodeTried) return unicodeFont;
-    unicodeTried = true;
+  let fontkitRegistered = false;
+  const styledUnicodeCache = new Map<
+    string,
+    {font: PDFFont; exactBold: boolean; exactItalic: boolean} | null
+  >();
+  const ensureFontkit = async () => {
+    if (fontkitRegistered) return true;
     try {
-      const [{default: fontkit}, {loadBundledUnicodeTtf}] = await Promise.all([
-        import('@pdf-lib/fontkit'),
-        import('./pdfProExtras'),
-      ]);
-      const ttfBytes = await loadBundledUnicodeTtf();
-      if (ttfBytes && ttfBytes.length > 0) {
-        doc.registerFontkit(fontkit);
-        unicodeFont = await doc.embedFont(ttfBytes, {subset: true});
+      const {default: fontkit} = await import('@pdf-lib/fontkit');
+      doc.registerFontkit(fontkit);
+      fontkitRegistered = true;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const getStyledUnicodeFont = async (
+    family: 'sans' | 'serif' | 'mono',
+    bold: boolean,
+    italic: boolean
+  ): Promise<{font: PDFFont; exactBold: boolean; exactItalic: boolean} | null> => {
+    const key = `${family}:${bold ? 1 : 0}:${italic ? 1 : 0}`;
+    if (styledUnicodeCache.has(key)) return styledUnicodeCache.get(key) ?? null;
+    try {
+      const ok = await ensureFontkit();
+      if (!ok) {
+        styledUnicodeCache.set(key, null);
+        return null;
+      }
+      const {loadBundledStyledUnicodeTtf} = await import('./pdfProExtras');
+      const loaded = await loadBundledStyledUnicodeTtf(family, bold, italic);
+      if (loaded && loaded.bytes.length > 0) {
+        const font = await doc.embedFont(loaded.bytes, {subset: true});
+        const entry = {font, exactBold: loaded.exactBold, exactItalic: loaded.exactItalic};
+        styledUnicodeCache.set(key, entry);
+        return entry;
       }
     } catch {
-      unicodeFont = null;
+      // fall through
     }
-    return unicodeFont;
+    styledUnicodeCache.set(key, null);
+    return null;
   };
 
   const toAsciiSafe = async (raw: string): Promise<string> => {
@@ -1065,7 +1092,7 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     }
   };
 
-  /** Picks a family-matched embedded font (Standard 14 for WinAnsi, DejaVuSans.ttf for Unicode). */
+  /** Picks a family/weight/slant-matched embedded font (Standard 14 for WinAnsi, bundled DejaVu Serif/Sans/Mono TTF for Unicode). */
   const pickEmbeddedFont = async (
     text: string,
     family: 'sans' | 'serif' | 'mono',
@@ -1086,13 +1113,21 @@ export async function applyPdfTextAndOverlayEditsWithReport(
         syntheticItalicShear: false,
       };
     }
-    const uni = await getUnicodeFont();
-    if (uni) {
+    const styled = await getStyledUnicodeFont(family, bold, italic);
+    if (styled) {
+      let chosen = styled;
+      try {
+        chosen.font.encodeText(text);
+      } catch {
+        // Rare glyph missing in Serif/Mono -> retry broad DejaVuSans.ttf fallback
+        const broad = await getStyledUnicodeFont('sans', bold, italic);
+        if (broad) chosen = broad;
+      }
       return {
-        font: uni,
+        font: chosen.font,
         text,
-        syntheticBoldTr: bold,
-        syntheticItalicShear: italic,
+        syntheticBoldTr: bold && !chosen.exactBold,
+        syntheticItalicShear: italic && !chosen.exactItalic,
       };
     }
     // Last-resort fallback only if bundled TTF unavailable

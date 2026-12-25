@@ -9,17 +9,40 @@ import {
 } from 'pdf-lib';
 
 let cachedUnicodeTtfBytes: Uint8Array | null = null;
+const cachedStyledTtfMap = new Map<string, Uint8Array>();
 
-export async function loadBundledUnicodeTtf(): Promise<Uint8Array | null> {
-  if (cachedUnicodeTtfBytes) return cachedUnicodeTtfBytes;
+function resolveBundledFontFileName(
+  family: 'sans' | 'serif' | 'mono',
+  bold: boolean,
+  italic: boolean
+): {fileName: string; exactBold: boolean; exactItalic: boolean} {
+  if (family === 'serif') {
+    if (bold && italic) return {fileName: 'DejaVuSerif-BoldItalic.ttf', exactBold: true, exactItalic: true};
+    if (bold) return {fileName: 'DejaVuSerif-Bold.ttf', exactBold: true, exactItalic: true};
+    if (italic) return {fileName: 'DejaVuSerif-Italic.ttf', exactBold: true, exactItalic: true};
+    return {fileName: 'DejaVuSerif.ttf', exactBold: true, exactItalic: true};
+  }
+  if (family === 'mono') {
+    if (bold) return {fileName: 'DejaVuSansMono-Bold.ttf', exactBold: true, exactItalic: !italic};
+    return {fileName: 'DejaVuSansMono.ttf', exactBold: true, exactItalic: !italic};
+  }
+  if (bold && italic) return {fileName: 'DejaVuSans-BoldOblique.ttf', exactBold: true, exactItalic: true};
+  if (bold) return {fileName: 'DejaVuSans-Bold.ttf', exactBold: true, exactItalic: true};
+  if (italic) return {fileName: 'DejaVuSans-Oblique.ttf', exactBold: true, exactItalic: true};
+  return {fileName: 'DejaVuSans.ttf', exactBold: true, exactItalic: true};
+}
+
+async function fetchBundledFontBytes(fileName: string): Promise<Uint8Array | null> {
+  const cached = cachedStyledTtfMap.get(fileName);
+  if (cached) return cached;
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
     try {
       const base = window.location?.origin ? window.location.origin : '';
-      const resp = await fetch(`${base}/fonts/DejaVuSans.ttf`);
+      const resp = await fetch(`${base}/fonts/${fileName}`);
       if (!resp.ok) return null;
       const buf = new Uint8Array(await resp.arrayBuffer());
       if (buf.byteLength < 10_000) return null;
-      cachedUnicodeTtfBytes = buf;
+      cachedStyledTtfMap.set(fileName, buf);
       return buf;
     } catch {
       return null;
@@ -29,14 +52,51 @@ export async function loadBundledUnicodeTtf(): Promise<Uint8Array | null> {
   try {
     const fs = await import(/* @vite-ignore */ 'node:fs/promises');
     const path = await import(/* @vite-ignore */ 'node:path');
-    const abs = path.resolve(process.cwd(), 'public/fonts/DejaVuSans.ttf');
+    const abs = path.resolve(process.cwd(), 'public/fonts', fileName);
     const buf = await fs.readFile(abs);
     if (buf.byteLength < 10_000) return null;
-    cachedUnicodeTtfBytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-    return cachedUnicodeTtfBytes;
+    const out = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    cachedStyledTtfMap.set(fileName, out);
+    return out;
   } catch {
     return null;
   }
+}
+
+export async function loadBundledUnicodeTtf(): Promise<Uint8Array | null> {
+  if (cachedUnicodeTtfBytes) return cachedUnicodeTtfBytes;
+  const buf = await fetchBundledFontBytes('DejaVuSans.ttf');
+  if (buf) cachedUnicodeTtfBytes = buf;
+  return buf;
+}
+
+/**
+ * Loads a lazy, Turkish-complete bundled TTF matching the requested PDF font family/weight/slant
+ * (`DejaVuSerif`, `DejaVuSans`, or `DejaVuSansMono`). Falls back to `DejaVuSans.ttf` if unavailable.
+ */
+export async function loadBundledStyledUnicodeTtf(
+  family: 'sans' | 'serif' | 'mono',
+  bold: boolean,
+  italic: boolean
+): Promise<{bytes: Uint8Array; fileName: string; exactBold: boolean; exactItalic: boolean} | null> {
+  const spec = resolveBundledFontFileName(family, bold, italic);
+  const bytes = await fetchBundledFontBytes(spec.fileName);
+  if (bytes) {
+    return {
+      bytes,
+      fileName: spec.fileName,
+      exactBold: spec.exactBold,
+      exactItalic: spec.exactItalic,
+    };
+  }
+  const fallback = await loadBundledUnicodeTtf();
+  if (!fallback) return null;
+  return {
+    bytes: fallback,
+    fileName: 'DejaVuSans.ttf',
+    exactBold: !bold,
+    exactItalic: !italic,
+  };
 }
 
 export interface PdfSpaceAuditResult {

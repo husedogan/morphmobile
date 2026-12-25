@@ -1,5 +1,12 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.26] - Pre-release
+
+### Added
+- **Bundled Serif, Sans & Mono Unicode PDF Fonts (`public/fonts/DejaVu*.ttf`, `pdfProExtras.ts`, `pdfTextEdit.ts`):** Added lazy-loaded Turkish-complete (`ç,ğ,ı,İ,ö,ş,ü,₺`) `DejaVuSerif` (Regular/Bold/Italic/BoldItalic), `DejaVuSans` (Bold/Oblique/BoldOblique), and `DejaVuSansMono` (Regular/Bold) TTFs alongside existing `DejaVuSans.ttf`. PDF direct text editing now embeds the real matching family, weight, and slant instead of always falling back to sans-serif `DejaVuSans.ttf` with synthetic stroke/shear on Turkish invoice edits.
+- **Broader Invoice Font Detection (`pdfTextEdit.ts`):** Expanded serif and monospace detection (`garamond`, `palatino`, `cambria`, `baskerville`, `minion`, `nimbusroman`, `roman`, `century`, `tinos`, `crimson`, `merriweather`, `lora`, `playfair`, `bookman`, `consolas`, `menlo`, `inconsolata`, `cousine`, `fixed`).
+- **Pre-loaded fonts:** All new TTFs are lazily fetched on demand when editing PDFs (zero impact on initial bundle or `dist/index.html` preload).
+
 ## [1.4.9-beta.25] - Pre-release
 - **PDF Doğrudan Metin Düzenleyici Kararlılık, Büyüteç ve Mobil Kalıp Düzeltmeleri (`PdfDirectEditModal.tsx`, `pdfTextEdit.ts`):**
   - 2.2x raster büyüteç tamamen imperative ref + tek `requestAnimationFrame` akışına taşındı (`loupe` React state'i ve `pointermove` re-render'ları kaldırıldı; modül sabitleri, nötr beyaz halka ve koşulsuz DOM baloncuğu).

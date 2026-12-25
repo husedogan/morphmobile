@@ -625,11 +625,18 @@ test('v2 #10: real Bold/Italic uses Standard 14 variants for WinAnsi and PDF 2 T
   // Strictly 2 text-showing ops (zero faux double-draw!)
   assert.equal(ops.length, 2, 'must emit exactly 1 Tj op per edited line (no faux double-draw bold)');
 
-  // Check Unicode bold+italic op uses `2 Tr` and sheared `Tm` (c != 0)
+  // Check Unicode bold+italic edit on Serif line uses real bundled DejaVuSerif-BoldItalic.ttf (zero fake 2 Tr / shear!)
   const uniOp = ops.find((o) => Math.abs(o.y - 680) < 2);
   assert.ok(uniOp, 'Unicode styled op must be at y=680');
-  assert.equal(uniOp.tr, 2, 'single-weight Unicode TTF bold must use PDF render mode 2 Tr');
-  assert.ok(Math.abs(uniOp.tm[2]) > 0.15, 'single-weight Unicode TTF italic must apply Tm shear');
+  const uniFonts = outDoc.getPage(0).node.Resources()?.lookup(PDFName.of('Font'));
+  const uniFontObj = uniFonts?.lookup(PDFName.of(uniOp.fontKey.replace(/^\//, '')));
+  const uniBaseFont = uniFontObj?.lookup(PDFName.of('BaseFont'))?.toString() || '';
+  assert.ok(
+    uniBaseFont.includes('DejaVuSerif-BoldItalic'),
+    `expected real bundled DejaVuSerif-BoldItalic TTF for Turkish Serif Bold+Italic, got ${uniBaseFont}`
+  );
+  assert.equal(uniOp.tr, 0, 'real Bold TTF must NOT apply synthetic 2 Tr stroke');
+  assert.equal(uniOp.tm[2], 0, 'real Italic TTF must NOT apply synthetic Tm shear');
 
   // Verify serif WinAnsi edit chose Times-BoldItalic resource
   const serifOp = ops.find((o) => Math.abs(o.y - 740) < 2);
