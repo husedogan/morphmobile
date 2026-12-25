@@ -1,5 +1,10 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.32] - Pre-release
+
+### Fixed
+- **PDF Table Border Preservation in Committed Preview (`src/components/PdfDirectEditModal.tsx`):** Separated the opaque background veil (strictly bounded to the original PDF word rect) from the transparent committed text overlay so longer replacement strings (e.g. `20%` → `20%%`) never paint white over adjacent table border lines.
+
 ## [1.4.9-beta.31] - Pre-release
 
 ### Fixed

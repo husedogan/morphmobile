@@ -1853,9 +1853,21 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
               );
               const edPreviewFontPt = Math.max(3, ed.fontSize * edMetricScale);
               return (
-                <div
-                  key={ed.id}
-                  onPointerDown={(e) => {
+                <React.Fragment key={ed.id}>
+                  {/* Opaque veil strictly bounded to the original PDF word mold so table borders are never erased */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute"
+                    style={{
+                      left: `${ed.rect.x * 100}%`,
+                      top: `${ed.rect.y * 100}%`,
+                      width: `${ed.rect.w * 100}%`,
+                      height: `${ed.rect.h * 100}%`,
+                      backgroundColor: ed.bgColor && ed.bgColor !== 'transparent' ? ed.bgColor : 'transparent',
+                    }}
+                  />
+                  <div
+                    onPointerDown={(e) => {
                     if (toolMode === 'eraser') {
                       // F-79: prevent erasing both the text overlay and an underlying shape on the same event
                       e.stopPropagation();
@@ -1934,7 +1946,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                           ).toFixed(2)}px`,
                     transform: `scale(${scaleRatio})`,
                     transformOrigin: 'top left',
-                    backgroundColor: ed.bgColor && ed.bgColor !== 'transparent' ? ed.bgColor : 'transparent',
+                    backgroundColor: 'transparent',
                     color: ed.textColor,
                     fontFamily: resolvePreviewFontFamily(ed.fontFamily),
                     fontSize: `${edPreviewFontPt.toFixed(2)}px`,
@@ -1946,6 +1958,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 >
                   {!ed.whiteoutOnly ? ed.newText : ''}
                 </div>
+                </React.Fragment>
               );
             })}
 
