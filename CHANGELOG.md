@@ -1,5 +1,10 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.33] - Pre-release
+
+### Fixed
+- **No Silent Font Auto-Shrink on Single-Line PDF Edits (`src/engine/pdfTextEdit.ts`, `tests/beta27-pdf-editor-bugs.test.mjs`):** Removed the silent `fitRatio` auto-shrink on single-line text replacements so lengthening a value (e.g. `7.010,1` → `7.010,199999`) stays on 1 line at the exact original PDF font size (`8.25pt`) instead of being crushed down to `5pt`.
+
 ## [1.4.9-beta.32] - Pre-release
 
 ### Fixed

@@ -66,7 +66,7 @@ test('BUG-09: loadBundledStyledUnicodeTtf reports exactBold/exactItalic strictly
   assert.equal(mItal?.exactItalic, false);
 });
 
-test('BUG-02: single-line edit in narrow box auto-scales instead of wrapping into multiple stacked lines', async () => {
+test('BUG-02: single-line edit in narrow box stays on 1 line and preserves exact font size without silent auto-shrink', async () => {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const page = doc.addPage([595, 842]);
@@ -93,7 +93,7 @@ test('BUG-02: single-line edit in narrow box auto-scales instead of wrapping int
   const decoded = decodePageContent(outDoc, 0) || '';
   const ops = scanContentTextOps(decoded) || [];
   assert.equal(ops.length, 1, `Expected 1 single-line op (no stacked wrap), got ${ops.length}`);
-  assert.ok(ops[0].fontSize < 10, `Expected auto-scaled fontSize < 10 to fit narrow box, got ${ops[0].fontSize}`);
+  assert.equal(ops[0].fontSize, 10, `Expected exact preserved fontSize 10 without auto-shrink, got ${ops[0].fontSize}`);
 });
 
 test('Android WebView font floor & sub-6pt invoice preservation + transform:scale overlay shield', async () => {
