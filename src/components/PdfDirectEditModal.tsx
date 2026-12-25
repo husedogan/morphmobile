@@ -25,9 +25,11 @@ import {
   X,
 } from 'lucide-react';
 import {PDFDocument} from 'pdf-lib';
+import * as pdfjsLib from 'pdfjs-dist';
 import type {Lang} from '../data/i18n';
 import {useModalFocusTrap} from '../utils/focusTrap';
 import {
+  applyPdfTextAndOverlayEditsWithReport,
   commitTextEditWithHistory,
   executePdfDirectSaveFlow,
   extractEditableTextLines,
@@ -238,6 +240,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const pageSizeRef = useRef<{w: number; h: number}>({w: 595, h: 842});
   const ocrBlocksByPageRef = useRef<Map<number, PdfTextBlock[]>>(new Map());
   const [stageWidthPx, setStageWidthPx] = useState(0);
+  const [surgicallyRenderedIds, setSurgicallyRenderedIds] = useState<Set<string>>(() => new Set());
+  const surgicalPreviewSeqRef = useRef(0);
+  const surgicalCanvasWasDirtyRef = useRef(false);
   const [zoomPct, setZoomPct] = useState(100);
   const [draggingOverlay, setDraggingOverlay] = useState<{
     kind: 'text' | 'stamp';
@@ -374,6 +379,8 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     setPendingFallbackConfirm(null);
     setIsEncryptedPdf(false);
     setStatusMsg(null);
+    setSurgicallyRenderedIds(new Set());
+    surgicalCanvasWasDirtyRef.current = false;
   }, [pdfDoc, sourceBytes, fileName]);
 
   useEffect(() => {
@@ -498,6 +505,8 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     hideLoupe();
     setLoadingPage(true);
     setActiveEdit(null);
+    setSurgicallyRenderedIds(new Set());
+    surgicalCanvasWasDirtyRef.current = false;
 
     (async () => {
       type DirectEditPageProxy = {
@@ -564,6 +573,161 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       renderTask?.cancel?.();
     };
   }, [pdfDoc, pageNumber]);
+
+  // Adobe-style Live Surgical Canvas: surgically erases active text (while editing) and renders
+  // committed edits directly into the real PDF stream + double-buffered pdf.js canvas (zero white boxes).
+  useEffect(() => {
+    if (loadingPage || isEncryptedPdf || !canvasRef.current || !sourceBytes || sourceBytes.length === 0) {
+      return;
+    }
+    const pageCommitted = textEdits.filter(
+      (e) =>
+        e.pageNumber === pageNumber &&
+        !e.isNewBox &&
+        !e.whiteoutOnly &&
+        e.id !== activeEdit?.id
+    );
+    const activeSurgicalErase: PdfTextEditItem[] =
+      activeEdit &&
+      activeEdit.pageNumber === pageNumber &&
+      !activeEdit.isNewBox &&
+      !activeEdit.whiteoutOnly
+        ? [
+            {
+              ...activeEdit,
+              newText: '',
+              whiteoutOnly: false,
+              allowFallbackFill: false,
+            },
+          ]
+        : [];
+    const previewEdits: PdfTextEditItem[] = [
+      ...pageCommitted.map((e) => ({...e, allowFallbackFill: false})),
+      ...activeSurgicalErase,
+    ];
+
+    if (previewEdits.length === 0) {
+      if (!surgicalCanvasWasDirtyRef.current) return;
+      const seq = ++surgicalPreviewSeqRef.current;
+      let cancelled = false;
+      const doc = pdfDoc as {
+        getPage?: (n: number) => Promise<{
+          getViewport: (o: {scale: number}) => {width: number; height: number};
+          render: (o: {canvasContext: CanvasRenderingContext2D; viewport: {width: number; height: number}}) => {
+            promise: Promise<void>;
+            cancel?: () => void;
+          };
+          cleanup?: () => void;
+        }>;
+      } | null;
+      if (!doc?.getPage) return;
+      (async () => {
+        let page: Awaited<ReturnType<NonNullable<typeof doc.getPage>>> | null = null;
+        try {
+          page = await doc.getPage!(pageNumber);
+          if (cancelled || seq !== surgicalPreviewSeqRef.current || !canvasRef.current || !page) return;
+          const baseVp = page.getViewport({scale: 1});
+          const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+          const targetWidth = Math.min(2000, Math.max(1100, 960 * dpr));
+          const targetScale = Math.min(3.0, Math.max(1.2, targetWidth / Math.max(1, baseVp.width)));
+          const vp = page.getViewport({scale: targetScale});
+          const off = document.createElement('canvas');
+          off.width = Math.round(vp.width);
+          off.height = Math.round(vp.height);
+          const offCtx = off.getContext('2d');
+          if (offCtx) {
+            await page.render({canvasContext: offCtx, viewport: vp}).promise;
+            if (!cancelled && seq === surgicalPreviewSeqRef.current && canvasRef.current) {
+              const dst = canvasRef.current;
+              if (dst.width !== off.width) dst.width = off.width;
+              if (dst.height !== off.height) dst.height = off.height;
+              const dstCtx = dst.getContext('2d', {willReadFrequently: true});
+              dstCtx?.drawImage(off, 0, 0);
+              surgicalCanvasWasDirtyRef.current = false;
+              setSurgicallyRenderedIds(new Set());
+            }
+          }
+        } catch {
+          // ignore cancelled/transient restore
+        } finally {
+          page?.cleanup?.();
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const seq = ++surgicalPreviewSeqRef.current;
+    let cancelled = false;
+    let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
+    let previewDoc: pdfjsLib.PDFDocumentProxy | null = null;
+
+    (async () => {
+      try {
+        const report = await applyPdfTextAndOverlayEditsWithReport(sourceBytes, {
+          textEdits: previewEdits,
+          shapes: [],
+          stamps: [],
+        });
+        if (cancelled || seq !== surgicalPreviewSeqRef.current) return;
+        const surgicalIds = report.surgicalEditIds ?? [];
+        if (!report.bytes || report.bytes.length === 0 || surgicalIds.length === 0) {
+          setSurgicallyRenderedIds(new Set());
+          return;
+        }
+        loadingTask = pdfjsLib.getDocument({data: report.bytes.slice()});
+        previewDoc = await loadingTask.promise;
+        if (cancelled || seq !== surgicalPreviewSeqRef.current) return;
+        const page = await previewDoc.getPage(pageNumber);
+        try {
+          if (cancelled || seq !== surgicalPreviewSeqRef.current || !canvasRef.current) return;
+          const baseVp = page.getViewport({scale: 1});
+          const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+          const targetWidth = Math.min(2000, Math.max(1100, 960 * dpr));
+          const targetScale = Math.min(3.0, Math.max(1.2, targetWidth / Math.max(1, baseVp.width)));
+          const vp = page.getViewport({scale: targetScale});
+          const off = document.createElement('canvas');
+          off.width = Math.round(vp.width);
+          off.height = Math.round(vp.height);
+          const offCtx = off.getContext('2d');
+          if (offCtx) {
+            await page.render({canvas: off, canvasContext: offCtx, viewport: vp}).promise;
+            if (!cancelled && seq === surgicalPreviewSeqRef.current && canvasRef.current) {
+              const dst = canvasRef.current;
+              if (dst.width !== off.width) dst.width = off.width;
+              if (dst.height !== off.height) dst.height = off.height;
+              const dstCtx = dst.getContext('2d', {willReadFrequently: true});
+              dstCtx?.drawImage(off, 0, 0);
+              surgicalCanvasWasDirtyRef.current = true;
+              setSurgicallyRenderedIds(new Set(surgicalIds));
+            }
+          }
+        } finally {
+          page.cleanup();
+        }
+      } catch {
+        if (!cancelled && seq === surgicalPreviewSeqRef.current) {
+          setSurgicallyRenderedIds(new Set());
+        }
+      } finally {
+        try {
+          await previewDoc?.cleanup();
+        } catch {
+          // ignore
+        }
+        try {
+          await loadingTask?.destroy();
+        } catch {
+          // ignore
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceBytes, pdfDoc, pageNumber, isEncryptedPdf, loadingPage, textEdits, activeEdit?.id]);
 
   const handleRunOcr = async () => {
     if (!canvasRef.current || runningOcr) return;
@@ -1852,20 +2016,24 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 ed.isNewBox,
               );
               const edPreviewFontPt = Math.max(3, ed.fontSize * edMetricScale);
+              const isSurgicallyRendered =
+                !ed.isNewBox && !ed.whiteoutOnly && surgicallyRenderedIds.has(ed.id);
               return (
                 <React.Fragment key={ed.id}>
-                  {/* Opaque veil strictly bounded to the original PDF word mold so table borders are never erased */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute"
-                    style={{
-                      left: `${ed.rect.x * 100}%`,
-                      top: `${ed.rect.y * 100}%`,
-                      width: `${ed.rect.w * 100}%`,
-                      height: `${ed.rect.h * 100}%`,
-                      backgroundColor: ed.bgColor && ed.bgColor !== 'transparent' ? ed.bgColor : 'transparent',
-                    }}
-                  />
+                  {/* Opaque veil only when NOT surgically rendered onto the real PDF canvas (e.g. scanned/OCR PDFs) */}
+                  {!isSurgicallyRendered && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute"
+                      style={{
+                        left: `${ed.rect.x * 100}%`,
+                        top: `${ed.rect.y * 100}%`,
+                        width: `${ed.rect.w * 100}%`,
+                        height: `${ed.rect.h * 100}%`,
+                        backgroundColor: ed.bgColor && ed.bgColor !== 'transparent' ? ed.bgColor : 'transparent',
+                      }}
+                    />
+                  )}
                   <div
                     onPointerDown={(e) => {
                     if (toolMode === 'eraser') {
@@ -1947,7 +2115,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     transform: `scale(${scaleRatio})`,
                     transformOrigin: 'top left',
                     backgroundColor: 'transparent',
-                    color: ed.textColor,
+                    color: isSurgicallyRendered ? 'transparent' : ed.textColor,
                     fontFamily: resolvePreviewFontFamily(ed.fontFamily),
                     fontSize: `${edPreviewFontPt.toFixed(2)}px`,
                     fontWeight: ed.bold ? 700 : 400,
@@ -2008,20 +2176,26 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 activeEdit.bgColor && activeEdit.bgColor !== 'transparent'
                   ? activeEdit.bgColor
                   : '#ffffff';
+              const isActiveSurgicallyErased =
+                !activeEdit.isNewBox &&
+                !activeEdit.whiteoutOnly &&
+                surgicallyRenderedIds.has(activeEdit.id);
               return (
                 <>
-                  {/* Opaque veil matching sampled page background inside the exact PDF word/line mold */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute rounded-sm"
-                    style={{
-                      left: `${activeEdit.rect.x * 100}%`,
-                      top: `${activeEdit.rect.y * 100}%`,
-                      width: `${boxWidthPct}%`,
-                      minHeight: `${activeEdit.rect.h * 100}%`,
-                      backgroundColor: veilBg,
-                    }}
-                  />
+                  {/* Opaque veil only when old text could not be surgically erased from the PDF canvas */}
+                  {!isActiveSurgicallyErased && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute rounded-sm"
+                      style={{
+                        left: `${activeEdit.rect.x * 100}%`,
+                        top: `${activeEdit.rect.y * 100}%`,
+                        width: `${boxWidthPct}%`,
+                        minHeight: `${activeEdit.rect.h * 100}%`,
+                        backgroundColor: veilBg,
+                      }}
+                    />
+                  )}
                   <textarea
                     ref={inPlaceTextareaRef}
                     rows={1}

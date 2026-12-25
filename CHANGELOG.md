@@ -1,5 +1,10 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.34] - Pre-release
+
+### Added & Fixed
+- **Adobe-Style Live Surgical PDF Canvas (`src/components/PdfDirectEditModal.tsx`):** Eliminated opaque white background boxes during live PDF text editing and preview. Tapping a PDF text block now surgically erases only the old text operator from an in-memory PDF buffer and double-buffer re-renders the real page via `pdf.js` (leaving gray table fills, colored cells, and table border lines 100% intact), while committed edits render directly from the live PDF stream so the on-screen preview is 1:1 identical to the saved PDF. Scanned/OCR image pages retain automatic sampled-background fallback.
+
 ## [1.4.9-beta.33] - Pre-release
 
 ### Fixed
