@@ -1,5 +1,10 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.35] - Pre-release
+
+### Added
+- **Morph Native Rust/WASM PDF Editing Core (`public/pdf-core/morph_pdf_core*`, `src/engine/morphPdfCoreBridge.ts`, `src/engine/pdfTextEdit.ts`, `src/components/PdfDirectEditModal.tsx`, `vite.config.ts`):** Added a lazy-loaded, offline-capable WebAssembly PDF editing core using a true COS Copy-on-Write object graph for both live surgical preview and final PDF saving—preserving original fonts, exact point sizes, Turkish glyphs, colored/gray cell fills, and table border lines with zero white boxes and zero initial preload overhead.
+
 ## [1.4.9-beta.34] - Pre-release
 
 ### Added & Fixed

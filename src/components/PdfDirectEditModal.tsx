@@ -29,6 +29,11 @@ import * as pdfjsLib from 'pdfjs-dist';
 import type {Lang} from '../data/i18n';
 import {useModalFocusTrap} from '../utils/focusTrap';
 import {
+  applyMorphPdfCoreEdits,
+  hexToUnitRgb,
+  type MorphPdfCoreEditInput,
+} from '../engine/morphPdfCoreBridge';
+import {
   applyPdfTextAndOverlayEditsWithReport,
   commitTextEditWithHistory,
   executePdfDirectSaveFlow,
@@ -665,18 +670,57 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
 
     (async () => {
       try {
-        const report = await applyPdfTextAndOverlayEditsWithReport(sourceBytes, {
-          textEdits: previewEdits,
-          shapes: [],
-          stamps: [],
-        });
+        let previewBytes: Uint8Array | null = null;
+        let surgicalIds: string[] = [];
+
+        // 1) Try Morph native Rust/WASM PDF core first (true COS CoW, exact fonts, zero white boxes)
+        try {
+          const pW = Math.max(1, pageSizeRef.current.w);
+          const pH = Math.max(1, pageSizeRef.current.h);
+          const coreInputs: MorphPdfCoreEditInput[] = previewEdits.map((ed) => {
+            const x0 = ed.rect.x * pW;
+            const x1 = (ed.rect.x + ed.rect.w) * pW;
+            const y1 = pH - ed.rect.y * pH;
+            const y0 = pH - (ed.rect.y + ed.rect.h) * pH;
+            const isClear = ed.id === activeEdit?.id || ed.newText.trim().length === 0;
+            return {
+              id: ed.id,
+              pageIndex: pageNumber - 1,
+              rect: [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)],
+              originalText: ed.originalText,
+              newText: isClear ? '' : ed.newText,
+              clearOnly: isClear,
+              fontSize: !isClear && ed.userModifiedFontSize ? Math.max(3, Math.min(200, ed.fontSize)) : undefined,
+              bold: !isClear && ed.userModifiedStyle ? Boolean(ed.bold) : undefined,
+              color: !isClear && ed.userModifiedColor ? hexToUnitRgb(ed.textColor) : undefined,
+            };
+          });
+          const coreRep = await applyMorphPdfCoreEdits(sourceBytes, coreInputs);
+          if (coreRep && coreRep.appliedIds.length > 0 && coreRep.bytes.length > 0) {
+            previewBytes = coreRep.bytes;
+            surgicalIds = coreRep.appliedIds;
+          }
+        } catch {
+          // fall back cleanly
+        }
+
+        // 2) Fallback to TypeScript surgical engine if WASM core skipped or unavailable
+        if (!previewBytes || surgicalIds.length === 0) {
+          const report = await applyPdfTextAndOverlayEditsWithReport(sourceBytes, {
+            textEdits: previewEdits,
+            shapes: [],
+            stamps: [],
+          });
+          previewBytes = report.bytes;
+          surgicalIds = report.surgicalEditIds ?? [];
+        }
+
         if (cancelled || seq !== surgicalPreviewSeqRef.current) return;
-        const surgicalIds = report.surgicalEditIds ?? [];
-        if (!report.bytes || report.bytes.length === 0 || surgicalIds.length === 0) {
+        if (!previewBytes || previewBytes.length === 0 || surgicalIds.length === 0) {
           setSurgicallyRenderedIds(new Set());
           return;
         }
-        loadingTask = pdfjsLib.getDocument({data: report.bytes.slice()});
+        loadingTask = pdfjsLib.getDocument({data: previewBytes.slice()});
         previewDoc = await loadingTask.promise;
         if (cancelled || seq !== surgicalPreviewSeqRef.current) return;
         const page = await previewDoc.getPage(pageNumber);

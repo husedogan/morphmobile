@@ -1,7 +1,7 @@
 {
   "name": "morph",
   "private": true,
-  "version": "1.4.9-beta.34",
+  "version": "1.4.9-beta.35",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"

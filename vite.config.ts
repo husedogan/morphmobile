@@ -91,8 +91,8 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf,mjs}'],
-          globIgnores: ['ffmpeg/**', 'android-icons/**', 'ic_launcher*.png', '**/nle_filter_reference_*.jpg', '**/lut_reference_scene_*.jpg'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/ffmpeg\//],
+          globIgnores: ['ffmpeg/**', 'pdf-core/**', 'android-icons/**', 'ic_launcher*.png', '**/nle_filter_reference_*.jpg', '**/lut_reference_scene_*.jpg'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/ffmpeg\//, /^\/pdf-core\//],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           runtimeCaching: [
             {
@@ -102,6 +102,20 @@ export default defineConfig(() => {
                 cacheName: 'ffmpeg-core-cache',
                 expiration: {
                   maxEntries: 6,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/pdf-core\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'morph-pdf-core-cache',
+                expiration: {
+                  maxEntries: 4,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {

@@ -13,6 +13,11 @@
 
 import {PDFDict, PDFDocument, PDFFont, PDFName, PDFRef, PDFStream, StandardFonts, degrees, rgb} from 'pdf-lib';
 import {
+  applyMorphPdfCoreEdits,
+  hexToUnitRgb,
+  type MorphPdfCoreEditInput,
+} from './morphPdfCoreBridge';
+import {
   IDENTITY_MATRIX,
   cloneFormXObjectStream,
   countXObjectRefUsagesInDoc,
@@ -1032,7 +1037,91 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     payload.prebuiltSurgicalBytes && payload.prebuiltSurgicalBytes.length > 0
       ? payload.prebuiltSurgicalBytes
       : pdfBytes;
-  const doc = await PDFDocument.load(sourceInput, {ignoreEncryption: true});
+  let workingSourceBytes: Uint8Array =
+    sourceInput instanceof Uint8Array ? sourceInput : new Uint8Array(sourceInput);
+  const pdfCoreHandledIds = new Set<string>();
+
+  // Primary engine: Morph native Rust/WASM PDF core (true COS CoW, exact font/metric preservation, zero white boxes)
+  if (!payload.prebuiltSurgicalBytes && typeof window !== 'undefined') {
+    const coreCandidates = (payload.textEdits || []).filter((edit) => {
+      if (edit.whiteoutOnly || edit.isNewBox) return false;
+      const hasExplicitStyleEdit = Boolean(
+        edit.userModifiedFontSize || edit.userModifiedColor || edit.userModifiedStyle
+      );
+      if ((edit.newText || '').trim() === (edit.originalText || '').trim() && !hasExplicitStyleEdit) {
+        return false;
+      }
+      return true;
+    });
+    if (coreCandidates.length > 0) {
+      try {
+        const probeDoc = await PDFDocument.load(workingSourceBytes, {ignoreEncryption: true});
+        if (!probeDoc.isEncrypted) {
+          const coreInputs: MorphPdfCoreEditInput[] = [];
+          for (const edit of coreCandidates) {
+            const pIdx = edit.pageNumber - 1;
+            if (pIdx < 0 || pIdx >= probeDoc.getPageCount()) continue;
+            const page = probeDoc.getPage(pIdx);
+            const rawCb = page.getCropBox();
+            const rawSize = page.getSize();
+            const cb = {
+              x: rawCb.width > 0 ? rawCb.x : 0,
+              y: rawCb.height > 0 ? rawCb.y : 0,
+              width: rawCb.width > 0 ? rawCb.width : rawSize.width,
+              height: rawCb.height > 0 ? rawCb.height : rawSize.height,
+            };
+            const rot = ((page.getRotation().angle % 360) + 360) % 360;
+            const a = visualToPdfPoint(edit.rect.x, edit.rect.y, cb, rot);
+            const b = visualToPdfPoint(edit.rect.x + edit.rect.w, edit.rect.y + edit.rect.h, cb, rot);
+            const rect: [number, number, number, number] = [
+              Math.min(a.x, b.x),
+              Math.min(a.y, b.y),
+              Math.max(a.x, b.x),
+              Math.max(a.y, b.y),
+            ];
+            coreInputs.push({
+              id: edit.id,
+              pageIndex: pIdx,
+              rect,
+              originalText: edit.originalText,
+              newText: edit.newText,
+              clearOnly: edit.newText.trim().length === 0,
+              fontSize: edit.userModifiedFontSize ? Math.max(3, Math.min(200, edit.fontSize)) : undefined,
+              bold: edit.userModifiedStyle ? Boolean(edit.bold) : undefined,
+              color: edit.userModifiedColor ? hexToUnitRgb(edit.textColor) : undefined,
+            });
+          }
+          if (coreInputs.length > 0) {
+            const coreRep = await applyMorphPdfCoreEdits(workingSourceBytes, coreInputs);
+            if (coreRep && coreRep.appliedIds.length > 0 && coreRep.bytes.length > 0) {
+              workingSourceBytes = coreRep.bytes;
+              for (const id of coreRep.appliedIds) pdfCoreHandledIds.add(id);
+              const hasOtherWork =
+                (payload.textEdits || []).some((e) => !pdfCoreHandledIds.has(e.id)) ||
+                (payload.shapes?.length ?? 0) > 0 ||
+                (payload.stamps?.length ?? 0) > 0 ||
+                (payload.blankPages?.length ?? 0) > 0;
+              if (!hasOtherWork) {
+                return {
+                  bytes: workingSourceBytes,
+                  surgicalCount: pdfCoreHandledIds.size,
+                  surgicalEditIds: Array.from(pdfCoreHandledIds),
+                  fallbackOverlayCount: 0,
+                  fallbackEditIds: [],
+                  reflowedCount: 0,
+                  encryptedBlocked: false,
+                };
+              }
+            }
+          }
+        }
+      } catch {
+        // Fall through cleanly to pdf-lib surgical engine
+      }
+    }
+  }
+
+  const doc = await PDFDocument.load(workingSourceBytes, {ignoreEncryption: true});
   if (doc.isEncrypted) {
     return {
       bytes: new Uint8Array(0),
@@ -1172,7 +1261,10 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     return {cb, rot, visW, visH};
   };
 
-  const surgicallyEditedIds = new Set<string>(payload.prebuiltSurgicalIds || []);
+  const surgicallyEditedIds = new Set<string>([
+    ...(payload.prebuiltSurgicalIds || []),
+    ...pdfCoreHandledIds,
+  ]);
   const fallbackEditIds: string[] = payload.prebuiltFallbackIds ? [...payload.prebuiltFallbackIds] : [];
   const reflowSkippedIds: string[] = [];
   const partialWarningEditIds: string[] = [];
@@ -1183,7 +1275,7 @@ export async function applyPdfTextAndOverlayEditsWithReport(
     // Group normal text edits by page for surgical content-stream processing
     const surgicalByPage = new Map<number, PdfTextEditItem[]>();
     for (const edit of payload.textEdits || []) {
-      if (edit.whiteoutOnly || edit.isNewBox) continue;
+      if (edit.whiteoutOnly || edit.isNewBox || pdfCoreHandledIds.has(edit.id)) continue;
       const hasExplicitStyleEdit = Boolean(
         edit.userModifiedFontSize || edit.userModifiedColor || edit.userModifiedStyle
       );
