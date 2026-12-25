@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.36] - Pre-release
+
+### Fixed
+- **PDF Undo / Revert Canvas Restoration (`src/components/PdfDirectEditModal.tsx`):** Fixed missing `canvas: off` parameter in `pdfjs-dist` v5 `page.render(...)` when restoring the original page after Undo/Cancel, and updated `commitEditNow` so reverting an edited text block back to its original text cleanly removes the stale edit and restores the page canvas.
+- **Live WASM Typing Preview & Android WebView Loading (`src/components/PdfDirectEditModal.tsx`, `src/engine/morphPdfCoreBridge.ts`):** Rendered active text drafts directly into the surgical PDF canvas via Morph's Rust/WASM core (90 ms debounce) with transparent on-page `<textarea>` text to eliminate HTML font enlargement while typing, and switched WASM initialization to raw `ArrayBuffer` fetch for Android Capacitor WebView MIME resilience.
+
 ## [1.4.9-beta.35] - Pre-release
 
 ### Added

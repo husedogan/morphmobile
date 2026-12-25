@@ -579,8 +579,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     };
   }, [pdfDoc, pageNumber]);
 
-  // Adobe-style Live Surgical Canvas: surgically erases active text (while editing) and renders
-  // committed edits directly into the real PDF stream + double-buffered pdf.js canvas (zero white boxes).
+  // Adobe-style Live Surgical Canvas: renders both committed edits AND the active draft live
+  // directly into the real PDF stream via Morph's Rust/WASM core + double-buffered pdf.js canvas.
+  // Eliminates white boxes, HTML font mismatch, and Android WebView text scaling completely.
   useEffect(() => {
     if (loadingPage || isEncryptedPdf || !canvasRef.current || !sourceBytes || sourceBytes.length === 0) {
       return;
@@ -592,7 +593,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         !e.whiteoutOnly &&
         e.id !== activeEdit?.id
     );
-    const activeSurgicalErase: PdfTextEditItem[] =
+    const activeSurgicalEdit: PdfTextEditItem[] =
       activeEdit &&
       activeEdit.pageNumber === pageNumber &&
       !activeEdit.isNewBox &&
@@ -600,7 +601,6 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         ? [
             {
               ...activeEdit,
-              newText: '',
               whiteoutOnly: false,
               allowFallbackFill: false,
             },
@@ -608,7 +608,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         : [];
     const previewEdits: PdfTextEditItem[] = [
       ...pageCommitted.map((e) => ({...e, allowFallbackFill: false})),
-      ...activeSurgicalErase,
+      ...activeSurgicalEdit,
     ];
 
     if (previewEdits.length === 0) {
@@ -618,7 +618,11 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       const doc = pdfDoc as {
         getPage?: (n: number) => Promise<{
           getViewport: (o: {scale: number}) => {width: number; height: number};
-          render: (o: {canvasContext: CanvasRenderingContext2D; viewport: {width: number; height: number}}) => {
+          render: (o: {
+            canvas: HTMLCanvasElement;
+            canvasContext: CanvasRenderingContext2D;
+            viewport: {width: number; height: number};
+          }) => {
             promise: Promise<void>;
             cancel?: () => void;
           };
@@ -641,7 +645,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
           off.height = Math.round(vp.height);
           const offCtx = off.getContext('2d');
           if (offCtx) {
-            await page.render({canvasContext: offCtx, viewport: vp}).promise;
+            await page.render({canvas: off, canvasContext: offCtx, viewport: vp}).promise;
             if (!cancelled && seq === surgicalPreviewSeqRef.current && canvasRef.current) {
               const dst = canvasRef.current;
               if (dst.width !== off.width) dst.width = off.width;
@@ -667,111 +671,128 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     let cancelled = false;
     let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
     let previewDoc: pdfjsLib.PDFDocumentProxy | null = null;
-
-    (async () => {
-      try {
-        let previewBytes: Uint8Array | null = null;
-        let surgicalIds: string[] = [];
-
-        // 1) Try Morph native Rust/WASM PDF core first (true COS CoW, exact fonts, zero white boxes)
+    const isTypingActive = Boolean(activeEdit && activeEdit.pageNumber === pageNumber);
+    const timer = window.setTimeout(() => {
+      if (cancelled || seq !== surgicalPreviewSeqRef.current) return;
+      (async () => {
         try {
-          const pW = Math.max(1, pageSizeRef.current.w);
-          const pH = Math.max(1, pageSizeRef.current.h);
-          const coreInputs: MorphPdfCoreEditInput[] = previewEdits.map((ed) => {
-            const x0 = ed.rect.x * pW;
-            const x1 = (ed.rect.x + ed.rect.w) * pW;
-            const y1 = pH - ed.rect.y * pH;
-            const y0 = pH - (ed.rect.y + ed.rect.h) * pH;
-            const isClear = ed.id === activeEdit?.id || ed.newText.trim().length === 0;
-            return {
-              id: ed.id,
-              pageIndex: pageNumber - 1,
-              rect: [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)],
-              originalText: ed.originalText,
-              newText: isClear ? '' : ed.newText,
-              clearOnly: isClear,
-              fontSize: !isClear && ed.userModifiedFontSize ? Math.max(3, Math.min(200, ed.fontSize)) : undefined,
-              bold: !isClear && ed.userModifiedStyle ? Boolean(ed.bold) : undefined,
-              color: !isClear && ed.userModifiedColor ? hexToUnitRgb(ed.textColor) : undefined,
-            };
-          });
-          const coreRep = await applyMorphPdfCoreEdits(sourceBytes, coreInputs);
-          if (coreRep && coreRep.appliedIds.length > 0 && coreRep.bytes.length > 0) {
-            previewBytes = coreRep.bytes;
-            surgicalIds = coreRep.appliedIds;
+          let previewBytes: Uint8Array | null = null;
+          let surgicalIds: string[] = [];
+
+          // 1) Try Morph native Rust/WASM PDF core first (true COS CoW, exact fonts, zero white boxes)
+          try {
+            const pW = Math.max(1, pageSizeRef.current.w);
+            const pH = Math.max(1, pageSizeRef.current.h);
+            const coreInputs: MorphPdfCoreEditInput[] = previewEdits.map((ed) => {
+              const x0 = ed.rect.x * pW;
+              const x1 = (ed.rect.x + ed.rect.w) * pW;
+              const y1 = pH - ed.rect.y * pH;
+              const y0 = pH - (ed.rect.y + ed.rect.h) * pH;
+              const isClear = ed.newText.trim().length === 0;
+              return {
+                id: ed.id,
+                pageIndex: pageNumber - 1,
+                rect: [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)],
+                originalText: ed.originalText,
+                newText: isClear ? '' : ed.newText,
+                clearOnly: isClear,
+                fontSize: !isClear && ed.userModifiedFontSize ? Math.max(3, Math.min(200, ed.fontSize)) : undefined,
+                bold: !isClear && ed.userModifiedStyle ? Boolean(ed.bold) : undefined,
+                color: !isClear && ed.userModifiedColor ? hexToUnitRgb(ed.textColor) : undefined,
+              };
+            });
+            const coreRep = await applyMorphPdfCoreEdits(sourceBytes, coreInputs);
+            if (coreRep && coreRep.appliedIds.length > 0 && coreRep.bytes.length > 0) {
+              previewBytes = coreRep.bytes;
+              surgicalIds = coreRep.appliedIds;
+            }
+          } catch {
+            // fall back cleanly
+          }
+
+          // 2) Fallback to TypeScript surgical engine if WASM core skipped or unavailable
+          if (!previewBytes || surgicalIds.length === 0) {
+            const report = await applyPdfTextAndOverlayEditsWithReport(sourceBytes, {
+              textEdits: previewEdits,
+              shapes: [],
+              stamps: [],
+            });
+            previewBytes = report.bytes;
+            surgicalIds = report.surgicalEditIds ?? [];
+          }
+
+          if (cancelled || seq !== surgicalPreviewSeqRef.current) return;
+          if (!previewBytes || previewBytes.length === 0 || surgicalIds.length === 0) {
+            setSurgicallyRenderedIds(new Set());
+            return;
+          }
+          loadingTask = pdfjsLib.getDocument({data: previewBytes.slice()});
+          previewDoc = await loadingTask.promise;
+          if (cancelled || seq !== surgicalPreviewSeqRef.current) return;
+          const page = await previewDoc.getPage(pageNumber);
+          try {
+            if (cancelled || seq !== surgicalPreviewSeqRef.current || !canvasRef.current) return;
+            const baseVp = page.getViewport({scale: 1});
+            const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+            const targetWidth = Math.min(2000, Math.max(1100, 960 * dpr));
+            const targetScale = Math.min(3.0, Math.max(1.2, targetWidth / Math.max(1, baseVp.width)));
+            const vp = page.getViewport({scale: targetScale});
+            const off = document.createElement('canvas');
+            off.width = Math.round(vp.width);
+            off.height = Math.round(vp.height);
+            const offCtx = off.getContext('2d');
+            if (offCtx) {
+              await page.render({canvas: off, canvasContext: offCtx, viewport: vp}).promise;
+              if (!cancelled && seq === surgicalPreviewSeqRef.current && canvasRef.current) {
+                const dst = canvasRef.current;
+                if (dst.width !== off.width) dst.width = off.width;
+                if (dst.height !== off.height) dst.height = off.height;
+                const dstCtx = dst.getContext('2d', {willReadFrequently: true});
+                dstCtx?.drawImage(off, 0, 0);
+                surgicalCanvasWasDirtyRef.current = true;
+                setSurgicallyRenderedIds(new Set(surgicalIds));
+              }
+            }
+          } finally {
+            page.cleanup();
           }
         } catch {
-          // fall back cleanly
-        }
-
-        // 2) Fallback to TypeScript surgical engine if WASM core skipped or unavailable
-        if (!previewBytes || surgicalIds.length === 0) {
-          const report = await applyPdfTextAndOverlayEditsWithReport(sourceBytes, {
-            textEdits: previewEdits,
-            shapes: [],
-            stamps: [],
-          });
-          previewBytes = report.bytes;
-          surgicalIds = report.surgicalEditIds ?? [];
-        }
-
-        if (cancelled || seq !== surgicalPreviewSeqRef.current) return;
-        if (!previewBytes || previewBytes.length === 0 || surgicalIds.length === 0) {
-          setSurgicallyRenderedIds(new Set());
-          return;
-        }
-        loadingTask = pdfjsLib.getDocument({data: previewBytes.slice()});
-        previewDoc = await loadingTask.promise;
-        if (cancelled || seq !== surgicalPreviewSeqRef.current) return;
-        const page = await previewDoc.getPage(pageNumber);
-        try {
-          if (cancelled || seq !== surgicalPreviewSeqRef.current || !canvasRef.current) return;
-          const baseVp = page.getViewport({scale: 1});
-          const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
-          const targetWidth = Math.min(2000, Math.max(1100, 960 * dpr));
-          const targetScale = Math.min(3.0, Math.max(1.2, targetWidth / Math.max(1, baseVp.width)));
-          const vp = page.getViewport({scale: targetScale});
-          const off = document.createElement('canvas');
-          off.width = Math.round(vp.width);
-          off.height = Math.round(vp.height);
-          const offCtx = off.getContext('2d');
-          if (offCtx) {
-            await page.render({canvas: off, canvasContext: offCtx, viewport: vp}).promise;
-            if (!cancelled && seq === surgicalPreviewSeqRef.current && canvasRef.current) {
-              const dst = canvasRef.current;
-              if (dst.width !== off.width) dst.width = off.width;
-              if (dst.height !== off.height) dst.height = off.height;
-              const dstCtx = dst.getContext('2d', {willReadFrequently: true});
-              dstCtx?.drawImage(off, 0, 0);
-              surgicalCanvasWasDirtyRef.current = true;
-              setSurgicallyRenderedIds(new Set(surgicalIds));
-            }
+          if (!cancelled && seq === surgicalPreviewSeqRef.current) {
+            setSurgicallyRenderedIds(new Set());
           }
         } finally {
-          page.cleanup();
+          try {
+            await previewDoc?.cleanup();
+          } catch {
+            // ignore
+          }
+          try {
+            await loadingTask?.destroy();
+          } catch {
+            // ignore
+          }
         }
-      } catch {
-        if (!cancelled && seq === surgicalPreviewSeqRef.current) {
-          setSurgicallyRenderedIds(new Set());
-        }
-      } finally {
-        try {
-          await previewDoc?.cleanup();
-        } catch {
-          // ignore
-        }
-        try {
-          await loadingTask?.destroy();
-        } catch {
-          // ignore
-        }
-      }
-    })();
+      })();
+    }, isTypingActive ? 90 : 0);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [sourceBytes, pdfDoc, pageNumber, isEncryptedPdf, loadingPage, textEdits, activeEdit?.id]);
+  }, [
+    sourceBytes,
+    pdfDoc,
+    pageNumber,
+    isEncryptedPdf,
+    loadingPage,
+    textEdits,
+    activeEdit?.id,
+    activeEdit?.newText,
+    activeEdit?.fontSize,
+    activeEdit?.bold,
+    activeEdit?.italic,
+    activeEdit?.textColor,
+  ]);
 
   const handleRunOcr = async () => {
     if (!canvasRef.current || runningOcr) return;
@@ -870,7 +891,19 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   };
 
   const commitEditNow = (ed: PdfTextEditItem) => {
-    if (!shouldKeepEdit(ed)) return;
+    if (!shouldKeepEdit(ed)) {
+      const existing = textEdits.find((e) => e.id === ed.id) ?? null;
+      if (existing) {
+        setTextEdits((prev) => prev.filter((e) => e.id !== ed.id));
+        setUndoStack((prev) =>
+          [
+            ...prev,
+            {kind: 'text' as const, id: ed.id, prev: {...existing, rect: {...existing.rect}}},
+          ].slice(-100)
+        );
+      }
+      return;
+    }
     const next = commitTextEditWithHistory(textEdits, undoStack, ed);
     setTextEdits(next.edits);
     setUndoStack(next.undoStack);
@@ -2272,7 +2305,18 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                       transform: `scale(${scaleRatio})`,
                       transformOrigin: 'top left',
                       backgroundColor: 'transparent',
-                      color: activeEdit.textColor,
+                      color:
+                        isActiveSurgicallyErased ||
+                        (!activeEdit.isNewBox &&
+                          !activeEdit.whiteoutOnly &&
+                          activeEdit.newText === activeEdit.originalText &&
+                          !activeEdit.userModifiedFontSize &&
+                          !activeEdit.userModifiedStyle &&
+                          !activeEdit.userModifiedColor &&
+                          !textEdits.some((e) => e.id === activeEdit.id))
+                          ? 'transparent'
+                          : activeEdit.textColor,
+                      caretColor: activeEdit.textColor,
                       fontFamily: resolvePreviewFontFamily(activeEdit.fontFamily),
                       fontSize: `${activePreviewFontPt.toFixed(2)}px`,
                       lineHeight: 1.15,

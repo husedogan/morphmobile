@@ -85,7 +85,11 @@ async function loadMorphPdfCore(): Promise<RawMorphPdfCoreModule | null> {
         const wasmUrl = `${base}pdf-core/morph_pdf_core_bg.wasm`;
         const mod = (await import(/* @vite-ignore */ jsUrl)) as RawMorphPdfCoreModule;
         if (!mod || typeof mod.default !== 'function') return null;
-        await mod.default(wasmUrl);
+        // Fetch raw ArrayBuffer so Android Capacitor WebView MIME quirks never break instantiateStreaming
+        const resp = await fetch(wasmUrl);
+        if (!resp.ok) return null;
+        const wasmBytes = await resp.arrayBuffer();
+        await mod.default({module_or_path: wasmBytes});
         return mod;
       } catch (err) {
         if (import.meta.env?.DEV) {
