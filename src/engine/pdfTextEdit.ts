@@ -1508,22 +1508,30 @@ export async function applyPdfTextAndOverlayEditsWithReport(
               return s.length * fSize * 0.54 * tzFactor;
             }
           };
-          let fittedDrawFontSize = drawFontSize;
+          const capHeightScale =
+            !edit.userModifiedFontSize &&
+            origFontInfo?.capHeight &&
+            origFontInfo.capHeight >= 350 &&
+            origFontInfo.capHeight <= 900
+              ? Math.max(0.65, Math.min(1.08, origFontInfo.capHeight / 729))
+              : 1;
+          const fallbackEffSize = effectiveFontSize * capHeightScale;
+          let fittedDrawFontSize = Number((drawFontSize * capHeightScale).toFixed(4));
           let wrapped: string[];
           if (!isExplicitMultiLine && isNarrowCellOrShort && !edit.userModifiedFontSize && boxW > 4) {
             // Single-line cell (unmodified font size): keep on 1 line and auto-fit instead of stacking into overlapping rows
-            const singleW = measureWidth(picked.text, effectiveFontSize);
+            const singleW = measureWidth(picked.text, fallbackEffSize);
             if (singleW > boxW * 1.02) {
               const fitRatio = Math.max(0.55, Math.min(1, boxW / Math.max(1, singleW)));
               const minStreamSize = 3 / actualPageScaleY;
-              fittedDrawFontSize = Math.max(minStreamSize, Number((drawFontSize * fitRatio).toFixed(4)));
+              fittedDrawFontSize = Math.max(minStreamSize, Number((fittedDrawFontSize * fitRatio).toFixed(4)));
             }
             wrapped = [picked.text];
           } else if (!isExplicitMultiLine && edit.userModifiedFontSize && isNarrowCellOrShort) {
             // Respect explicit user font size on single-line edits without silently shrinking or stacking
             wrapped = [picked.text];
           } else {
-            wrapped = wrapTextToWidth(picked.text, boxW, (s) => measureWidth(s, effectiveFontSize));
+            wrapped = wrapTextToWidth(picked.text, boxW, (s) => measureWidth(s, fallbackEffSize));
           }
           wrappedLineCount = wrapped.length;
 

@@ -1,5 +1,10 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.31] - Pre-release
+
+### Fixed
+- **PDF Preview & Fallback Font-Metric Parity (`src/components/PdfDirectEditModal.tsx`, `src/engine/pdfContentEdit.ts`, `src/engine/pdfTextEdit.ts`):** Added `computePreviewMetricScale` to scale browser preview fonts (`DejaVu Serif / Sans`) to match each PDF block's true original width (eliminating 30–40% inflation on compact invoice fonts such as `PlayfairDisplay`), matched exported fallback `DejaVu` font height to the original PDF font's `/CapHeight` descriptor when `!userModifiedFontSize`, and restored subtle visible outlines on selectable text blocks for mobile usability.
+
 ## [1.4.9-beta.30] - Pre-release
 
 ### Fixed

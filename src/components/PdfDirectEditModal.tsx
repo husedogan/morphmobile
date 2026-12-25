@@ -111,6 +111,40 @@ function resolvePreviewFontFamily(family?: 'sans' | 'serif' | 'mono'): string {
   return '"DejaVu Sans", Arial, Helvetica, sans-serif';
 }
 
+let _previewMetricCtx: CanvasRenderingContext2D | null | undefined;
+/**
+ * Computes visual metric scale so the browser preview font (e.g. DejaVu Serif, wider/taller)
+ * matches the PDF's actual embedded font proportions (e.g. PlayfairDisplay, condensed invoice fonts)
+ * without altering the stored PDF point fontSize.
+ */
+function computePreviewMetricScale(
+  originalText: string,
+  origBoxWidthPt: number,
+  baseFontSizePt: number,
+  fontFamily?: 'sans' | 'serif' | 'mono',
+  bold?: boolean,
+  italic?: boolean,
+  isNewBox?: boolean,
+): number {
+  if (isNewBox || !originalText || originalText.includes('\n') || origBoxWidthPt <= 4) return 1;
+  const trimmed = originalText.trim();
+  if (trimmed.length < 2 || typeof document === 'undefined') return 1;
+  if (_previewMetricCtx === undefined) {
+    try {
+      _previewMetricCtx = document.createElement('canvas').getContext('2d');
+    } catch {
+      _previewMetricCtx = null;
+    }
+  }
+  if (!_previewMetricCtx) return 1;
+  const weight = bold ? '700' : '400';
+  const style = italic ? 'italic' : 'normal';
+  _previewMetricCtx.font = `${style} ${weight} ${Math.max(3, baseFontSizePt)}px ${resolvePreviewFontFamily(fontFamily)}`;
+  const measuredW = _previewMetricCtx.measureText(trimmed).width;
+  if (!Number.isFinite(measuredW) || measuredW <= 1) return 1;
+  return Math.max(0.58, Math.min(1.08, origBoxWidthPt / measuredW));
+}
+
 const STAMP_PRESETS = [
   {labelTr: 'ONAYLANDI', labelEn: 'APPROVED', color: '#16A34A'},
   {labelTr: 'GİZLİ', labelEn: 'CONFIDENTIAL', color: '#DC2626'},
@@ -1786,7 +1820,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     type="button"
                     onClick={() => openBlockEditor(block)}
                     title={block.text}
-                    className="absolute rounded-sm border border-transparent bg-transparent transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:border-dashed [@media(hover:hover)_and_(pointer:fine)]:hover:border-sky-500/70 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-sky-400/10 focus-visible:border-sky-500 focus-visible:bg-sky-400/12"
+                    className="absolute rounded-sm border border-sky-400/35 bg-sky-400/[0.04] transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:border-dashed [@media(hover:hover)_and_(pointer:fine)]:hover:border-sky-500/70 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-sky-400/10 focus-visible:border-sky-500 focus-visible:bg-sky-400/12"
                     style={{
                       left: `${block.rect.x * 100}%`,
                       top: `${block.rect.y * 100}%`,
@@ -1805,6 +1839,19 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                   ? stageWidthPx
                   : stageRef.current?.getBoundingClientRect().width || pageSizeRef.current.w;
               const scaleRatio = liveStageW / Math.max(1, pageSizeRef.current.w);
+              const edPageW = Math.max(1, pageSizeRef.current.w);
+              const edOrigBoxW = ed.rect.w * edPageW;
+              const edBaseFontPt = blocks.find((b) => b.id === ed.id)?.fontSize ?? ed.fontSize;
+              const edMetricScale = computePreviewMetricScale(
+                ed.originalText,
+                edOrigBoxW,
+                edBaseFontPt,
+                ed.fontFamily,
+                ed.bold,
+                ed.italic,
+                ed.isNewBox,
+              );
+              const edPreviewFontPt = Math.max(3, ed.fontSize * edMetricScale);
               return (
                 <div
                   key={ed.id}
@@ -1890,7 +1937,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     backgroundColor: ed.bgColor && ed.bgColor !== 'transparent' ? ed.bgColor : 'transparent',
                     color: ed.textColor,
                     fontFamily: resolvePreviewFontFamily(ed.fontFamily),
-                    fontSize: `${Math.max(3, ed.fontSize).toFixed(2)}px`,
+                    fontSize: `${edPreviewFontPt.toFixed(2)}px`,
                     fontWeight: ed.bold ? 700 : 400,
                     fontStyle: ed.italic ? 'italic' : 'normal',
                     WebkitTextSizeAdjust: 'none',
@@ -1920,6 +1967,16 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 activeEdit.newText.includes('\n') || activeEdit.originalText.includes('\n');
               const baseBlockFontSize =
                 blocks.find((b) => b.id === activeEdit.id)?.fontSize ?? activeEdit.fontSize;
+              const activeMetricScale = computePreviewMetricScale(
+                activeEdit.originalText,
+                boxWidthPt,
+                baseBlockFontSize,
+                activeEdit.fontFamily,
+                activeEdit.bold,
+                activeEdit.italic,
+                activeEdit.isNewBox,
+              );
+              const activePreviewFontPt = Math.max(3, activeEdit.fontSize * activeMetricScale);
               const fontGrowth = Math.max(
                 1,
                 Math.max(3, activeEdit.fontSize) / Math.max(3, baseBlockFontSize),
@@ -1986,7 +2043,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                       backgroundColor: 'transparent',
                       color: activeEdit.textColor,
                       fontFamily: resolvePreviewFontFamily(activeEdit.fontFamily),
-                      fontSize: `${Math.max(3, activeEdit.fontSize).toFixed(2)}px`,
+                      fontSize: `${activePreviewFontPt.toFixed(2)}px`,
                       lineHeight: 1.15,
                       fontWeight: activeEdit.bold ? 700 : 400,
                       fontStyle: activeEdit.italic ? 'italic' : 'normal',

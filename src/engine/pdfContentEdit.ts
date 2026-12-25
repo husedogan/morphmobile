@@ -1890,6 +1890,8 @@ export interface PdfFontResourceInfo {
   isType3: boolean;
   isSymbolic: boolean;
   isSubset: boolean;
+  /** FontDescriptor /CapHeight in 1/1000 em units (e.g. 570 for PlayfairDisplay, 729 for DejaVu). */
+  capHeight?: number;
   encode: (text: string) => string | null;
   /** Exact text width in PDF points computed from `/Widths` or CID `/W`+`/DW`, or `null` when unavailable. */
   measureWidth?: (text: string, fontSize: number) => number | null;
@@ -1982,6 +1984,7 @@ export function inspectPdfFontResource(
     const flagsNum = descriptor?.lookupMaybe(PDFName.of('Flags'), PDFNumber)?.asNumber() ?? 0;
     const weightNum = descriptor?.lookupMaybe(PDFName.of('FontWeight'), PDFNumber)?.asNumber() ?? 400;
     const italicAngle = descriptor?.lookupMaybe(PDFName.of('ItalicAngle'), PDFNumber)?.asNumber() ?? 0;
+    const capHeightNum = descriptor?.lookupMaybe(PDFName.of('CapHeight'), PDFNumber)?.asNumber();
 
     const isFixedPitch = (flagsNum & 1) !== 0;
     const isSerifFlag = (flagsNum & 2) !== 0;
@@ -2242,6 +2245,7 @@ export function inspectPdfFontResource(
       isType3,
       isSymbolic,
       isSubset,
+      capHeight: capHeightNum,
       encode,
       measureWidth,
     };
