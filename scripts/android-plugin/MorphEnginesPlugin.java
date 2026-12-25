@@ -12055,7 +12055,10 @@ public class MorphEnginesPlugin extends Plugin {
             } catch (KeyPermanentlyInvalidatedException err) {
                 resetVaultKeyAndClearCorruptEntry(key, true);
                 call.resolve(res);
-            } catch (AEADBadTagException | javax.crypto.BadPaddingException | IllegalArgumentException err) {
+            } catch (AEADBadTagException err) {
+                resetVaultKeyAndClearCorruptEntry(key, false);
+                call.resolve(res);
+            } catch (javax.crypto.BadPaddingException | IllegalArgumentException err) {
                 resetVaultKeyAndClearCorruptEntry(key, false);
                 call.resolve(res);
             } catch (Throwable err) {
