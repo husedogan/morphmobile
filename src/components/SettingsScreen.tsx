@@ -141,6 +141,12 @@ import {
   normalizeMorphRepoUrl,
 } from '../engine/githubUpdater';
 import {
+  MorphPdfCoreOfflineStatus,
+  deleteMorphPdfCoreOffline,
+  downloadMorphPdfCoreOffline,
+  getMorphPdfCoreOfflineStatus,
+} from '../engine/morphPdfCoreBridge';
+import {
   EngineCardInfo,
   MorphNetworkStatus,
   applyScreenOrientationPref,
@@ -631,6 +637,64 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [wheelExpanded, setWheelExpanded] = useState(false);
   const [debridChecking, setDebridChecking] = useState(false);
   const [debridCheckResult, setDebridCheckResult] = useState<DebridAccountStatus | null>(null);
+  const [pdfCoreStatus, setPdfCoreStatus] = useState<MorphPdfCoreOfflineStatus>({
+    supported: true,
+    bundled: isNativeApp(),
+    cached: isNativeApp(),
+    bytes: isNativeApp() ? 7_550_000 : 0,
+  });
+  const [pdfCoreBusy, setPdfCoreBusy] = useState<'download' | 'delete' | null>(null);
+  const [pdfCoreNotice, setPdfCoreNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void getMorphPdfCoreOfflineStatus(isNativeApp()).then((st) => {
+      if (alive) setPdfCoreStatus(st);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const handleDownloadPdfCoreOffline = async () => {
+    if (pdfCoreBusy) return;
+    setPdfCoreBusy('download');
+    setPdfCoreNotice(null);
+    try {
+      const res = await downloadMorphPdfCoreOffline();
+      const next = await getMorphPdfCoreOfflineStatus(isNativeApp());
+      setPdfCoreStatus(next);
+      setPdfCoreNotice(
+        res.ok
+          ? lang === 'tr'
+            ? `Çevrimdışı PDF çekirdeği indirildi (${formatBytes(res.bytes || next.bytes)}).`
+            : `Offline PDF core downloaded (${formatBytes(res.bytes || next.bytes)}).`
+          : lang === 'tr'
+            ? 'PDF çekirdeği indirilemedi. İnternet bağlantınızı kontrol edin.'
+            : 'Could not download PDF core. Check your internet connection.'
+      );
+    } finally {
+      setPdfCoreBusy(null);
+    }
+  };
+
+  const handleDeletePdfCoreOffline = async () => {
+    if (pdfCoreBusy) return;
+    setPdfCoreBusy('delete');
+    setPdfCoreNotice(null);
+    try {
+      await deleteMorphPdfCoreOffline();
+      const next = await getMorphPdfCoreOfflineStatus(isNativeApp());
+      setPdfCoreStatus(next);
+      setPdfCoreNotice(
+        lang === 'tr'
+          ? 'Çevrimdışı PDF çekirdeği önbellekten silindi.'
+          : 'Offline PDF core removed from cache.'
+      );
+    } finally {
+      setPdfCoreBusy(null);
+    }
+  };
 
   // Experimental tab visibility (persisted until user taps Lock/Hide) + password gate
   const EXP_UNLOCK_KEY = 'morph_exp_unlocked_v1';
@@ -1868,6 +1932,81 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </p>
           )}
         </div>
+
+        {/* Opt-in Offline PDF Core Pack (APK bundled; Web/PWA downloadable & deletable) */}
+        {pdfCoreStatus.supported && (
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--inset)] p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-[var(--ink)]">
+                  {lang === 'tr' ? 'PDF Düzenleme Çekirdeği (Çevrimdışı)' : 'PDF Editing Core (Offline)'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                  {pdfCoreStatus.bundled
+                    ? lang === 'tr'
+                      ? 'APK içine gömülü · %100 çevrimdışı hazır'
+                      : 'Bundled in APK · 100% ready offline'
+                    : pdfCoreStatus.cached
+                      ? lang === 'tr'
+                        ? `Önbellekte yüklü · ${formatBytes(pdfCoreStatus.bytes || 7_550_000)}`
+                        : `Cached offline · ${formatBytes(pdfCoreStatus.bytes || 7_550_000)}`
+                      : lang === 'tr'
+                        ? 'İsteğe bağlı çevrimdışı paket (~7.5 MB)'
+                        : 'Optional offline package (~7.5 MB)'}
+                </p>
+              </div>
+              {pdfCoreStatus.bundled ? (
+                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-300">
+                  <Check className="h-3 w-3" />
+                  <span>{lang === 'tr' ? 'Yerleşik' : 'Built-in'}</span>
+                </span>
+              ) : pdfCoreStatus.cached ? (
+                <button
+                  type="button"
+                  disabled={pdfCoreBusy !== null}
+                  onClick={() => void handleDeletePdfCoreOffline()}
+                  className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--danger)] transition-colors hover:border-[var(--danger)] disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>
+                    {pdfCoreBusy === 'delete'
+                      ? lang === 'tr'
+                        ? 'Siliniyor…'
+                        : 'Removing…'
+                      : lang === 'tr'
+                        ? 'Sil'
+                        : 'Delete'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={pdfCoreBusy !== null || !isOnline}
+                  onClick={() => void handleDownloadPdfCoreOffline()}
+                  className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-50"
+                >
+                  {pdfCoreBusy === 'download' ? (
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-[var(--accent-text)]" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                  )}
+                  <span>
+                    {pdfCoreBusy === 'download'
+                      ? lang === 'tr'
+                        ? 'İndiriliyor…'
+                        : 'Downloading…'
+                      : lang === 'tr'
+                        ? 'İndir (~7.5 MB)'
+                        : 'Download (~7.5 MB)'}
+                  </span>
+                </button>
+              )}
+            </div>
+            {pdfCoreNotice && (
+              <p className="text-[11px] font-medium text-[var(--muted)]">{pdfCoreNotice}</p>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Category-by-Category Library Breakdown */}

@@ -1,5 +1,11 @@
 # Sürüm Geçmişi
 
+## [1.4.9-beta.37] - Pre-release
+
+### Added & Fixed
+- **Opt-In Offline PDF Core Download & Delete (`src/engine/morphPdfCoreBridge.ts`, `src/components/SettingsScreen.tsx`):** Added a **PDF Editing Core (Offline)** card inside Settings → Storage Overview so Web/PWA users can download (~7.5 MB) or delete the offline PDF core cache on demand (while Android APK displays built-in offline readiness), plus versioned asset URLs (`?v=1`) and transient-failure retry recovery with a 10 s cooldown + `online` listener reset.
+- **Android Live Preview Performance, IME & Undo Polish (`src/components/PdfDirectEditModal.tsx`, `src/engine/pdfTextEdit.ts`):** Added reusable offscreen canvas with unmount cleanup, `renderTask.cancel()` / `loadingTask.destroy()` cleanup on rapid typing, adaptive typing debounce (`240 ms` / `500 ms` during Android IME composition) and draft resolution scaling, full IME `compositionstart`/`compositionend` guards on all 3 text inputs, undoable Eraser deletions across text/shapes/annotations/forms/stamps, consistent dirty-draft Undo guard, zero-flash initial tap & new-box overlay, and drag/ink gesture cleanup on tool/page switch.
+
 ## [1.4.9-beta.36] - Pre-release
 
 ### Fixed

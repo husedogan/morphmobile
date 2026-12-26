@@ -248,6 +248,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
   const [surgicallyRenderedIds, setSurgicallyRenderedIds] = useState<Set<string>>(() => new Set());
   const surgicalPreviewSeqRef = useRef(0);
   const surgicalCanvasWasDirtyRef = useRef(false);
+  const offscreenCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const imeComposingRef = useRef(false);
+  const [imeTick, setImeTick] = useState(0);
   const [zoomPct, setZoomPct] = useState(100);
   const [draggingOverlay, setDraggingOverlay] = useState<{
     kind: 'text' | 'stamp';
@@ -579,6 +582,22 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     };
   }, [pdfDoc, pageNumber]);
 
+  // Release reusable offscreen surgical preview canvas GPU backing store on unmount
+  useEffect(() => {
+    return () => {
+      if (offscreenCanvasRef.current) {
+        offscreenCanvasRef.current.width = 0;
+        offscreenCanvasRef.current.height = 0;
+        offscreenCanvasRef.current = null;
+      }
+    };
+  }, []);
+
+  // Reset IME composing flag whenever active edit switches or closes
+  useEffect(() => {
+    imeComposingRef.current = false;
+  }, [activeEdit?.id]);
+
   // Adobe-style Live Surgical Canvas: renders both committed edits AND the active draft live
   // directly into the real PDF stream via Morph's Rust/WASM core + double-buffered pdf.js canvas.
   // Eliminates white boxes, HTML font mismatch, and Android WebView text scaling completely.
@@ -593,11 +612,20 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
         !e.whiteoutOnly &&
         e.id !== activeEdit?.id
     );
+    const activeHasCommittedEntry = Boolean(activeEdit && textEdits.some((e) => e.id === activeEdit.id));
+    const activeIsDirty = Boolean(
+      activeEdit &&
+        (activeEdit.newText !== activeEdit.originalText ||
+          Boolean(activeEdit.userModifiedFontSize) ||
+          Boolean(activeEdit.userModifiedColor) ||
+          Boolean(activeEdit.userModifiedStyle))
+    );
     const activeSurgicalEdit: PdfTextEditItem[] =
       activeEdit &&
       activeEdit.pageNumber === pageNumber &&
       !activeEdit.isNewBox &&
-      !activeEdit.whiteoutOnly
+      !activeEdit.whiteoutOnly &&
+      (activeIsDirty || activeHasCommittedEntry)
         ? [
             {
               ...activeEdit,
@@ -611,10 +639,18 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       ...activeSurgicalEdit,
     ];
 
+    const getReusableOffscreen = (): HTMLCanvasElement => {
+      if (!offscreenCanvasRef.current) {
+        offscreenCanvasRef.current = document.createElement('canvas');
+      }
+      return offscreenCanvasRef.current;
+    };
+
     if (previewEdits.length === 0) {
       if (!surgicalCanvasWasDirtyRef.current) return;
       const seq = ++surgicalPreviewSeqRef.current;
       let cancelled = false;
+      let restoreRenderTask: {promise: Promise<void>; cancel?: () => void} | null = null;
       const doc = pdfDoc as {
         getPage?: (n: number) => Promise<{
           getViewport: (o: {scale: number}) => {width: number; height: number};
@@ -640,12 +676,13 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
           const targetWidth = Math.min(2000, Math.max(1100, 960 * dpr));
           const targetScale = Math.min(3.0, Math.max(1.2, targetWidth / Math.max(1, baseVp.width)));
           const vp = page.getViewport({scale: targetScale});
-          const off = document.createElement('canvas');
+          const off = getReusableOffscreen();
           off.width = Math.round(vp.width);
           off.height = Math.round(vp.height);
           const offCtx = off.getContext('2d');
           if (offCtx) {
-            await page.render({canvas: off, canvasContext: offCtx, viewport: vp}).promise;
+            restoreRenderTask = page.render({canvas: off, canvasContext: offCtx, viewport: vp});
+            await restoreRenderTask.promise;
             if (!cancelled && seq === surgicalPreviewSeqRef.current && canvasRef.current) {
               const dst = canvasRef.current;
               if (dst.width !== off.width) dst.width = off.width;
@@ -664,6 +701,11 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       })();
       return () => {
         cancelled = true;
+        try {
+          restoreRenderTask?.cancel?.();
+        } catch {
+          // ignore
+        }
       };
     }
 
@@ -671,7 +713,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     let cancelled = false;
     let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
     let previewDoc: pdfjsLib.PDFDocumentProxy | null = null;
+    let activeRenderTask: {promise: Promise<void>; cancel?: () => void} | null = null;
     const isTypingActive = Boolean(activeEdit && activeEdit.pageNumber === pageNumber);
+    const debounceMs = isTypingActive ? (imeComposingRef.current ? 500 : 240) : 0;
     const timer = window.setTimeout(() => {
       if (cancelled || seq !== surgicalPreviewSeqRef.current) return;
       (async () => {
@@ -726,7 +770,11 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
             setSurgicallyRenderedIds(new Set());
             return;
           }
-          loadingTask = pdfjsLib.getDocument({data: previewBytes.slice()});
+          const pdfJsData =
+            previewBytes.byteOffset === 0 && previewBytes.byteLength === previewBytes.buffer.byteLength
+              ? previewBytes
+              : previewBytes.slice();
+          loadingTask = pdfjsLib.getDocument({data: pdfJsData});
           previewDoc = await loadingTask.promise;
           if (cancelled || seq !== surgicalPreviewSeqRef.current) return;
           const page = await previewDoc.getPage(pageNumber);
@@ -734,15 +782,18 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
             if (cancelled || seq !== surgicalPreviewSeqRef.current || !canvasRef.current) return;
             const baseVp = page.getViewport({scale: 1});
             const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
-            const targetWidth = Math.min(2000, Math.max(1100, 960 * dpr));
+            const targetWidth = isTypingActive
+              ? Math.min(1300, Math.max(820, 760 * dpr))
+              : Math.min(2000, Math.max(1100, 960 * dpr));
             const targetScale = Math.min(3.0, Math.max(1.2, targetWidth / Math.max(1, baseVp.width)));
             const vp = page.getViewport({scale: targetScale});
-            const off = document.createElement('canvas');
+            const off = getReusableOffscreen();
             off.width = Math.round(vp.width);
             off.height = Math.round(vp.height);
             const offCtx = off.getContext('2d');
             if (offCtx) {
-              await page.render({canvas: off, canvasContext: offCtx, viewport: vp}).promise;
+              activeRenderTask = page.render({canvas: off, canvasContext: offCtx, viewport: vp});
+              await activeRenderTask.promise;
               if (!cancelled && seq === surgicalPreviewSeqRef.current && canvasRef.current) {
                 const dst = canvasRef.current;
                 if (dst.width !== off.width) dst.width = off.width;
@@ -773,11 +824,21 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
           }
         }
       })();
-    }, isTypingActive ? 90 : 0);
+    }, debounceMs);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      try {
+        activeRenderTask?.cancel?.();
+      } catch {
+        // ignore
+      }
+      try {
+        void loadingTask?.destroy();
+      } catch {
+        // ignore
+      }
     };
   }, [
     sourceBytes,
@@ -792,6 +853,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     activeEdit?.bold,
     activeEdit?.italic,
     activeEdit?.textColor,
+    imeTick,
   ]);
 
   const handleRunOcr = async () => {
@@ -1006,6 +1068,13 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
     setActiveEdit(null);
   };
 
+  const clearActivePointerGestures = () => {
+    setDragStart(null);
+    setDragNow(null);
+    setInkActivePath(null);
+    setDraggingOverlay(null);
+  };
+
   const selectToolMode = (mode: EditorToolMode) => {
     if (activeEdit && mode !== 'edit_text') {
       if (hasUnsavedDraftChanges(activeEdit)) {
@@ -1018,6 +1087,8 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       }
       setActiveEdit(null);
     }
+    clearActivePointerGestures();
+    hideLoupe();
     setToolMode(mode);
   };
 
@@ -1033,6 +1104,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       }
       setActiveEdit(null);
     }
+    clearActivePointerGestures();
     hideLoupe();
     setPageNumber(next);
   };
@@ -1077,7 +1149,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       });
       if (targetShape) {
         setShapes((prev) => prev.filter((s) => s.id !== targetShape.id));
-        setUndoStack((prev) => prev.filter((u) => u.id !== targetShape.id));
+        setUndoStack((prev) =>
+          [...prev, {kind: 'shape' as const, id: targetShape.id, deletedItem: {...targetShape}}].slice(-100)
+        );
         setStatusMsg(isTr ? 'Şekil silindi.' : 'Shape deleted.');
       }
       return;
@@ -1341,7 +1415,11 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
 
   const handleUndo = () => {
     if (activeEdit && hasUnsavedDraftChanges(activeEdit)) {
-      setActiveEdit(null);
+      setStatusMsg(
+        isTr
+          ? 'Geri almadan önce açık düzenlemede Uygula veya İptal’e dokunun.'
+          : 'Apply or Cancel the active edit before undoing.'
+      );
       return;
     }
     const res = undoLastTextEditSnapshot(textEdits, undoStack);
@@ -1352,11 +1430,37 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
       if (activeEdit && activeEdit.id === res.popped.id) {
         setActiveEdit(res.popped.prev ? {...res.popped.prev} : null);
       }
-    } else if (res.popped.kind === 'shape') setShapes((prev) => prev.filter((x) => x.id !== res.popped!.id));
-    else if (res.popped.kind === 'stamp') setStamps((prev) => prev.filter((x) => x.id !== res.popped!.id));
-    else if (res.popped.kind === 'blank') setBlankPages((prev) => prev.slice(0, -1));
-    else if (res.popped.kind === 'annot') setDraftAnnots((prev) => prev.filter((x) => x.id !== res.popped!.id));
-    else if (res.popped.kind === 'form') setNewFormFields((prev) => prev.filter((x) => x.id !== res.popped!.id));
+    } else if (res.popped.kind === 'shape') {
+      const deleted = res.popped.deletedItem as PdfShapeOverlay | undefined;
+      if (deleted) {
+        setShapes((prev) => (prev.some((x) => x.id === deleted.id) ? prev : [...prev, deleted]));
+      } else {
+        setShapes((prev) => prev.filter((x) => x.id !== res.popped!.id));
+      }
+    } else if (res.popped.kind === 'stamp') {
+      const deleted = res.popped.deletedItem as PdfStampOverlay | undefined;
+      if (deleted) {
+        setStamps((prev) => (prev.some((x) => x.id === deleted.id) ? prev : [...prev, deleted]));
+      } else {
+        setStamps((prev) => prev.filter((x) => x.id !== res.popped!.id));
+      }
+    } else if (res.popped.kind === 'blank') {
+      setBlankPages((prev) => prev.slice(0, -1));
+    } else if (res.popped.kind === 'annot') {
+      const deleted = res.popped.deletedItem as PdfBatchAnnotationDraft | undefined;
+      if (deleted) {
+        setDraftAnnots((prev) => (prev.some((x) => x.id === deleted.id) ? prev : [...prev, deleted]));
+      } else {
+        setDraftAnnots((prev) => prev.filter((x) => x.id !== res.popped!.id));
+      }
+    } else if (res.popped.kind === 'form') {
+      const deleted = res.popped.deletedItem as QueuedFormField | undefined;
+      if (deleted) {
+        setNewFormFields((prev) => (prev.some((x) => x.id === deleted.id) ? prev : [...prev, deleted]));
+      } else {
+        setNewFormFields((prev) => prev.filter((x) => x.id !== res.popped!.id));
+      }
+    }
   };
 
   // Counter & Save strictly include only committed edits (never silently leak uncommitted drafts)
@@ -1754,7 +1858,10 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setAnnotKind(opt.id)}
+                onClick={() => {
+                  clearActivePointerGestures();
+                  setAnnotKind(opt.id);
+                }}
                 className={`flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 font-bold whitespace-nowrap ${
                   annotKind === opt.id
                     ? 'morph-accent-btn'
@@ -1853,7 +1960,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                         aria-label={isTr ? 'Taslak yorumu sil' : 'Remove draft annotation'}
                         onClick={() => {
                           setDraftAnnots((prev) => prev.filter((x) => x.id !== d.id));
-                          setUndoStack((prev) => prev.filter((u) => u.id !== d.id));
+                          setUndoStack((prev) =>
+                            [...prev, {kind: 'annot' as const, id: d.id, deletedItem: {...d}}].slice(-100)
+                          );
                         }}
                         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] text-rose-500"
                       >
@@ -2143,7 +2252,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     }
                     if (toolMode === 'eraser') {
                       setTextEdits((prev) => prev.filter((x) => x.id !== ed.id));
-                      setUndoStack((prev) => prev.filter((u) => u.id !== ed.id));
+                      setUndoStack((prev) =>
+                        [...prev, {kind: 'text' as const, id: ed.id, prev: {...ed, rect: {...ed.rect}}}].slice(-100)
+                      );
                     } else if (toolMode === 'edit_text' && !isEncryptedPdf) {
                       if (activeEdit && activeEdit.id !== ed.id) {
                         if (hasUnsavedDraftChanges(activeEdit)) {
@@ -2257,10 +2368,18 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 !activeEdit.isNewBox &&
                 !activeEdit.whiteoutOnly &&
                 surgicallyRenderedIds.has(activeEdit.id);
+              const isUntouchedOriginalDraft =
+                !activeEdit.isNewBox &&
+                !activeEdit.whiteoutOnly &&
+                activeEdit.newText === activeEdit.originalText &&
+                !activeEdit.userModifiedFontSize &&
+                !activeEdit.userModifiedStyle &&
+                !activeEdit.userModifiedColor &&
+                !textEdits.some((e) => e.id === activeEdit.id);
               return (
                 <>
                   {/* Opaque veil only when old text could not be surgically erased from the PDF canvas */}
-                  {!isActiveSurgicallyErased && (
+                  {!isActiveSurgicallyErased && !activeEdit.isNewBox && !isUntouchedOriginalDraft && (
                     <div
                       aria-hidden="true"
                       className="pointer-events-none absolute rounded-sm"
@@ -2281,7 +2400,21 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     value={activeEdit.newText}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => e.stopPropagation()}
+                    onCompositionStart={() => {
+                      imeComposingRef.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      imeComposingRef.current = false;
+                      setImeTick((n) => n + 1);
+                    }}
+                    onBlur={() => {
+                      if (imeComposingRef.current) {
+                        imeComposingRef.current = false;
+                        setImeTick((n) => n + 1);
+                      }
+                    }}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || imeComposingRef.current) return;
                       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                         e.preventDefault();
                         commitActiveEdit();
@@ -2306,14 +2439,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                       transformOrigin: 'top left',
                       backgroundColor: 'transparent',
                       color:
-                        isActiveSurgicallyErased ||
-                        (!activeEdit.isNewBox &&
-                          !activeEdit.whiteoutOnly &&
-                          activeEdit.newText === activeEdit.originalText &&
-                          !activeEdit.userModifiedFontSize &&
-                          !activeEdit.userModifiedStyle &&
-                          !activeEdit.userModifiedColor &&
-                          !textEdits.some((e) => e.id === activeEdit.id))
+                        isActiveSurgicallyErased || isUntouchedOriginalDraft
                           ? 'transparent'
                           : activeEdit.textColor,
                       caretColor: activeEdit.textColor,
@@ -2483,7 +2609,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                       if (toolMode === 'eraser') {
                         e.stopPropagation();
                         setDraftAnnots((prev) => prev.filter((x) => x.id !== a.id));
-                        setUndoStack((prev) => prev.filter((u) => u.id !== a.id));
+                        setUndoStack((prev) =>
+                          [...prev, {kind: 'annot' as const, id: a.id, deletedItem: {...a}}].slice(-100)
+                        );
                       }
                     }}
                     title={a.note || 'Note'}
@@ -2508,7 +2636,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     if (toolMode === 'eraser') {
                       e.stopPropagation();
                       setDraftAnnots((prev) => prev.filter((x) => x.id !== a.id));
-                      setUndoStack((prev) => prev.filter((u) => u.id !== a.id));
+                      setUndoStack((prev) =>
+                        [...prev, {kind: 'annot' as const, id: a.id, deletedItem: {...a}}].slice(-100)
+                      );
                     }
                   }}
                   className={`absolute flex items-center overflow-hidden px-1 text-[10px] font-semibold ${
@@ -2541,7 +2671,9 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                   if (toolMode === 'eraser') {
                     e.stopPropagation();
                     setNewFormFields((prev) => prev.filter((x) => x.id !== f.id));
-                    setUndoStack((prev) => prev.filter((u) => u.id !== f.id));
+                    setUndoStack((prev) =>
+                      [...prev, {kind: 'form' as const, id: f.id, deletedItem: {...f}}].slice(-100)
+                    );
                   }
                 }}
                 className={`absolute flex items-center justify-between gap-1 rounded border-2 border-dashed border-sky-600 bg-sky-500/15 px-1.5 text-[10px] font-bold text-sky-900 ${
@@ -2596,7 +2728,11 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                     }
                     if (toolMode === 'eraser') {
                       setStamps((prev) => prev.filter((x) => x.id !== st.id));
-                      setUndoStack((prev) => prev.filter((u) => u.id !== st.id));
+                      setUndoStack((prev) =>
+                        [...prev, {kind: 'stamp' as const, id: st.id, deletedItem: {...st, rect: {...st.rect}}}].slice(
+                          -100
+                        )
+                      );
                     }
                   }}
                   className={`absolute flex items-center justify-center rounded border-2 px-1 text-center text-[10px] font-extrabold ${
@@ -2675,11 +2811,25 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 rows={2}
                 aria-label={isTr ? 'Seçili metni düzenle' : 'Edit selected text'}
                 value={activeEdit.newText}
+                onCompositionStart={() => {
+                  imeComposingRef.current = true;
+                }}
+                onCompositionEnd={() => {
+                  imeComposingRef.current = false;
+                  setImeTick((n) => n + 1);
+                }}
+                onBlur={() => {
+                  if (imeComposingRef.current) {
+                    imeComposingRef.current = false;
+                    setImeTick((n) => n + 1);
+                  }
+                }}
                 onChange={(e) => {
                   const nextVal = e.target.value;
                   setActiveEdit((cur) => (cur ? {...cur, newText: nextVal} : cur));
                 }}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || imeComposingRef.current) return;
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                     e.preventDefault();
                     commitActiveEdit();
@@ -2699,11 +2849,25 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 type="text"
                 aria-label={isTr ? 'Seçili metni düzenle' : 'Edit selected text'}
                 value={activeEdit.newText}
+                onCompositionStart={() => {
+                  imeComposingRef.current = true;
+                }}
+                onCompositionEnd={() => {
+                  imeComposingRef.current = false;
+                  setImeTick((n) => n + 1);
+                }}
+                onBlur={() => {
+                  if (imeComposingRef.current) {
+                    imeComposingRef.current = false;
+                    setImeTick((n) => n + 1);
+                  }
+                }}
                 onChange={(e) => {
                   const nextVal = e.target.value;
                   setActiveEdit((cur) => (cur ? {...cur, newText: nextVal} : cur));
                 }}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || imeComposingRef.current) return;
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     commitActiveEdit();
@@ -2721,6 +2885,7 @@ export const PdfDirectEditModal: React.FC<PdfDirectEditModalProps> = ({
                 type="button"
                 aria-label={isTr ? 'Metni temizle' : 'Clear text'}
                 onClick={() => {
+                  imeComposingRef.current = false;
                   setActiveEdit((cur) => (cur ? {...cur, newText: ''} : cur));
                   bottomTextInputRef.current?.focus();
                 }}

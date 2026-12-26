@@ -59,7 +59,13 @@ interface RawMorphPdfCoreModule {
   ) => {bytes: Uint8Array; metaJson: string};
 }
 
+export const MORPH_PDF_CORE_REV = '1';
+export const MORPH_PDF_CORE_CACHE_NAME = 'morph-pdf-core-cache';
+const LOAD_RETRY_COOLDOWN_MS = 10_000;
+
 let wasmLoadPromise: Promise<RawMorphPdfCoreModule | null> | null = null;
+let lastLoadFailAt = 0;
+let onlineListenerBound = false;
 
 function resolveBaseUrl(): string {
   try {
@@ -73,33 +79,165 @@ function resolveBaseUrl(): string {
   return '/';
 }
 
+function getCoreAssetUrls(): {jsUrl: string; wasmUrl: string} {
+  const base = resolveBaseUrl();
+  return {
+    jsUrl: `${base}pdf-core/morph_pdf_core.js?v=${MORPH_PDF_CORE_REV}`,
+    wasmUrl: `${base}pdf-core/morph_pdf_core_bg.wasm?v=${MORPH_PDF_CORE_REV}`,
+  };
+}
+
+function ensureOnlineResetListener(): void {
+  if (onlineListenerBound || typeof window === 'undefined') return;
+  onlineListenerBound = true;
+  try {
+    window.addEventListener('online', () => {
+      lastLoadFailAt = 0;
+    });
+  } catch {
+    // ignore
+  }
+}
+
 async function loadMorphPdfCore(): Promise<RawMorphPdfCoreModule | null> {
   if (typeof window === 'undefined' || typeof WebAssembly === 'undefined') {
     return null;
   }
+  ensureOnlineResetListener();
   if (!wasmLoadPromise) {
-    wasmLoadPromise = (async () => {
+    if (lastLoadFailAt > 0 && Date.now() - lastLoadFailAt < LOAD_RETRY_COOLDOWN_MS) {
+      return null;
+    }
+    let loadAttempt: Promise<RawMorphPdfCoreModule | null> | null = null;
+    loadAttempt = (async () => {
       try {
-        const base = resolveBaseUrl();
-        const jsUrl = `${base}pdf-core/morph_pdf_core.js`;
-        const wasmUrl = `${base}pdf-core/morph_pdf_core_bg.wasm`;
+        const {jsUrl, wasmUrl} = getCoreAssetUrls();
         const mod = (await import(/* @vite-ignore */ jsUrl)) as RawMorphPdfCoreModule;
-        if (!mod || typeof mod.default !== 'function') return null;
+        if (!mod || typeof mod.default !== 'function') {
+          lastLoadFailAt = Date.now();
+          if (wasmLoadPromise === loadAttempt) wasmLoadPromise = null;
+          return null;
+        }
         // Fetch raw ArrayBuffer so Android Capacitor WebView MIME quirks never break instantiateStreaming
         const resp = await fetch(wasmUrl);
-        if (!resp.ok) return null;
+        if (!resp.ok) {
+          lastLoadFailAt = Date.now();
+          if (wasmLoadPromise === loadAttempt) wasmLoadPromise = null;
+          return null;
+        }
         const wasmBytes = await resp.arrayBuffer();
         await mod.default({module_or_path: wasmBytes});
+        lastLoadFailAt = 0;
         return mod;
       } catch (err) {
+        lastLoadFailAt = Date.now();
+        if (wasmLoadPromise === loadAttempt) wasmLoadPromise = null;
         if (import.meta.env?.DEV) {
           console.warn('[morphPdfCore] Failed to load PDF core WASM module:', err);
         }
         return null;
       }
     })();
+    wasmLoadPromise = loadAttempt;
   }
   return wasmLoadPromise;
+}
+
+export interface MorphPdfCoreOfflineStatus {
+  supported: boolean;
+  bundled: boolean;
+  cached: boolean;
+  bytes: number;
+}
+
+async function measureResponseBytes(resp: Response | undefined): Promise<number> {
+  if (!resp) return 0;
+  const cl = Number(resp.headers.get('content-length') || 0);
+  if (Number.isFinite(cl) && cl > 0) return cl;
+  try {
+    const blob = await resp.clone().blob();
+    return blob.size || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Inspects whether Morph's offline PDF core assets are bundled (native APK)
+ * or currently cached in CacheStorage (Web/PWA).
+ */
+export async function getMorphPdfCoreOfflineStatus(isNative = false): Promise<MorphPdfCoreOfflineStatus> {
+  if (isNative) {
+    return {supported: true, bundled: true, cached: true, bytes: 7_550_000};
+  }
+  if (typeof window === 'undefined' || typeof caches === 'undefined') {
+    return {supported: false, bundled: false, cached: false, bytes: 0};
+  }
+  try {
+    const cache = await caches.open(MORPH_PDF_CORE_CACHE_NAME);
+    const {jsUrl, wasmUrl} = getCoreAssetUrls();
+    const [jsHit, wasmHit] = await Promise.all([
+      cache.match(jsUrl),
+      cache.match(wasmUrl),
+    ]);
+    const cached = Boolean(jsHit && wasmHit);
+    const bytes = cached
+      ? (await measureResponseBytes(jsHit)) + (await measureResponseBytes(wasmHit))
+      : 0;
+    return {supported: true, bundled: false, cached, bytes};
+  } catch {
+    return {supported: false, bundled: false, cached: false, bytes: 0};
+  }
+}
+
+/**
+ * Opt-in offline download of Morph's PDF editing core (~7.5 MB) into CacheStorage for Web/PWA users.
+ */
+export async function downloadMorphPdfCoreOffline(): Promise<{ok: boolean; bytes: number}> {
+  if (typeof window === 'undefined' || typeof caches === 'undefined') {
+    return {ok: false, bytes: 0};
+  }
+  try {
+    const {jsUrl, wasmUrl} = getCoreAssetUrls();
+    const [jsResp, wasmResp] = await Promise.all([
+      fetch(jsUrl, {cache: 'no-cache'}),
+      fetch(wasmUrl, {cache: 'no-cache'}),
+    ]);
+    if (!jsResp.ok || !wasmResp.ok) {
+      return {ok: false, bytes: 0};
+    }
+    const [jsBytes, wasmBytes] = await Promise.all([
+      measureResponseBytes(jsResp),
+      measureResponseBytes(wasmResp),
+    ]);
+    const cache = await caches.open(MORPH_PDF_CORE_CACHE_NAME);
+    // Prune older revisions in this cache bucket
+    const existingKeys = await cache.keys();
+    await Promise.all(
+      existingKeys
+        .filter((req) => !req.url.endsWith(jsUrl) && !req.url.endsWith(wasmUrl))
+        .map((req) => cache.delete(req)),
+    );
+    await Promise.all([cache.put(jsUrl, jsResp), cache.put(wasmUrl, wasmResp)]);
+    lastLoadFailAt = 0;
+    return {ok: true, bytes: jsBytes + wasmBytes};
+  } catch {
+    return {ok: false, bytes: 0};
+  }
+}
+
+/**
+ * Deletes the opt-in offline PDF editing core cache (~7.5 MB) from CacheStorage on Web/PWA.
+ */
+export async function deleteMorphPdfCoreOffline(): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof caches === 'undefined') {
+    return false;
+  }
+  try {
+    return await caches.delete(MORPH_PDF_CORE_CACHE_NAME);
+  } catch {
+    return false;
+  }
 }
 
 export async function isMorphPdfCoreAvailable(): Promise<boolean> {

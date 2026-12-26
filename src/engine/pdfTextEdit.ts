@@ -2333,7 +2333,7 @@ export async function executePdfDirectSaveFlow(
 
 export type PdfTextUndoEntry =
   | {kind: 'text'; id: string; prev: PdfTextEditItem | null}
-  | {kind: 'shape' | 'stamp' | 'blank' | 'annot' | 'form'; id: string};
+  | {kind: 'shape' | 'stamp' | 'blank' | 'annot' | 'form'; id: string; deletedItem?: unknown};
 
 /**
  * Commits a text edit while pushing a snapshot of the previous edit state (`prev: PdfTextEditItem | null`)
